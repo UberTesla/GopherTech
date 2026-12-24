@@ -33,6 +33,7 @@ export interface HudCallbacks {
   onRestoreDonor?: (machineId: string) => boolean;
   onSetViewMode?: (mode: ViewMode) => void;
   onCycleViewMode?: () => ViewMode;
+  onRecenterCamera?: () => void;
   onToggleAudio?: (muted: boolean) => void;
   onSave?: () => boolean;
   onReset?: () => void;
@@ -138,6 +139,15 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
   topBar.append(statsWrap, boardChip, speedToolbar);
 
+  const topUtils = createEl('div', 'hud-top-utils');
+  const fitBtn = createEl('button', 'hud-btn hud-view-cycle-btn', '⌖ Fit');
+  fitBtn.type = 'button';
+  fitBtn.title = 'Recenter and fit casino floor';
+  fitBtn.setAttribute('aria-label', 'Recenter and fit casino floor');
+  fitBtn.addEventListener('click', () => {
+    callbacks.onRecenterCamera?.();
+  });
+
   const viewCycleBtn = createEl('button', 'hud-btn hud-view-cycle-btn', `👁 ${VIEW_LABELS[currentViewMode]}`);
   viewCycleBtn.type = 'button';
   viewCycleBtn.title = 'Cycle floor view mode (Solid / X-Ray / Outline)';
@@ -147,7 +157,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     setViewModeDisplay(next);
     announce(`View: ${VIEW_LABELS[next]}`);
   });
-  topRow.append(topBar, viewCycleBtn);
+  topUtils.append(fitBtn, viewCycleBtn);
+  topRow.append(topBar, topUtils);
 
   // Embedded panels reused inside consolidated drawers
   const diagnosticModal = createDiagnosticModal({

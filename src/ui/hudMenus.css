@@ -117,6 +117,14 @@
   gap: 8px;
 }
 
+.hud-top-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  pointer-events: auto;
+}
+
 .hud-view-cycle-btn {
   pointer-events: auto;
   display: inline-flex;

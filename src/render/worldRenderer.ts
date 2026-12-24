@@ -1,0 +1,218 @@
+import type Phaser from 'phaser';
+import type { Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
+import { TILE_W, getIsoDepth, gridToIso } from './iso';
+import type { IsoLayout } from './iso';
+import { RENDER_CONFIG, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
+import type { ViewMode } from './isoDraw';
+import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
+
+type Renderable =
+  | { kind: 'parts_cage'; depth: number; rx: number; x: number; y: number }
+  | { kind: 'cabinet'; depth: number; rx: number; machine: Machine }
+  | { kind: 'patron'; depth: number; rx: number; patron: Patron }
+  | { kind: 'tech'; depth: number; rx: number; tech: SlotTech }
+  | { kind: 'inspector'; depth: number; rx: number };
+
+interface FloatingPopup {
+  text: Phaser.GameObjects.Text;
+  elapsedMs: number;
+  startY: number;
+}
+
+export interface WorldRenderOptions {
+  readonly layout: IsoLayout;
+  readonly viewMode: ViewMode;
+  readonly selectedMachineId: string | null;
+  readonly focusedTechId: string | null;
+  readonly elapsedMs: number;
+}
+
+export class WorldRenderer {
+  private readonly scene: Phaser.Scene;
+  private readonly gridGraphics: Phaser.GameObjects.Graphics;
+  private readonly dynamicGraphics: Phaser.GameObjects.Graphics;
+  private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
+  private readonly cabinetBadges = new Map<string, Phaser.GameObjects.Text>();
+  private inspectorLabel?: Phaser.GameObjects.Text;
+  private activePopups: FloatingPopup[] = [];
+  private readonly textRes: number;
+
+  constructor(scene: Phaser.Scene) {
+    this.scene = scene;
+    this.gridGraphics = scene.add.graphics();
+    this.dynamicGraphics = scene.add.graphics();
+    this.textRes = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
+  }
+
+  public drainEvents(state: SimState, layout: IsoLayout): void {
+    if (state.events.length === 0) return;
+    for (const ev of state.events.splice(0)) {
+      this.spawnEventPopup(ev, layout);
+    }
+  }
+
+  public updatePopups(delta: number): void {
+    if (this.activePopups.length === 0) return;
+    this.activePopups = this.activePopups.filter((p) => {
+      p.elapsedMs += delta;
+      const t = p.elapsedMs / RENDER_CONFIG.popupDurationMs;
+      if (t >= 1) { p.text.destroy(); return false; }
+      p.text.setY(p.startY - RENDER_CONFIG.popupRisePx * t).setAlpha(1 - t);
+      return true;
+    });
+  }
+
+  public render(state: SimState, opts: WorldRenderOptions): void {
+    const { layout, viewMode, selectedMachineId, focusedTechId, elapsedMs } = opts;
+    const { halfW, halfH, scale } = layout;
+
+    const gGrid = this.gridGraphics;
+    gGrid.clear();
+    for (let y = 0; y < state.grid.height; y += 1) {
+      for (let x = 0; x < state.grid.width; x += 1) {
+        const { sx, sy } = gridToIso(x, y, layout);
+        drawFloorTile(gGrid, state.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH);
+      }
+    }
+
+    const g = this.dynamicGraphics;
+    const flashBright = Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
+    const slowPulseAlpha = 0.5 + 0.5 * Math.sin(elapsedMs / 450);
+    g.clear();
+
+    const items: Renderable[] = [];
+    for (let y = 0; y < state.grid.height; y += 1) {
+      for (let x = 0; x < state.grid.width; x += 1) {
+        if (state.grid.tiles[y][x].type === 'parts_cage') {
+          const d = getIsoDepth(x, y, layout);
+          items.push({ kind: 'parts_cage', depth: d.depth, rx: d.rx, x, y });
+        }
+      }
+    }
+    for (const m of state.machines) {
+      const d = getIsoDepth(m.pos.x, m.pos.y, layout);
+      items.push({ kind: 'cabinet', depth: d.depth, rx: d.rx, machine: m });
+    }
+    for (const p of state.patrons) {
+      const d = getIsoDepth(p.x, p.y, layout);
+      items.push({ kind: 'patron', depth: d.depth + 0.04, rx: d.rx, patron: p });
+    }
+    for (const t of state.techs) {
+      const d = getIsoDepth(t.pos.x, t.pos.y, layout);
+      items.push({ kind: 'tech', depth: d.depth + 0.06, rx: d.rx, tech: t });
+    }
+    const inspector = state.inspector;
+    if (inspector.status === 'ON_SITE' && inspector.x !== undefined && inspector.y !== undefined) {
+      const d = getIsoDepth(inspector.x, inspector.y, layout);
+      items.push({ kind: 'inspector', depth: d.depth + 0.07, rx: d.rx });
+    }
+    items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.rx - b.rx));
+
+    const escalatedIds = new Set(
+      state.tickets.filter((t) => t.status !== 'RESOLVED' && t.needsEscalation === true).map((t) => t.machineId),
+    );
+    const activeTechIds = new Set<string>();
+    const activeBadgeIds = new Set<string>();
+    let sawInspector = false;
+    const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
+
+    for (const item of items) {
+      if (item.kind === 'parts_cage') {
+        const { sx, sy } = gridToIso(item.x, item.y, layout);
+        drawPartsCage(g, sx, sy, layout, viewMode);
+      } else if (item.kind === 'cabinet') {
+        const isEscalated = escalatedIds.has(item.machine.id);
+        const marker = drawCabinet(
+          g, item.machine, layout, flashBright, item.machine.id === selectedMachineId,
+          slowPulseAlpha, isEscalated, viewMode, elapsedMs,
+        );
+        if (marker.badgeY !== null && marker.badgeText !== null) {
+          activeBadgeIds.add(item.machine.id);
+          const isDonor = marker.badgeText === 'DONOR';
+          const bSize = isDonor ? 10 : 13;
+          let badge = this.cabinetBadges.get(item.machine.id);
+          if (!badge) {
+            badge = this.scene.add.text(marker.sx, marker.badgeY, marker.badgeText, {
+              fontFamily: 'system-ui, sans-serif', fontSize: `${bSize}px`, fontStyle: 'bold',
+              color: isDonor ? '#fed7aa' : '#fde68a',
+              backgroundColor: isDonor ? 'rgba(124, 45, 18, 0.92)' : undefined,
+              padding: isDonor ? { x: 3, y: 1 } : undefined,
+            }).setOrigin(0.5, isDonor ? 1 : 0.72).setResolution(this.textRes).setDepth(50);
+            this.cabinetBadges.set(item.machine.id, badge);
+          } else {
+            badge
+              .setText(marker.badgeText)
+              .setFontSize(`${bSize}px`)
+              .setColor(isDonor ? '#fed7aa' : '#fde68a')
+              .setBackgroundColor(isDonor ? 'rgba(124, 45, 18, 0.92)' : 'transparent')
+              .setPadding(isDonor ? { x: 3, y: 1 } : { x: 0, y: 0 })
+              .setOrigin(0.5, isDonor ? 1 : 0.72)
+              .setPosition(marker.sx, marker.badgeY);
+          }
+        }
+      } else if (item.kind === 'patron') {
+        drawPatronBody(g, item.patron, layout);
+      } else if (item.kind === 'inspector') {
+        const anchor = drawComplianceInspector(g, inspector, layout, slowPulseAlpha);
+        if (anchor) {
+          sawInspector = true;
+          if (!this.inspectorLabel) {
+            this.inspectorLabel = this.scene.add.text(anchor.sx, anchor.labelY, 'GB', {
+              fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
+              color: '#fde68a', backgroundColor: 'rgba(30, 58, 138, 0.92)', padding: { x: 3, y: 1 },
+            }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(45);
+          } else {
+            this.inspectorLabel.setFontSize(`${fontSize}px`).setPosition(anchor.sx, anchor.labelY);
+          }
+        }
+      } else {
+        activeTechIds.add(item.tech.id);
+        const { sx, labelY } = drawTechBody(g, item.tech, layout, flashBright, item.tech.id === focusedTechId);
+        const initial = item.tech.name.charAt(0).toUpperCase();
+        const color = RENDER_CONFIG.roleLabelColors[item.tech.role];
+        let label = this.techLabels.get(item.tech.id);
+        if (!label) {
+          label = this.scene.add.text(sx, labelY, initial, {
+            fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
+            color, backgroundColor: 'rgba(15, 23, 42, 0.85)', padding: { x: 3, y: 1 },
+          }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(40);
+          this.techLabels.set(item.tech.id, label);
+        } else {
+          label.setText(initial).setFontSize(`${fontSize}px`).setColor(color).setPosition(sx, labelY);
+        }
+      }
+    }
+
+    for (const [id, label] of this.techLabels.entries()) {
+      if (!activeTechIds.has(id)) { label.destroy(); this.techLabels.delete(id); }
+    }
+    for (const [id, label] of this.cabinetBadges.entries()) {
+      if (!activeBadgeIds.has(id)) { label.destroy(); this.cabinetBadges.delete(id); }
+    }
+    if (!sawInspector && this.inspectorLabel) {
+      this.inspectorLabel.destroy();
+      this.inspectorLabel = undefined;
+    }
+  }
+
+  public clearPooledLabels(): void {
+    for (const label of this.techLabels.values()) label.destroy();
+    this.techLabels.clear();
+    for (const label of this.cabinetBadges.values()) label.destroy();
+    this.cabinetBadges.clear();
+    this.inspectorLabel?.destroy();
+    this.inspectorLabel = undefined;
+    for (const popup of this.activePopups) popup.text.destroy();
+    this.activePopups = [];
+  }
+
+  private spawnEventPopup(ev: SimEvent, layout: IsoLayout): void {
+    const { sx, sy } = gridToIso(ev.x, ev.y, layout);
+    const startY = sy - TILE_W * layout.scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 10 * layout.scale;
+    const text = this.scene.add.text(sx, startY, ev.text, {
+      fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: 'bold',
+      color: RENDER_CONFIG.eventColors[ev.kind], stroke: '#020617', strokeThickness: 3,
+    }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(1000);
+    this.activePopups.push({ text, elapsedMs: 0, startY });
+  }
+}

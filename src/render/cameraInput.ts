@@ -5,7 +5,7 @@ export interface CameraInputCallbacks {
   onTap: (sx: number, sy: number) => void;
   onEscape: () => void;
   onPan: (dx: number, dy: number) => void;
-  onZoom: (delta: number) => void;
+  onZoomAt: (zoomFactor: number, screenX: number, screenY: number) => void;
   onRotate: (step: -1 | 1) => void;
   onTilt: (delta: number) => void;
   onReset: () => void;
@@ -28,6 +28,7 @@ export class IsoCameraInput {
   private dragOrigin: { x: number; y: number; lastX: number; lastY: number } | null = null;
   private isDragging = false;
   private lastPinchDist: number | null = null;
+  private lastPinchMid: { x: number; y: number } | null = null;
   private panKeys: PanKeys = {};
 
   constructor(scene: Phaser.Scene, callbacks: CameraInputCallbacks) {
@@ -35,9 +36,11 @@ export class IsoCameraInput {
     this.callbacks = callbacks;
 
     scene.input.addPointer(1);
+    scene.input.mouse?.disableContextMenu();
     scene.input.on('pointerdown', this.handlePointerDown, this);
     scene.input.on('pointermove', this.handlePointerMove, this);
     scene.input.on('pointerup', this.handlePointerUp, this);
+    scene.input.on('pointerupoutside', this.handlePointerUp, this);
     scene.input.on('wheel', this.handleWheel, this);
 
     const kb = scene.input.keyboard;
@@ -80,6 +83,7 @@ export class IsoCameraInput {
     this.scene.input.off('pointerdown', this.handlePointerDown, this);
     this.scene.input.off('pointermove', this.handlePointerMove, this);
     this.scene.input.off('pointerup', this.handlePointerUp, this);
+    this.scene.input.off('pointerupoutside', this.handlePointerUp, this);
     this.scene.input.off('wheel', this.handleWheel, this);
     const kb = this.scene.input.keyboard;
     if (kb) {
@@ -101,12 +105,13 @@ export class IsoCameraInput {
   private handleReset(): void { this.callbacks.onReset(); }
 
   private handleWheel(
-    _p: Phaser.Input.Pointer,
+    pointer: Phaser.Input.Pointer,
     _objs: Phaser.GameObjects.GameObject[],
     _dx: number,
     dy: number,
   ): void {
-    this.callbacks.onZoom(dy > 0 ? -0.15 : 0.15);
+    const factor = dy > 0 ? 0.88 : 1.14;
+    this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
   }
 
   private getActivePointers(): Phaser.Input.Pointer[] {
@@ -119,21 +124,32 @@ export class IsoCameraInput {
       this.isDragging = true;
       this.dragOrigin = null;
       this.lastPinchDist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      this.lastPinchMid = {
+        x: (active[0].x + active[1].x) / 2,
+        y: (active[0].y + active[1].y) / 2,
+      };
       return;
     }
     this.dragOrigin = { x: pointer.x, y: pointer.y, lastX: pointer.x, lastY: pointer.y };
     this.isDragging = false;
     this.lastPinchDist = null;
+    this.lastPinchMid = null;
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
     const active = this.getActivePointers();
     if (active.length >= 2) {
       const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
-      if (this.lastPinchDist !== null && this.lastPinchDist > 0) {
-        this.callbacks.onZoom((dist - this.lastPinchDist) * 0.004);
+      const midX = (active[0].x + active[1].x) / 2;
+      const midY = (active[0].y + active[1].y) / 2;
+      if (this.lastPinchMid !== null) {
+        this.callbacks.onPan(midX - this.lastPinchMid.x, midY - this.lastPinchMid.y);
+      }
+      if (this.lastPinchDist !== null && this.lastPinchDist > 1) {
+        this.callbacks.onZoomAt(dist / this.lastPinchDist, midX, midY);
       }
       this.lastPinchDist = dist;
+      this.lastPinchMid = { x: midX, y: midY };
       this.isDragging = true;
       return;
     }
@@ -152,11 +168,13 @@ export class IsoCameraInput {
   private handlePointerUp(pointer: Phaser.Input.Pointer): void {
     const wasDragging = this.isDragging;
     this.lastPinchDist = null;
+    this.lastPinchMid = null;
     if (this.getActivePointers().length === 0) {
       this.dragOrigin = null;
       this.isDragging = false;
     }
-    if (!wasDragging) {
+    const isPrimaryTap = pointer.wasTouch || pointer.button === 0;
+    if (!wasDragging && isPrimaryTap) {
       this.callbacks.onTap(pointer.x, pointer.y);
     }
   }

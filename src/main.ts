@@ -59,6 +59,7 @@ export const hud = initHud({
   },
   onSetViewMode: (mode) => gameScene.setViewMode(mode),
   onCycleViewMode: () => gameScene.cycleViewMode(),
+  onRecenterCamera: () => gameScene.recenterCamera(),
   onPlacementModeChange: (mode) => {
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;

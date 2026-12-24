@@ -21,10 +21,13 @@ export const DEFAULT_CAMERA: Readonly<IsoCameraState> = {
   rotation: 0,
 };
 
+export const MIN_ZOOM = 0.65;
+export const MAX_ZOOM = 2.6;
+
 export const CAMERA_LIMITS = {
-  minZoom: 0.5,
-  maxZoom: 2.5,
-  zoomStep: 0.2,
+  minZoom: MIN_ZOOM,
+  maxZoom: MAX_ZOOM,
+  zoomStep: 0.25,
   minTilt: 0.35,
   maxTilt: 0.85,
   tiltStep: 0.1,
@@ -118,6 +121,83 @@ export function isoToGrid(sx: number, sy: number, layout: IsoLayout): GridPos {
   const rx = Math.floor((dx + dy) / 2 + 0.5);
   const ry = Math.floor((dy - dx) / 2 + 0.5);
   return unrotateGrid(rx, ry, layout.gridW, layout.gridH, layout.rotation);
+}
+
+export interface IsoWorldBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly width: number;
+  readonly height: number;
+  readonly centerX: number;
+  readonly centerY: number;
+}
+
+/** Computes a stable world-space isometric layout (scale=1, origin=0,0) for native Phaser camera pan/zoom. */
+export function computeIsoWorldLayout(
+  gridW: number,
+  gridH: number,
+  tilt: number = DEFAULT_CAMERA.tilt,
+  rotation: IsoRotation = DEFAULT_CAMERA.rotation,
+): IsoLayout {
+  const clampedTilt = Math.max(CAMERA_LIMITS.minTilt, Math.min(CAMERA_LIMITS.maxTilt, tilt));
+  const verticalScale = Math.sqrt(Math.max(0.15, 1 - clampedTilt * clampedTilt)) / Math.sqrt(0.75);
+  return {
+    originX: 0,
+    originY: 0,
+    scale: 1,
+    halfW: TILE_W / 2,
+    halfH: (TILE_W * clampedTilt) / 2,
+    verticalScale,
+    tilt: clampedTilt,
+    rotation,
+    gridW,
+    gridH,
+  };
+}
+
+/** Computes the world-space bounding box of the isometric diamond including cabinet headroom. */
+export function computeIsoBounds(layout: IsoLayout): IsoWorldBounds {
+  const corners = [
+    gridToIso(0, 0, layout),
+    gridToIso(layout.gridW - 1, 0, layout),
+    gridToIso(layout.gridW - 1, layout.gridH - 1, layout),
+    gridToIso(0, layout.gridH - 1, layout),
+  ];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const c of corners) {
+    if (c.sx < minX) minX = c.sx;
+    if (c.sx > maxX) maxX = c.sx;
+    if (c.sy < minY) minY = c.sy;
+    if (c.sy > maxY) maxY = c.sy;
+  }
+  const headroom = TILE_H * ISO_LAYOUT_CONFIG.cabinetHeadroomRatio * layout.verticalScale;
+  minX -= layout.halfW;
+  maxX += layout.halfW;
+  minY -= layout.halfH + headroom;
+  maxY += layout.halfH;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: maxX - minX,
+    height: maxY - minY,
+    centerX: (minX + maxX) / 2,
+    centerY: (minY + maxY) / 2,
+  };
+}
+
+/** Computes the fit-to-viewport camera zoom clamped to [MIN_ZOOM, MAX_ZOOM]. */
+export function computeFitZoom(bounds: IsoWorldBounds, viewW: number, viewH: number): number {
+  const availW = Math.max(120, viewW - ISO_LAYOUT_CONFIG.padX * 2);
+  const availH = Math.max(120, viewH - ISO_LAYOUT_CONFIG.padTop - ISO_LAYOUT_CONFIG.padBottom);
+  const fit = Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height));
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, fit));
 }
 
 /** Computes a centered, clamped isometric layout for any viewport size and camera state. */
