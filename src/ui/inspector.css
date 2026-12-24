@@ -92,6 +92,39 @@
   color: #bae6fd;
 }
 
+.hud-inspector-cointest {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid #38bdf8;
+  border-radius: 8px;
+  background: rgba(12, 74, 110, 0.45);
+}
+
+.hud-cointest-note {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+.hud-cointest-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.hud-cointest-btn {
+  border-color: var(--hud-ok);
+  color: #dcfce7;
+}
+
+.hud-cointest-force {
+  border-color: var(--hud-danger);
+  color: #fecaca;
+}
+
 .hud-inspector-compliance {
   display: flex;
   flex-direction: column;

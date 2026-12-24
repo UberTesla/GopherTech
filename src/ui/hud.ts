@@ -40,6 +40,13 @@ export interface HudCallbacks {
   onCancelOverride?: (techId: string) => boolean;
   onRecallTech?: (techId: string) => boolean;
   onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => boolean;
+  onSuspendStaff?: (techId: string) => boolean;
+  onReinstateStaff?: (techId: string) => boolean;
+  onPairTechs?: (traineeId: string, mentorId: string) => boolean;
+  onUnpairTech?: (techId: string) => void;
+  onClearDiscipline?: (techId: string) => boolean;
+  onRunCoinTest?: (machineId: string) => boolean;
+  onForceReopen?: (machineId: string) => boolean;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
@@ -238,6 +245,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (callbacks.onPromoteStaff?.(id, branch)) announce('Staff member promoted from within!');
       else announce('Promotion requirements not met yet');
     },
+    onSuspendStaff: (id) => { if (callbacks.onSuspendStaff?.(id)) announce('Staff member suspended'); },
+    onReinstateStaff: (id) => { if (callbacks.onReinstateStaff?.(id)) announce('Staff member reinstated'); },
+    onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
+    onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
+    onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -331,6 +343,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onTagOos: (id, reason) => announce(callbacks.onTagOos?.(id, reason) ? `Tagged ${id.toUpperCase()} Out of Service` : `Cannot tag ${id.toUpperCase()} OOS`),
     onClearOos: (id) => announce(callbacks.onClearOos?.(id) ? `Returned ${id.toUpperCase()} to service` : `Cannot clear OOS on ${id.toUpperCase()}`),
     onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
+    onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Coin test passed on ${id.toUpperCase()}` : 'Cannot run coin test right now'),
+    onForceReopen: (id) => announce(callbacks.onForceReopen?.(id) ? `Gaming violation! ${id.toUpperCase()} reopened without coin test` : 'Cannot reopen right now'),
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -361,6 +375,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (callbacks.onPromoteStaff?.(id, branch)) announce('Staff member promoted from within!');
       else announce('Promotion requirements not met yet');
     },
+    onSuspendStaff: (id) => { if (callbacks.onSuspendStaff?.(id)) announce('Staff member suspended'); },
+    onReinstateStaff: (id) => { if (callbacks.onReinstateStaff?.(id)) announce('Staff member reinstated'); },
+    onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
+    onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
+    onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),

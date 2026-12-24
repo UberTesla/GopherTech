@@ -7,6 +7,7 @@ import type { GridPos } from './sim/types';
 import {
   assignTechToMachine,
   cancelTechOverride,
+  clearDisciplineStep,
   clearMachineOos,
   completeDiagnosticRepair,
   completeManualDiagnosis,
@@ -22,18 +23,22 @@ import {
   debugTriggerStumped,
   deployStoredMachine,
   findFirstPartsCage,
+  forceReopenWithoutCoinTest,
   getDebugSnapshot,
   hireTech,
   moveMachine,
   movePartsCage,
   orderPart,
+  pairTechs,
   placeStoredCage,
   placeTile,
   prioritizeTicket,
   promoteStaff,
   recallTechToFloor,
   recycleBrokenPart,
+  reinstateStaff,
   restoreDonorMachine,
+  runCoinTest,
   runDiagnosticAction,
   scheduleInspector,
   setMachineOos,
@@ -41,8 +46,10 @@ import {
   startDiagnosticSession,
   storeMachine,
   storePartsCage,
+  suspendStaff,
   swapPartFromDonor,
   toggleMachinePower,
+  unpairTech,
 } from './sim/world';
 import { initHud } from './ui/hud';
 import type { PlacementMode } from './ui/hud';
@@ -115,6 +122,40 @@ export const hud = initHud({
   },
   onPromoteStaff: (techId, targetRole) => {
     const ok = promoteStaff(gameScene.getSimState(), techId, targetRole);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onSuspendStaff: (techId) => {
+    const ok = suspendStaff(gameScene.getSimState(), techId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onReinstateStaff: (techId) => {
+    const ok = reinstateStaff(gameScene.getSimState(), techId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onPairTechs: (traineeId, mentorId) => {
+    const ok = pairTechs(gameScene.getSimState(), traineeId, mentorId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onUnpairTech: (techId) => {
+    unpairTech(gameScene.getSimState(), techId);
+    gameScene.notifyHud();
+  },
+  onClearDiscipline: (techId) => {
+    const next = clearDisciplineStep(gameScene.getSimState(), techId);
+    gameScene.notifyHud();
+    return next !== null;
+  },
+  onRunCoinTest: (machineId) => {
+    const ok = runCoinTest(gameScene.getSimState(), machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onForceReopen: (machineId) => {
+    const ok = forceReopenWithoutCoinTest(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
     return ok;
   },

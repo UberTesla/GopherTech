@@ -209,7 +209,7 @@ export function drawCabinet(
   isEscalated = false,
   viewMode: ViewMode = 'solid',
   elapsedMs = 0,
-): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | null } {
+): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | null } {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const isFaulted = machine.state === 'FAULTED';
@@ -346,7 +346,7 @@ export function drawCabinet(
   }
 
   let badgeY: number | null = null;
-  let badgeText: '?' | 'DONOR' | 'OOS' | null = null;
+  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | null = null;
   if (isEscalated && !isAwaitingInspector) {
     badgeY = stemTopY - br - Math.max(5, 7 * scale);
     badgeText = '?';
@@ -361,6 +361,9 @@ export function drawCabinet(
   } else if (isOos) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'OOS';
+  } else if (machine.needsCoinTest && machine.state === 'IDLE') {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'COIN TEST';
   }
   return { sx, badgeY, badgeText };
 }

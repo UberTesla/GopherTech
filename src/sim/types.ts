@@ -74,6 +74,16 @@ export type TechTier = '0' | 'I' | 'II';
 
 export type StaffRoleBadge = 'ATT' | 'T0' | 'T1' | 'T2' | 'LEAD' | 'BENCH';
 
+export type DisciplineLevel = 0 | 1 | 2 | 3;
+
+export interface DisciplineRecord {
+  readonly level: 1 | 2 | 3;
+  readonly reason: string;
+  readonly timestampSec: number;
+}
+
+export type CoinTestReason = 'RAM_CLEAR' | 'CPU_SWAP' | 'SECURE_SETTING';
+
 export type FaultSeverity = 1 | 2 | 3;
 
 export interface FaultDef {
@@ -184,6 +194,8 @@ export interface Machine {
   oosReason?: OosReason;
   diagnosticSession?: DiagnosticSession;
   faultIdentified?: boolean;
+  needsCoinTest?: boolean;
+  coinTestReason?: CoinTestReason;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }
@@ -221,6 +233,12 @@ export interface SlotTech {
   serviceCallsCompleted?: number;
   partBreakCount?: number;
   promotedFromWithin?: boolean;
+  pairedWithTechId?: string;
+  shadowRequiredRemaining?: number;
+  disciplineLevel?: DisciplineLevel;
+  disciplineHistory?: DisciplineRecord[];
+  suspended?: boolean;
+  suspendedReason?: string;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 

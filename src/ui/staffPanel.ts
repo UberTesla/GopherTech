@@ -14,6 +14,11 @@ export interface StaffPanelCallbacks {
   onCancelOverride?: (techId: string) => void;
   onRecallTech?: (techId: string) => void;
   onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => void;
+  onSuspendStaff?: (techId: string) => void;
+  onReinstateStaff?: (techId: string) => void;
+  onPairTechs?: (traineeId: string, mentorId: string) => void;
+  onUnpairTech?: (techId: string) => void;
+  onClearDiscipline?: (techId: string) => void;
 }
 
 export interface StaffPanelController {
@@ -82,11 +87,20 @@ interface StaffRowRefs {
   promoRow: HTMLDivElement;
   promoteBtn: HTMLButtonElement;
   promoteBenchBtn: HTMLButtonElement;
+  hrRow: HTMLDivElement;
+  hrBadge: HTMLSpanElement;
+  pairBtn: HTMLButtonElement;
+  clearDiscBtn: HTMLButtonElement;
+  suspendBtn: HTMLButtonElement;
   restBtn: HTMLButtonElement;
   fireBtn: HTMLButtonElement;
   fireArmed: boolean;
   fireTimer: number | undefined;
   currentState: TechState;
+  isSuspended: boolean;
+  isPaired: boolean;
+  canPair: boolean;
+  firstMentorId: string | null;
   canFire: boolean;
   canPromotePrimary: boolean;
   canPromoteBench: boolean;
@@ -196,6 +210,14 @@ export function createStaffPanel(
     autoBtn.addEventListener('click', () => callbacks.onCancelOverride?.(member.id));
     overrideRow.append(overrideBadge, autoBtn);
 
+    const hrRow = createEl('div', 'hud-staff-hr-row');
+    hrRow.hidden = true;
+    const hrBadge = createEl('span', 'hud-staff-hr-badge', '');
+    const clearDiscBtn = createEl('button', 'hud-btn hud-staff-auto-btn', 'Clear Step');
+    clearDiscBtn.type = 'button';
+    clearDiscBtn.hidden = true;
+    hrRow.append(hrBadge, clearDiscBtn);
+
     const promoRow = createEl('div', 'hud-staff-promo-row');
     const promoteBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-promo-btn', 'Promote');
     const promoteBenchBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-promo-btn', '→ Bench');
@@ -203,17 +225,30 @@ export function createStaffPanel(
     promoteBenchBtn.hidden = true;
     promoRow.append(promoteBtn, promoteBenchBtn);
 
-    const actions = createEl('div', 'hud-staff-actions');
+    const actions = createEl('div', 'hud-staff-actions hud-staff-actions-3');
     const restBtn = createEl('button', 'hud-btn hud-staff-btn', 'Rest');
-    restBtn.type = 'button';
+    const suspendBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-suspend', 'Suspend');
     const fireBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-fire', 'Fire');
-    fireBtn.type = 'button';
+    const pairBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-pair', 'Pair');
+    restBtn.type = suspendBtn.type = fireBtn.type = pairBtn.type = 'button';
+    pairBtn.hidden = true;
 
     const ref: StaffRowRefs = {
-      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, promoRow, promoteBtn, promoteBenchBtn, restBtn, fireBtn,
-      fireArmed: false, fireTimer: undefined, currentState: member.state, canFire: true,
+      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
+      fireArmed: false, fireTimer: undefined, currentState: member.state,
+      isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
     };
+
+    clearDiscBtn.addEventListener('click', () => callbacks.onClearDiscipline?.(member.id));
+    pairBtn.addEventListener('click', () => {
+      if (ref.isPaired) callbacks.onUnpairTech?.(member.id);
+      else if (ref.canPair && ref.firstMentorId) callbacks.onPairTechs?.(member.id, ref.firstMentorId);
+    });
+    suspendBtn.addEventListener('click', () => {
+      if (ref.isSuspended) callbacks.onReinstateStaff?.(member.id);
+      else callbacks.onSuspendStaff?.(member.id);
+    });
 
     promoteBtn.addEventListener('click', () => {
       if (!ref.canPromotePrimary) return;
@@ -244,8 +279,8 @@ export function createStaffPanel(
       callbacks.onFireTech(member.id);
     });
 
-    actions.append(restBtn, fireBtn);
-    row.append(head, statusLine, overrideRow, promoRow, details, actions);
+    actions.append(restBtn, suspendBtn, fireBtn, pairBtn);
+    row.append(head, statusLine, overrideRow, hrRow, promoRow, details, actions);
     return ref;
   }
 
@@ -271,6 +306,36 @@ export function createStaffPanel(
 
       ref.currentState = member.state;
       ref.canFire = canFireAny;
+      ref.isSuspended = member.suspended;
+      ref.isPaired = Boolean(member.pairedWithTechId);
+      const mentors = staff.filter(
+        (m) => m.id !== member.id && !m.suspended && (m.roleBadge === 'LEAD' || m.roleBadge === 'T2'),
+      );
+      ref.firstMentorId = mentors[0]?.id ?? null;
+      const isTrainee = !member.suspended && (member.roleBadge === 'T0' || member.roleBadge === 'T1');
+      ref.canPair = isTrainee && mentors.length > 0;
+      ref.pairBtn.hidden = !(ref.isPaired || isTrainee);
+      ref.pairBtn.textContent = ref.isPaired ? 'Unpair' : 'Pair';
+      ref.pairBtn.setAttribute('aria-disabled', String(!ref.isPaired && !ref.canPair));
+      if (!ref.isPaired && !ref.canPair) {
+        ref.pairBtn.dataset.tooltip = 'Requires an active Tech II or Lead Tech mentor';
+      } else {
+        delete ref.pairBtn.dataset.tooltip;
+      }
+
+      ref.suspendBtn.textContent = member.suspended ? 'Reinstate' : 'Suspend';
+      ref.suspendBtn.dataset.suspended = String(member.suspended);
+
+      const hrTags: string[] = [];
+      if (member.suspended) hrTags.push('SUSPENDED');
+      if (member.pairedWithName) hrTags.push(`Paired: ${member.pairedWithName}`);
+      if (member.shadowRequiredRemaining > 0) hrTags.push(`Shadow: ${member.shadowRequiredRemaining}`);
+      if (member.disciplineLevel > 0) hrTags.push(`L${member.disciplineLevel} ${member.disciplineLabel}`);
+      ref.hrRow.hidden = hrTags.length === 0;
+      ref.hrBadge.textContent = hrTags.join(' · ');
+      ref.hrBadge.dataset.alert = String(member.suspended || member.disciplineLevel >= 2);
+      ref.clearDiscBtn.hidden = member.disciplineLevel <= 0;
+
       ref.nameEl.textContent = member.fullName;
       ref.roleEl.textContent = member.roleBadge;
       ref.roleEl.dataset.role = member.role;

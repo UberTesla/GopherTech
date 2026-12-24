@@ -2,6 +2,7 @@ import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { getRebootTime } from '../sim/faults';
+import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
 import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
@@ -35,6 +36,8 @@ export interface InspectorCallbacks {
   onTagOos: (machineId: string, reason: OosReason) => void;
   onClearOos: (machineId: string) => void;
   onDispatchTech: (techId: string, machineId: string) => void;
+  onRunCoinTest?: (machineId: string) => void;
+  onForceReopen?: (machineId: string) => void;
   onClose: () => void;
 }
 
@@ -237,6 +240,23 @@ export function createCabinetInspector(
   const rebootNote = createEl('span', 'hud-reboot-note', 'Rebooting cabinet...');
   rebootBox.append(rebootRing.element, rebootNote);
 
+  // Coin-test compliance gate panel
+  const coinTestBox = createEl('div', 'hud-inspector-cointest');
+  coinTestBox.hidden = true;
+  const coinTestNote = createEl('p', 'hud-cointest-note', '');
+  const coinTestActions = createEl('div', 'hud-cointest-actions');
+  const coinTestBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-btn', `Run Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`);
+  const forceOpenBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-force', `Force Open (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`);
+  coinTestBtn.type = forceOpenBtn.type = 'button';
+  coinTestBtn.addEventListener('click', () => {
+    if (currentMachineId) callbacks.onRunCoinTest?.(currentMachineId);
+  });
+  forceOpenBtn.addEventListener('click', () => {
+    if (currentMachineId) callbacks.onForceReopen?.(currentMachineId);
+  });
+  coinTestActions.append(coinTestBtn, forceOpenBtn);
+  coinTestBox.append(coinTestNote, coinTestActions);
+
   // Gaming inspector compliance panel (shown only when AWAITING_INSPECTOR)
   const complianceBox = createEl('div', 'hud-inspector-compliance');
   complianceBox.hidden = true;
@@ -356,6 +376,7 @@ export function createCabinetInspector(
     swapBox,
     donorBox,
     rebootBox,
+    coinTestBox,
     complianceBox,
     meters,
     actions,
@@ -378,6 +399,7 @@ export function createCabinetInspector(
       swapBox.hidden = true;
       donorBox.hidden = true;
       rebootBox.hidden = true;
+      coinTestBox.hidden = true;
       inspectorOos.update(null, []);
       panel.hidden = true;
       return;
@@ -541,6 +563,12 @@ export function createCabinetInspector(
     rebootBox.hidden = !isRebooting;
     if (isRebooting && fault !== null) {
       rebootRing.update(machine.rebootRemainingSec, getRebootTime(fault), 'accent');
+    }
+
+    const showCoinTest = Boolean(machine.needsCoinTest);
+    coinTestBox.hidden = !showCoinTest;
+    if (showCoinTest) {
+      coinTestNote.textContent = `NEEDS COIN TEST (${machine.coinTestReason ?? 'COMPLIANCE'}) — held from guests until verified.`;
     }
 
     const isAwaitingBoard =

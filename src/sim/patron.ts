@@ -61,7 +61,7 @@ export function spawnPatronToIdleMachine(
   );
 
   const openMachines = state.machines.filter(
-    (m) => m.state === 'IDLE' && !targetedIds.has(m.id),
+    (m) => m.state === 'IDLE' && !m.needsCoinTest && !targetedIds.has(m.id),
   );
   if (openMachines.length === 0) return null;
 
@@ -104,7 +104,7 @@ export function tickPatrons(state: SimState, dtSec: number): void {
             ? state.machines.findIndex((m) => m.id === patron.targetMachineId)
             : -1;
           const machine = machineIdx !== -1 ? state.machines[machineIdx] : undefined;
-          if (machine && machine.state === 'IDLE') {
+          if (machine && machine.state === 'IDLE' && !machine.needsCoinTest) {
             state.machines[machineIdx] = assignPatron(machine, patron.id);
             patron.state = 'PLAYING';
           } else {

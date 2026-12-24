@@ -366,6 +366,10 @@ export function swapPartFromDonor(
   if (ready.state === 'FAULTED') ready = startDiagnosis(ready, tech.id);
   if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
   const updatedTarget = startRepair(ready, tech.id);
+  if (!isConsumablePart(fault.requiredPart)) {
+    updatedTarget.needsCoinTest = true;
+    updatedTarget.coinTestReason = 'CPU_SWAP';
+  }
   appendMealEntry(updatedTarget, {
     timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
     role: tech.role, reason: 'SWAP_IN', faultId: fault.id, note: `From ${donor.id.toUpperCase()}`,

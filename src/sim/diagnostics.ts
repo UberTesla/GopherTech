@@ -11,8 +11,9 @@ import type {
 import { getDiagnosticScript } from './diagnosticCatalog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { HR_COMPLIANCE_TUNING, getMealInitialsForTech, getPairedMentor } from './hrCompliance';
 import { startReboot } from './machine';
-import { MEAL_TUNING, appendMealEntry, getStaffInitials } from './meal';
+import { MEAL_TUNING, appendMealEntry } from './meal';
 import { isConsumablePart } from './parts';
 import { PART_COSTS, TECH_TUNING, grantFaultMastery } from './techHelpers';
 import { WORLD_TUNING, clampReputation } from './worldSetup';
@@ -304,17 +305,24 @@ export function completeDiagnosticRepair(
     });
   }
 
-  const xpGranted = session.rootCauseConfirmed
+  const baseXp = session.rootCauseConfirmed
     ? DIAGNOSTIC_TUNING.confirmedBonusXp
     : DIAGNOSTIC_TUNING.blindRepairXp;
+  const pairedMentor = tech ? getPairedMentor(state, tech) : null;
+  const xpGranted = pairedMentor
+    ? Math.round(baseXp * HR_COMPLIANCE_TUNING.pairXpBonusMultiplier)
+    : baseXp;
   if (tech) {
     grantFaultMastery(tech, fault.id, xpGranted);
     tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
+    if (pairedMentor && (tech.shadowRequiredRemaining ?? 0) > 0) {
+      tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - 1);
+    }
   }
 
   appendMealEntry(updatedMachine, {
     timestampSec: state.elapsedSec,
-    initials: tech ? getStaffInitials(tech) : 'OP',
+    initials: tech ? getMealInitialsForTech(state, tech) : 'OP',
     role: tech?.role ?? 'player',
     reason: 'DIAG_REPAIR',
     faultId: fault.id,
@@ -338,6 +346,10 @@ export function completeDiagnosticRepair(
     oosReason: undefined,
     inspectorCleared: fault.requiresGamingBoard ? true : updatedMachine.inspectorCleared,
   });
+  if (fault.id === 'RAM_CLEAR_TILT') {
+    rebooting.needsCoinTest = true;
+    rebooting.coinTestReason = 'RAM_CLEAR';
+  }
   rebooting.diagnosticSession = undefined;
   state.machines[idx] = rebooting;
 

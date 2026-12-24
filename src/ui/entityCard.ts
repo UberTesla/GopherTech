@@ -9,6 +9,11 @@ export interface EntityCardCallbacks {
   onRecallTech: (techId: string) => void;
   onCancelOverride: (techId: string) => void;
   onPromoteStaff: (techId: string, targetRole?: 'lead' | 'bench') => void;
+  onSuspendStaff: (techId: string) => void;
+  onReinstateStaff: (techId: string) => void;
+  onPairTechs: (traineeId: string, mentorId: string) => void;
+  onUnpairTech: (techId: string) => void;
+  onClearDiscipline: (techId: string) => void;
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
@@ -41,6 +46,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   let currentPromoPrimary = false;
   let currentPromoBench = false;
   let currentPromoBranch = false;
+  let currentTechSuspended = false;
+  let currentTechPaired = false;
+  let currentTechMentorId: string | null = null;
   let currentPatronMachineId: string | null = null;
   let currentInspMachineId: string | null = null;
   let currentCagePos: GridPos | null = null;
@@ -70,6 +78,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techTaskEl = createEl('p', 'hud-entity-line', '');
   const techOverrideEl = createEl('div', 'hud-entity-override', '');
   techOverrideEl.hidden = true;
+  const techHrEl = createEl('div', 'hud-entity-line', '');
+  techHrEl.hidden = true;
   const techStaminaWrap = createEl('div', 'hud-entity-meter');
   const techStaminaHead = createEl('div', 'hud-entity-meter-head');
   const techStaminaVal = createEl('span', undefined, '100%');
@@ -83,14 +93,32 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techPromoteBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Promote');
   const techPromoteBenchBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', '→ Bench');
   const techRestBtn = createEl('button', 'hud-btn hud-entity-btn', 'Rest');
+  const techSuspendBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Suspend');
+  const techPairBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Pair');
+  const techClearDiscBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Clear Step');
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
-  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
   techPromoteBtn.hidden = true;
   techPromoteBenchBtn.hidden = true;
+  techPairBtn.hidden = true;
+  techClearDiscBtn.hidden = true;
   techAutoBtn.hidden = true;
   techCabBtn.hidden = true;
+  techSuspendBtn.addEventListener('click', () => {
+    if (!currentTechId) return;
+    if (currentTechSuspended) callbacks.onReinstateStaff(currentTechId);
+    else callbacks.onSuspendStaff(currentTechId);
+  });
+  techPairBtn.addEventListener('click', () => {
+    if (!currentTechId) return;
+    if (currentTechPaired) callbacks.onUnpairTech(currentTechId);
+    else if (currentTechMentorId) callbacks.onPairTechs(currentTechId, currentTechMentorId);
+  });
+  techClearDiscBtn.addEventListener('click', () => {
+    if (currentTechId) callbacks.onClearDiscipline(currentTechId);
+  });
   techPromoteBtn.addEventListener('click', () => {
     if (!currentTechId || !currentPromoPrimary) return;
     callbacks.onPromoteStaff(currentTechId, currentPromoBranch ? 'lead' : undefined);
@@ -111,8 +139,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
   });
-  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techAutoBtn, techCabBtn, techRosterBtn);
-  techPane.append(techTaskEl, techOverrideEl, techStaminaWrap, techActions);
+  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techRosterBtn);
+  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techActions);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');
@@ -204,6 +232,24 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       currentTechId = entity.id;
       currentTechResting = entity.state === 'RESTING';
       currentTechMachineId = entity.currentMachineId;
+      currentTechSuspended = entity.suspended;
+      currentTechPaired = Boolean(entity.pairedWithTechId);
+      currentTechMentorId = entity.eligibleMentors[0]?.id ?? null;
+      const isTrainee = !entity.suspended && (entity.roleBadge === 'T0' || entity.roleBadge === 'T1');
+      techSuspendBtn.textContent = entity.suspended ? 'Reinstate' : 'Suspend';
+      techPairBtn.hidden = !(currentTechPaired || isTrainee);
+      techPairBtn.textContent = currentTechPaired ? 'Unpair' : 'Pair';
+      techPairBtn.setAttribute('aria-disabled', String(!currentTechPaired && !currentTechMentorId));
+      techClearDiscBtn.hidden = entity.disciplineLevel <= 0;
+
+      const hrParts: string[] = [];
+      if (entity.suspended) hrParts.push(`SUSPENDED${entity.suspendedReason ? ` (${entity.suspendedReason})` : ''}`);
+      if (entity.pairedWithName) hrParts.push(`Paired: ${entity.pairedWithName}`);
+      if (entity.shadowRequiredRemaining > 0) hrParts.push(`Shadow req: ${entity.shadowRequiredRemaining}`);
+      if (entity.disciplineLevel > 0) hrParts.push(`L${entity.disciplineLevel} ${entity.disciplineLabel}`);
+      techHrEl.hidden = hrParts.length === 0;
+      techHrEl.textContent = hrParts.join(' · ');
+
       titleEl.textContent = `${entity.fullName} (${entity.initials})`;
       badgeEl.textContent = entity.roleBadge;
       badgeEl.dataset.tone = entity.role;

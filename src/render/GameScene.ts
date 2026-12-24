@@ -3,6 +3,7 @@ import { playEventSfx } from '../audio/sfx';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
+import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
 import {
@@ -14,6 +15,7 @@ import {
 import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type {
+  DisciplineLevel,
   FaultDef,
   GridPos,
   InspectorState,
@@ -138,6 +140,14 @@ export type EntityInspectionSnapshot =
       readonly roleLabel: string;
       readonly promotedFromWithin: boolean;
       readonly promotion: PromotionEligibility;
+      readonly pairedWithTechId?: string;
+      readonly pairedWithName?: string;
+      readonly shadowRequiredRemaining: number;
+      readonly disciplineLevel: DisciplineLevel;
+      readonly disciplineLabel: string;
+      readonly suspended: boolean;
+      readonly suspendedReason?: string;
+      readonly eligibleMentors: readonly { id: string; fullName: string; roleBadge: StaffRoleBadge }[];
       readonly state: TechState;
       readonly stamina: number;
       readonly carriedPart: PartType | null;
@@ -903,6 +913,13 @@ export class GameScene extends Phaser.Scene {
     if (ref.kind === 'tech') {
       const tech = this.simState.techs.find((t) => t.id === ref.id);
       if (!tech) { this.selectedEntity = null; this.onSelectEntity(null); return; }
+      const partner = tech.pairedWithTechId
+        ? this.simState.techs.find((t) => t.id === tech.pairedWithTechId)
+        : undefined;
+      const discLevel: DisciplineLevel = tech.disciplineLevel ?? 0;
+      const eligibleMentors = this.simState.techs
+        .filter((t) => t.id !== tech.id && isMentorEligible(t))
+        .map((t) => ({ id: t.id, fullName: getStaffFullName(t), roleBadge: getStaffRoleBadge(t) }));
       const ticket = tech.assignedTicketId !== null
         ? this.simState.tickets.find((t) => t.id === tech.assignedTicketId)
         : undefined;
@@ -917,6 +934,13 @@ export class GameScene extends Phaser.Scene {
         roleLabel: getStaffRoleLabel(tech),
         promotedFromWithin: Boolean(tech.promotedFromWithin),
         promotion: getPromotionEligibility(tech),
+        ...(partner ? { pairedWithTechId: partner.id, pairedWithName: getStaffFullName(partner) } : {}),
+        shadowRequiredRemaining: tech.shadowRequiredRemaining ?? 0,
+        disciplineLevel: discLevel,
+        disciplineLabel: DISCIPLINE_LABELS[discLevel],
+        suspended: Boolean(tech.suspended),
+        ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
+        eligibleMentors,
         state: tech.state,
         stamina: tech.stamina,
         carriedPart: tech.carriedPart,

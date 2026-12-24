@@ -164,6 +164,21 @@ export interface PromotionEligibility {
 
 export function getPromotionEligibility(tech: SlotTech): PromotionEligibility {
   const currentBadge = getStaffRoleBadge(tech);
+  if ((tech.disciplineLevel ?? 0) >= 2 && tech.role !== 'lead_tech' && tech.role !== 'bench_tech') {
+    const freezeMsg = 'Promotion frozen at Written Warning / PIP — clear discipline first';
+    const isT2 = tech.role === 'green_tech' && (getTechTier(tech) ?? '0') === 'II';
+    return {
+      eligible: false,
+      currentBadge,
+      nextLabel: isT2 ? 'Lead / Bench' : tech.role === 'attendant' ? 'Tech 0' : getTechTier(tech) === 'I' ? 'Tech II' : 'Tech I',
+      requiresBranchChoice: isT2,
+      leadEligible: false,
+      benchEligible: false,
+      reason: freezeMsg,
+      leadReason: isT2 ? freezeMsg : null,
+      benchReason: isT2 ? freezeMsg : null,
+    };
+  }
   const mastered = countMasteredFaults(tech);
   const hwMastered = countMasteredHardwareFaults(tech);
   const calls = tech.serviceCallsCompleted ?? 0;

@@ -1,0 +1,237 @@
+import type { DisciplineLevel, SimState, SlotTech } from './types';
+import { emitFloorEvent } from './floorActions';
+import { appendMealEntry, getStaffInitials } from './meal';
+import { releaseTechAssignments } from './overrides';
+import { getTechTier } from './progression';
+import { TECH_TUNING } from './techHelpers';
+import { clampReputation } from './worldSetup';
+
+export const HR_COMPLIANCE_TUNING = {
+  pairXpBonusMultiplier: 1.5,
+  pairBreakageMultiplier: 0.4,
+  rookieShadowCallsAdded: 2,
+  maxDisciplineLevel: 3 as DisciplineLevel,
+  freezePromoteDisciplineLevel: 2 as DisciplineLevel,
+  coinTestDurationSec: 12,
+  coinTestStaminaCost: 6,
+  coinTestSkipFineCash: 750,
+  coinTestSkipRepPenalty: 10,
+} as const;
+
+export const DISCIPLINE_LABELS: Readonly<Record<DisciplineLevel, string>> = {
+  0: 'Clean',
+  1: 'Verbal Coaching',
+  2: 'Written Warning',
+  3: 'PIP / Final Notice',
+};
+
+export function isMentorEligible(tech: SlotTech): boolean {
+  return !tech.suspended && (tech.role === 'lead_tech' || (tech.role === 'green_tech' && getTechTier(tech) === 'II'));
+}
+
+export function isTraineeEligible(tech: SlotTech): boolean {
+  if (tech.suspended || tech.role !== 'green_tech') return false;
+  const tier = getTechTier(tech);
+  return tier === '0' || tier === 'I';
+}
+
+export function unpairTech(state: SimState, techId: string): void {
+  const tech = state.techs.find((t) => t.id === techId);
+  const partnerId = tech?.pairedWithTechId;
+  if (tech) tech.pairedWithTechId = undefined;
+  if (partnerId) {
+    const partner = state.techs.find((t) => t.id === partnerId);
+    if (partner && partner.pairedWithTechId === techId) {
+      partner.pairedWithTechId = undefined;
+    }
+  }
+  for (const other of state.techs) {
+    if (other.pairedWithTechId === techId) {
+      other.pairedWithTechId = undefined;
+    }
+  }
+}
+
+export function pairTechs(state: SimState, traineeId: string, mentorId: string): boolean {
+  if (traineeId === mentorId) return false;
+  const trainee = state.techs.find((t) => t.id === traineeId);
+  const mentor = state.techs.find((t) => t.id === mentorId);
+  if (!trainee || !mentor) return false;
+  if (!isTraineeEligible(trainee) || !isMentorEligible(mentor)) return false;
+
+  unpairTech(state, traineeId);
+  unpairTech(state, mentorId);
+  trainee.pairedWithTechId = mentorId;
+  mentor.pairedWithTechId = traineeId;
+  emitFloorEvent(state, trainee.pos.x, trainee.pos.y, 'PAIRED!', 'repair');
+  return true;
+}
+
+export function getPairedMentor(state: SimState, tech: SlotTech): SlotTech | null {
+  if (!tech.pairedWithTechId) return null;
+  const partner = state.techs.find((t) => t.id === tech.pairedWithTechId);
+  if (!partner || !isMentorEligible(partner)) return null;
+  return partner;
+}
+
+export function getMealInitialsForTech(state: SimState, tech: SlotTech): string {
+  const base = getStaffInitials(tech);
+  if (!tech.pairedWithTechId) return base;
+  const partner = state.techs.find((t) => t.id === tech.pairedWithTechId);
+  if (!partner || partner.suspended) return base;
+  return `${base}+${getStaffInitials(partner)}`;
+}
+
+export function recordRookieShadowNeed(
+  tech: SlotTech,
+  count: number = HR_COMPLIANCE_TUNING.rookieShadowCallsAdded,
+): number {
+  const next = Math.max(0, (tech.shadowRequiredRemaining ?? 0) + count);
+  tech.shadowRequiredRemaining = next;
+  return next;
+}
+
+export function issueDiscipline(
+  state: SimState,
+  techId: string,
+  reason: string,
+): DisciplineLevel | null {
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech) return null;
+
+  // Rookie Protection: Tech 0 gets mandatory shadowing instead of write-ups
+  if (tech.role === 'green_tech' && getTechTier(tech) === '0') {
+    recordRookieShadowNeed(tech);
+    emitFloorEvent(state, tech.pos.x, tech.pos.y, 'NEEDS SHADOW', 'warn');
+    return 0;
+  }
+
+  const current = tech.disciplineLevel ?? 0;
+  const next = Math.min(HR_COMPLIANCE_TUNING.maxDisciplineLevel, current + 1) as DisciplineLevel;
+  tech.disciplineLevel = next;
+  if (!Array.isArray(tech.disciplineHistory)) tech.disciplineHistory = [];
+  tech.disciplineHistory.push({
+    level: (next === 0 ? 1 : next) as 1 | 2 | 3,
+    reason,
+    timestampSec: state.elapsedSec,
+  });
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'DISCIPLINE!', 'warn');
+  return next;
+}
+
+export function clearDisciplineStep(state: SimState, techId: string): DisciplineLevel | null {
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech) return null;
+  const current = tech.disciplineLevel ?? 0;
+  if (current <= 0) return 0;
+  const next = (current - 1) as DisciplineLevel;
+  tech.disciplineLevel = next;
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'COACHED', 'repair');
+  return next;
+}
+
+export function suspendStaff(state: SimState, techId: string, reason = 'Suspended'): boolean {
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech || tech.suspended) return false;
+
+  releaseTechAssignments(state, tech);
+  unpairTech(state, techId);
+  tech.override = undefined;
+  tech.state = 'IDLE';
+  tech.suspended = true;
+  tech.suspendedReason = reason;
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'SUSPENDED', 'warn');
+  return true;
+}
+
+export function reinstateStaff(state: SimState, techId: string): boolean {
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech || !tech.suspended) return false;
+
+  tech.suspended = false;
+  tech.suspendedReason = undefined;
+  tech.state = 'IDLE';
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REINSTATED', 'repair');
+  return true;
+}
+
+export function runCoinTest(state: SimState, machineId: string, techId?: string): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId && m.needsCoinTest === true);
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+
+  const tech =
+    (techId !== undefined ? state.techs.find((t) => t.id === techId && !t.suspended) : undefined) ??
+    state.techs.find((t) => !t.suspended && t.role !== 'bench_tech') ??
+    state.techs.find((t) => !t.suspended);
+  if (!tech) return false;
+
+  state.elapsedSec += HR_COMPLIANCE_TUNING.coinTestDurationSec;
+  tech.stamina = Math.max(TECH_TUNING.minStat, tech.stamina - HR_COMPLIANCE_TUNING.coinTestStaminaCost);
+
+  const nextMachine = {
+    ...machine,
+    needsCoinTest: false,
+    coinTestReason: undefined,
+    oosReason: undefined,
+    state:
+      machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE' || machine.state === 'REBOOTING'
+        ? ('IDLE' as const)
+        : machine.state,
+    mealLog: [...(machine.mealLog ?? [])],
+  };
+
+  appendMealEntry(nextMachine, {
+    timestampSec: state.elapsedSec,
+    initials: getMealInitialsForTech(state, tech),
+    role: tech.role === 'attendant' ? 'green_tech' : tech.role,
+    authorRole: 'green_tech',
+    reason: 'COIN_TEST_OK',
+    note: `COIN TEST OK (${machine.coinTestReason ?? 'COMPLIANCE'})`,
+  });
+
+  if (getPairedMentor(state, tech) && (tech.shadowRequiredRemaining ?? 0) > 0) {
+    tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - 1);
+  }
+
+  state.machines[idx] = nextMachine;
+  emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
+  return true;
+}
+
+export function forceReopenWithoutCoinTest(
+  state: SimState,
+  machineId: string,
+  techId?: string,
+): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId && m.needsCoinTest === true);
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+
+  state.cash -= HR_COMPLIANCE_TUNING.coinTestSkipFineCash;
+  state.reputation = clampReputation(state.reputation - HR_COMPLIANCE_TUNING.coinTestSkipRepPenalty);
+
+  const nextMachine = {
+    ...machine,
+    needsCoinTest: false,
+    coinTestReason: undefined,
+    oosReason: undefined,
+    state: 'IDLE' as const,
+    mealLog: [...(machine.mealLog ?? [])],
+  };
+  appendMealEntry(nextMachine, {
+    timestampSec: state.elapsedSec,
+    initials: 'GB',
+    role: 'inspector',
+    authorRole: 'inspector',
+    reason: 'GAMING_VIOLATION',
+    note: `Reopened without Coin Test (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`,
+  });
+  state.machines[idx] = nextMachine;
+
+  if (techId !== undefined) {
+    issueDiscipline(state, techId, 'Skipped mandatory Coin Test');
+  }
+  emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'GAMING VIOLATION!', 'error');
+  return true;
+}

@@ -1,6 +1,7 @@
-import type { FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TechOverride, TechState, TechTier, SlotTech } from './types';
+import type { DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TechOverride, TechState, TechTier, SlotTech } from './types';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
+import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { releaseTechAssignments } from './overrides';
@@ -44,6 +45,23 @@ export {
   promoteStaff,
 } from './progression';
 export type { PromotionEligibility } from './progression';
+export {
+  DISCIPLINE_LABELS,
+  HR_COMPLIANCE_TUNING,
+  clearDisciplineStep,
+  forceReopenWithoutCoinTest,
+  getMealInitialsForTech,
+  getPairedMentor,
+  isMentorEligible,
+  isTraineeEligible,
+  issueDiscipline,
+  pairTechs,
+  recordRookieShadowNeed,
+  reinstateStaff,
+  runCoinTest,
+  suspendStaff,
+  unpairTech,
+} from './hrCompliance';
 export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export {
@@ -227,7 +245,7 @@ export function tickWorld(
     Math.floor(prevElapsed / WORLD_TUNING.wageIntervalSec);
   if (wageTicks > 0) {
     const totalWages = state.techs.reduce(
-      (sum, tech) => sum + tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll * wageTicks,
+      (sum, tech) => (tech.suspended ? sum : sum + tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll * wageTicks),
       0,
     );
     state.cash -= totalWages;
@@ -374,6 +392,13 @@ export interface StaffSnapshot {
   readonly roleBadge: StaffRoleBadge;
   readonly promotedFromWithin: boolean;
   readonly promotion: PromotionEligibility;
+  readonly pairedWithTechId?: string;
+  readonly pairedWithName?: string;
+  readonly shadowRequiredRemaining: number;
+  readonly disciplineLevel: DisciplineLevel;
+  readonly disciplineLabel: string;
+  readonly suspended: boolean;
+  readonly suspendedReason?: string;
   readonly state: TechState;
   readonly stamina: number;
   readonly wage: number;
@@ -389,6 +414,7 @@ export function fireTech(state: SimState, techId: string): boolean {
   const idx = state.techs.findIndex((t) => t.id === techId);
   if (idx === -1) return false;
 
+  unpairTech(state, techId);
   const [tech] = state.techs.splice(idx, 1);
   releaseTechAssignments(state, tech);
   pushEvent(state, tech.pos.x, tech.pos.y, 'DISMISSED', 'warn');
@@ -411,24 +437,36 @@ export function sendTechToRest(state: SimState, techId: string): boolean {
 }
 
 export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
-  return state.techs.map((tech) => ({
-    id: tech.id,
-    name: tech.name,
-    fullName: getStaffFullName(tech),
-    initials: getStaffInitials(tech),
-    role: tech.role,
-    ...(tech.techTier !== undefined ? { techTier: tech.techTier } : {}),
-    roleBadge: getStaffRoleBadge(tech),
-    promotedFromWithin: Boolean(tech.promotedFromWithin),
-    promotion: getPromotionEligibility(tech),
-    state: tech.state,
-    stamina: tech.stamina,
-    wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,
-    knownFaults: { ...tech.knownFaults },
-    tipBoostTimer: tech.tipBoostTimer ?? 0,
-    currentTicketId: tech.assignedTicketId,
-    ...(tech.override ? { override: { ...tech.override } } : {}),
-  }));
+  return state.techs.map((tech) => {
+    const partner = tech.pairedWithTechId
+      ? state.techs.find((t) => t.id === tech.pairedWithTechId)
+      : undefined;
+    const discLevel: DisciplineLevel = tech.disciplineLevel ?? 0;
+    return {
+      id: tech.id,
+      name: tech.name,
+      fullName: getStaffFullName(tech),
+      initials: getStaffInitials(tech),
+      role: tech.role,
+      ...(tech.techTier !== undefined ? { techTier: tech.techTier } : {}),
+      roleBadge: getStaffRoleBadge(tech),
+      promotedFromWithin: Boolean(tech.promotedFromWithin),
+      promotion: getPromotionEligibility(tech),
+      ...(partner ? { pairedWithTechId: partner.id, pairedWithName: getStaffFullName(partner) } : {}),
+      shadowRequiredRemaining: tech.shadowRequiredRemaining ?? 0,
+      disciplineLevel: discLevel,
+      disciplineLabel: DISCIPLINE_LABELS[discLevel],
+      suspended: Boolean(tech.suspended),
+      ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
+      state: tech.state,
+      stamina: tech.stamina,
+      wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,
+      knownFaults: { ...tech.knownFaults },
+      tipBoostTimer: tech.tipBoostTimer ?? 0,
+      currentTicketId: tech.assignedTicketId,
+      ...(tech.override ? { override: { ...tech.override } } : {}),
+    };
+  });
 }
 
 export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {

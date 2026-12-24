@@ -301,6 +301,47 @@
   gap: 5px;
 }
 
+.hud-staff-actions-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hud-staff-hr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.hud-staff-hr-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: var(--hud-muted);
+}
+
+.hud-staff-hr-badge[data-alert='true'] {
+  color: #fca5a5;
+}
+
+.hud-staff-suspend {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-staff-suspend[data-suspended='true'] {
+  border-color: var(--hud-ok);
+  color: #dcfce7;
+}
+
+.hud-staff-pair {
+  grid-column: 1 / -1;
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
 .hud-staff-btn {
   min-inline-size: 0;
   min-block-size: 1.85rem;
