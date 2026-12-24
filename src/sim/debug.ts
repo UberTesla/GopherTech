@@ -1,0 +1,270 @@
+import type { FaultId, InspectorStatus, SimSpeed, SimState } from './types';
+import { COMPLIANCE_TUNING, tickInspector } from './compliance';
+import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
+import { emitFloorEvent } from './floorActions';
+import { startDiagnosis, triggerFault } from './machine';
+import { autoClearOosForPart, releaseTechAssignments } from './overrides';
+import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
+import { findNearestWalkableAdjacent } from './pathfinding';
+import { TECH_TUNING } from './techHelpers';
+import { clampReputation, getCounters, pushEvent } from './worldSetup';
+
+export const DEBUG_CONFIG = {
+  cashStep: 5000,
+  timeWarpShortSec: 15,
+  timeWarpLongSec: 60,
+  timeWarpStepSec: 0.25,
+  refillPartQty: 5,
+  brokenCoreQty: 2,
+  tiredStamina: 15,
+  fullReputation: 100,
+} as const;
+
+export type DebugPartsMode = 'refill' | 'empty' | 'add_cores';
+export type DebugGamingMode = 'arrive_now' | 'depart_now';
+export type DebugStaffAction = 'restore_stamina' | 'drain_stamina' | 'max_mastery' | 'reset_mastery';
+
+export interface DebugSnapshot {
+  readonly elapsedSec: number;
+  readonly speed: SimSpeed;
+  readonly patronCount: number;
+  readonly openTicketCount: number;
+  readonly activeOrderCount: number;
+  readonly activeDiagSessionCount: number;
+  readonly inspectorStatus: InspectorStatus;
+  readonly machineIds: readonly string[];
+  readonly stateCounts: {
+    readonly inUse: number;
+    readonly idle: number;
+    readonly faulted: number;
+    readonly working: number;
+    readonly oos: number;
+  };
+}
+
+export function debugTriggerFault(
+  state: SimState,
+  faultId: FaultId,
+  machineId?: string,
+): string | null {
+  let idx = machineId !== undefined
+    ? state.machines.findIndex((m) => m.id === machineId)
+    : state.machines.findIndex((m) => !m.pendingRemoval && !m.pendingInstall && (m.state === 'IN_USE' || m.state === 'IDLE'));
+  if (idx === -1 && machineId === undefined) {
+    idx = state.machines.findIndex((m) => !m.pendingRemoval && !m.pendingInstall);
+  }
+  if (idx === -1) return null;
+
+  const target = state.machines[idx];
+  const targetId = target.id;
+
+  // Release any tech currently assigned to this cabinet or its unresolved tickets
+  const ticketIds = new Set(
+    state.tickets.filter((t) => t.machineId === targetId && t.status !== 'RESOLVED').map((t) => t.id),
+  );
+  for (const tech of state.techs) {
+    const workingHere =
+      (tech.assignedTicketId !== null && ticketIds.has(tech.assignedTicketId)) ||
+      tech.floorJob?.machineId === targetId ||
+      (tech.override?.kind === 'ASSIGN_MACHINE' && tech.override.targetMachineId === targetId);
+    if (workingHere) {
+      releaseTechAssignments(state, tech);
+      tech.state = 'IDLE';
+    }
+  }
+  for (const ticket of state.tickets) {
+    if (ticket.machineId === targetId && ticket.status !== 'RESOLVED') {
+      ticket.status = 'RESOLVED';
+      ticket.assignedTechId = null;
+      ticket.needsEscalation = false;
+    }
+  }
+
+  const base = target.state === 'IDLE' || target.state === 'IN_USE'
+    ? {
+        ...target,
+        assignedTechId: null,
+        oosReason: undefined,
+        missingPart: undefined,
+        diagnosticSession: undefined,
+        inspectorCleared: false,
+      }
+    : {
+        ...target,
+        state: 'IDLE' as const,
+        activeFaultId: null,
+        patronId: null,
+        assignedTechId: null,
+        oosReason: undefined,
+        missingPart: undefined,
+        diagnosticSession: undefined,
+        inspectorCleared: false,
+        frustrationSec: 0,
+        faultRollElapsedSec: 0,
+        rebootRemainingSec: 0,
+      };
+
+  const faulted = triggerFault(base, faultId);
+  state.machines[idx] = faulted;
+
+  const counters = getCounters(state);
+  counters.ticket += 1;
+  const def = FAULTS_BY_ID[faultId];
+  state.tickets.push({
+    id: `ticket-${counters.ticket}`,
+    machineId: targetId,
+    faultId,
+    severity: def.severity,
+    status: 'OPEN',
+    assignedTechId: null,
+    createdAtSec: state.elapsedSec,
+    assignedRole: def.initialRole,
+    escalated: false,
+  });
+  pushEvent(state, faulted.pos.x, faulted.pos.y, 'FAULT INJECTED', 'error');
+  return targetId;
+}
+
+export function debugTriggerStumped(
+  state: SimState,
+  faultId: FaultId = 'BUTTON_STUCK',
+  machineId?: string,
+): string | null {
+  const targetId = debugTriggerFault(state, faultId, machineId);
+  if (targetId === null) return null;
+
+  const idx = state.machines.findIndex((m) => m.id === targetId);
+  const ticket = state.tickets.find((t) => t.machineId === targetId && t.status !== 'RESOLVED');
+  if (idx === -1 || !ticket) return targetId;
+
+  const tech =
+    state.techs.find((t) => t.role === 'green_tech') ??
+    state.techs.find((t) => t.role !== 'bench_tech');
+  if (!tech) return targetId;
+
+  releaseTechAssignments(state, tech);
+  tech.knownFaults[faultId] = 0;
+
+  const machine = state.machines[idx];
+  const adj = findNearestWalkableAdjacent(state.grid, tech.pos, machine.pos);
+  if (adj) tech.pos = { x: adj.x, y: adj.y };
+
+  state.machines[idx] = startDiagnosis(machine, tech.id);
+  ticket.status = 'ASSIGNED';
+  ticket.assignedTechId = tech.id;
+  ticket.needsEscalation = true;
+  ticket.escalated = true;
+  ticket.escalatedByTechId = tech.id;
+
+  tech.state = 'DIAGNOSING';
+  tech.assignedTicketId = ticket.id;
+  tech.path = [];
+  tech.actionRemainingSec = 0;
+  tech.actionTotalSec = 0;
+  emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STUMPED!', 'warn');
+  return targetId;
+}
+
+export function debugAdjustCash(state: SimState, delta: number): number {
+  state.cash += delta;
+  return state.cash;
+}
+
+export function debugSetReputation(state: SimState, value: number): number {
+  state.reputation = clampReputation(value);
+  return state.reputation;
+}
+
+export function debugSetPartsStock(state: SimState, mode: DebugPartsMode): void {
+  if (mode === 'refill') {
+    for (const part of PART_TYPES) {
+      state.partsInventory[part].good += DEBUG_CONFIG.refillPartQty;
+      autoClearOosForPart(state, part);
+    }
+    return;
+  }
+  if (mode === 'empty') {
+    for (const part of PART_TYPES) {
+      state.partsInventory[part].good = 0;
+    }
+    return;
+  }
+  for (const part of PART_TYPES) {
+    if (!isConsumablePart(part)) {
+      state.partsInventory[part].broken += DEBUG_CONFIG.brokenCoreQty;
+    }
+  }
+}
+
+export function debugDeliverPartOrders(state: SimState): number {
+  const count = state.partOrders.length;
+  if (count === 0) return 0;
+  const maxEta = Math.max(...state.partOrders.map((o) => o.etaSec));
+  tickPartOrders(state, maxEta + 1);
+  return count;
+}
+
+export function debugSetGamingInspector(state: SimState, mode: DebugGamingMode): void {
+  if (mode === 'arrive_now') {
+    state.inspector.status = 'SCHEDULED';
+    state.inspector.etaSec = 0;
+    state.inspector.totalEtaSec = COMPLIANCE_TUNING.emergencyEtaSec;
+    state.inspector.visitType = 'EMERGENCY';
+    tickInspector(state, 0.1);
+    return;
+  }
+  state.inspector.status = 'IDLE';
+  state.inspector.etaSec = 0;
+  state.inspector.totalEtaSec = 0;
+  state.inspector.onSiteRemainingSec = 0;
+  state.inspector.onSiteTotalSec = 0;
+  state.inspector.visitType = null;
+  state.inspector.x = undefined;
+  state.inspector.y = undefined;
+}
+
+export function debugStaffAction(state: SimState, action: DebugStaffAction): void {
+  for (const tech of state.techs) {
+    if (action === 'restore_stamina') {
+      tech.stamina = TECH_TUNING.maxStat;
+    } else if (action === 'drain_stamina') {
+      tech.stamina = DEBUG_CONFIG.tiredStamina;
+    } else if (action === 'max_mastery') {
+      for (const f of FAULT_CATALOG) {
+        tech.knownFaults[f.id] = TECH_TUNING.maxMastery;
+      }
+    } else if (tech.role !== 'lead_tech') {
+      tech.knownFaults = {};
+    }
+  }
+}
+
+export function getDebugSnapshot(state: SimState): DebugSnapshot {
+  let inUse = 0;
+  let idle = 0;
+  let faulted = 0;
+  let working = 0;
+  let oos = 0;
+  let activeDiagSessionCount = 0;
+
+  for (const m of state.machines) {
+    if (m.diagnosticSession) activeDiagSessionCount += 1;
+    if (m.state === 'IN_USE') inUse += 1;
+    else if (m.state === 'IDLE') idle += 1;
+    else if (m.state === 'FAULTED' || m.state === 'AWAITING_PART' || m.state === 'AWAITING_INSPECTOR') faulted += 1;
+    else if (m.state === 'DIAGNOSING' || m.state === 'REPAIRING' || m.state === 'REBOOTING') working += 1;
+    else if (m.state === 'OUT_OF_SERVICE' || m.state === 'PARTS_DONOR') oos += 1;
+  }
+
+  return {
+    elapsedSec: state.elapsedSec,
+    speed: state.speed,
+    patronCount: state.patrons.length,
+    openTicketCount: state.tickets.filter((t) => t.status !== 'RESOLVED').length,
+    activeOrderCount: state.partOrders.length,
+    activeDiagSessionCount,
+    inspectorStatus: state.inspector.status,
+    machineIds: state.machines.map((m) => m.id).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    stateCounts: { inUse, idle, faulted, working, oos },
+  };
+}

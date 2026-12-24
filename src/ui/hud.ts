@@ -1,11 +1,14 @@
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
+import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import type { DiagnosticSession, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
 import { createControlStrip } from './controlStrip';
+import { createDebugPanel } from './debugPanel';
+import type { DebugPanelCallbacks } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
@@ -52,6 +55,7 @@ export interface HudCallbacks {
   onSave?: () => boolean;
   onReset?: () => void;
   onCloseInspector?: () => void;
+  debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
   initialProjection?: ProjectionMode;
@@ -65,6 +69,7 @@ export interface HudController {
     partOrders?: readonly PartOrder[],
     staff?: readonly StaffSnapshot[],
     analytics?: MachineAnalyticsSnapshot,
+    debug?: DebugSnapshot,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
@@ -139,6 +144,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onAnnounce: (msg) => announce(msg),
   });
 
+  const debugDrawer = callbacks.debugCallbacks
+    ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
+    : null;
+  const debugPanel = callbacks.debugCallbacks && debugDrawer
+    ? createDebugPanel(callbacks.debugCallbacks)
+    : null;
+  if (debugDrawer && debugPanel) {
+    debugDrawer.body.append(debugPanel.element);
+  }
+
   const controlStrip = createControlStrip({
     onSetSpeed: callbacks.onSetSpeed,
     onSetViewMode: callbacks.onSetViewMode,
@@ -149,6 +164,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSave: callbacks.onSave,
     onReset: callbacks.onReset,
     onBeforeReset: () => { diagnosticModal.close(); drawers.closeAll(); },
+    onToggleDebug: debugDrawer
+      ? () => {
+          if (debugDrawer.isOpen()) debugDrawer.close();
+          else debugDrawer.open();
+        }
+      : undefined,
     onAnnounce: (msg) => announce(msg),
     initialSpeed: callbacks.initialSpeed ?? 1,
     initialViewMode: callbacks.initialViewMode ?? 'solid',
@@ -291,6 +312,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   bottomWrap.append(inspector.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
   mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, diagnosticModal.element);
+  if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string): void {
     currentPlacementMode = mode;
@@ -320,6 +342,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     partOrders?: readonly PartOrder[],
     staff?: readonly StaffSnapshot[],
     analytics?: MachineAnalyticsSnapshot,
+    debug?: DebugSnapshot,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -358,6 +381,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     staffNavBtn.dataset.alert = String(sSummary.tiredCount > 0);
     opsNavBadge.textContent = `(${tSummary.openCount})`;
     opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
+    if (debug && debugPanel) debugPanel.update(debug);
   }
 
   function destroy(): void {

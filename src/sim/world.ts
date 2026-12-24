@@ -1,5 +1,6 @@
 import type { FaultId, SimSpeed, SimState, StaffRole, TechOverride, TechState, SlotTech } from './types';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
+import { DEBUG_CONFIG } from './debug';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { releaseTechAssignments } from './overrides';
@@ -39,6 +40,24 @@ export {
   startDiagnosticSession,
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
+export {
+  DEBUG_CONFIG,
+  debugAdjustCash,
+  debugDeliverPartOrders,
+  debugSetGamingInspector,
+  debugSetPartsStock,
+  debugSetReputation,
+  debugStaffAction,
+  debugTriggerFault,
+  debugTriggerStumped,
+  getDebugSnapshot,
+} from './debug';
+export type {
+  DebugGamingMode,
+  DebugPartsMode,
+  DebugSnapshot,
+  DebugStaffAction,
+} from './debug';
 export {
   assignTechToMachine,
   cancelTechOverride,
@@ -190,6 +209,23 @@ export function tickWorld(
 
 export function setSpeed(state: SimState, multiplier: SimSpeed): void {
   state.speed = multiplier;
+}
+
+export function debugTimeWarp(
+  state: SimState,
+  totalSec: number,
+  rng: () => number = Math.random,
+): void {
+  if (totalSec <= 0) return;
+  const prevSpeed = state.speed;
+  if (prevSpeed === 0) state.speed = 1;
+  let remaining = totalSec;
+  while (remaining > 1e-9) {
+    const step = Math.min(DEBUG_CONFIG.timeWarpStepSec, remaining);
+    tickWorld(state, step, rng);
+    remaining -= step;
+  }
+  state.speed = prevSpeed;
 }
 
 export function placeTile(

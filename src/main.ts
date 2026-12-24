@@ -9,7 +9,17 @@ import {
   clearMachineOos,
   completeDiagnosticRepair,
   completeManualDiagnosis,
+  debugAdjustCash,
+  debugDeliverPartOrders,
+  debugSetGamingInspector,
+  debugSetPartsStock,
+  debugSetReputation,
+  debugStaffAction,
+  debugTimeWarp,
+  debugTriggerFault,
+  debugTriggerStumped,
   deployStoredMachine,
+  getDebugSnapshot,
   hireTech,
   moveMachine,
   orderPart,
@@ -191,6 +201,62 @@ export const hud = initHud({
   onCloseInspector: () => {
     gameScene.clearSelection();
   },
+  debugCallbacks: {
+    onTriggerFault: (faultId, machineId) => {
+      const id = debugTriggerFault(gameScene.getSimState(), faultId, machineId);
+      if (id) {
+        gameScene.focusMachine(id);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Injected ${faultId} on ${id.toUpperCase()}`);
+      }
+      return id;
+    },
+    onTriggerStumped: (faultId, machineId) => {
+      const id = debugTriggerStumped(gameScene.getSimState(), faultId, machineId);
+      if (id) {
+        gameScene.focusMachine(id);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Stumped tech on ${id.toUpperCase()} (${faultId})`);
+      }
+      return id;
+    },
+    onAdjustCash: (delta) => {
+      const cash = debugAdjustCash(gameScene.getSimState(), delta);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Cash: $${Math.round(cash)}`);
+    },
+    onSetReputation: (value) => {
+      const rep = debugSetReputation(gameScene.getSimState(), value);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Rep set to ${rep}`);
+    },
+    onTimeWarp: (seconds) => {
+      debugTimeWarp(gameScene.getSimState(), seconds);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Warped +${seconds}s`);
+    },
+    onSetPartsStock: (mode) => {
+      debugSetPartsStock(gameScene.getSimState(), mode);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Parts: ${mode}`);
+    },
+    onDeliverOrders: () => {
+      const count = debugDeliverPartOrders(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(count > 0 ? `[DEBUG] Delivered ${count} order(s)` : '[DEBUG] No active orders');
+      return count;
+    },
+    onSetGamingInspector: (mode) => {
+      debugSetGamingInspector(gameScene.getSimState(), mode);
+      gameScene.notifyHud();
+      hud.announce(mode === 'arrive_now' ? '[DEBUG] Gaming inspector ON-SITE' : '[DEBUG] Gaming inspector cleared');
+    },
+    onStaffAction: (action) => {
+      debugStaffAction(gameScene.getSimState(), action);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Staff: ${action}`);
+    },
+  },
 });
 
 gameScene.setProjectionChangeHandler((mode) => {
@@ -199,7 +265,7 @@ gameScene.setProjectionChangeHandler((mode) => {
 
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
-  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff, analytics);
+  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff, analytics, getDebugSnapshot(state));
 });
 
 gameScene.setSelectMachineHandler((inspection) => {

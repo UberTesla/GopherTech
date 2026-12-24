@@ -1,0 +1,115 @@
+.hud-debug-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hud-debug-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-debug-label {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--hud-muted);
+}
+
+.hud-debug-telemetry {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.hud-debug-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 5px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface-strong);
+  text-align: center;
+}
+
+.hud-debug-cell-lbl {
+  font-size: 0.54rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-debug-val {
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-accent);
+}
+
+.hud-debug-selects {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.hud-debug-select {
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: 4px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface-strong);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.74rem;
+}
+
+.hud-debug-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.hud-debug-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hud-debug-btn {
+  min-inline-size: 0;
+  min-block-size: 1.9rem;
+  padding: 4px 6px;
+  font-size: 0.72rem;
+}
+
+.hud-debug-btn[data-tone='danger'] {
+  border-color: var(--hud-danger);
+  color: #fecaca;
+}
+
+.hud-debug-btn[data-tone='warn'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-debug-btn[data-tone='ok'] {
+  border-color: var(--hud-ok);
+  color: #dcfce7;
+}
+
+.hud-debug-btn[data-tone='accent'] {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
+@media (forced-colors: active) {
+  .hud-debug-cell,
+  .hud-debug-select {
+    background: Canvas;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+}

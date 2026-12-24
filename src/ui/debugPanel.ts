@@ -1,0 +1,194 @@
+import './debugPanel.css';
+import { DEBUG_CONFIG } from '../sim/debug';
+import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction } from '../sim/debug';
+import { FAULT_CATALOG } from '../sim/faults';
+import type { FaultId } from '../sim/types';
+import { FAULT_META } from './inspector';
+
+export interface DebugPanelCallbacks {
+  onTriggerFault: (faultId: FaultId, machineId?: string) => string | null;
+  onTriggerStumped: (faultId: FaultId, machineId?: string) => string | null;
+  onAdjustCash: (delta: number) => void;
+  onSetReputation: (value: number) => void;
+  onTimeWarp: (seconds: number) => void;
+  onSetPartsStock: (mode: DebugPartsMode) => void;
+  onDeliverOrders: () => number;
+  onSetGamingInspector: (mode: DebugGamingMode) => void;
+  onStaffAction: (action: DebugStaffAction) => void;
+}
+
+export interface DebugPanelController {
+  readonly element: HTMLElement;
+  update: (snapshot: DebugSnapshot) => void;
+}
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function makeDebugBtn(label: string, onClick: () => void, tone?: 'danger' | 'warn' | 'ok' | 'accent'): HTMLButtonElement {
+  const btn = createEl('button', 'hud-btn hud-debug-btn', label);
+  btn.type = 'button';
+  if (tone) btn.dataset.tone = tone;
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+function makeSection(title: string): { root: HTMLDivElement; body: HTMLDivElement } {
+  const root = createEl('div', 'hud-debug-section');
+  root.append(createEl('span', 'hud-debug-label', title));
+  const body = createEl('div', 'hud-debug-grid');
+  root.append(body);
+  return { root, body };
+}
+
+export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelController {
+  let lastMachineSig = '';
+
+  const panel = createEl('div', 'hud-debug-panel');
+  panel.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+  // 1. Live telemetry grid (updated in place)
+  const telSection = createEl('div', 'hud-debug-section');
+  telSection.append(createEl('span', 'hud-debug-label', 'Live Telemetry'));
+  const telGrid = createEl('div', 'hud-debug-telemetry');
+  const mkCell = (label: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-debug-cell');
+    const val = createEl('span', 'hud-debug-val', '—');
+    cell.append(createEl('span', 'hud-debug-cell-lbl', label), val);
+    telGrid.append(cell);
+    return val;
+  };
+  const timeVal = mkCell('Time');
+  const speedVal = mkCell('Speed');
+  const patronsVal = mkCell('Patrons');
+  const ticketsVal = mkCell('Tickets');
+  const ordersVal = mkCell('Orders');
+  const diagVal = mkCell('Diag');
+  const gamingVal = mkCell('Gaming');
+  const floorVal = mkCell('Use/Flt/OOS');
+  telSection.append(telGrid);
+
+  // 2. Fault injection
+  const faultSection = createEl('div', 'hud-debug-section');
+  faultSection.append(createEl('span', 'hud-debug-label', 'Fault Injection'));
+  const selectsRow = createEl('div', 'hud-debug-selects');
+
+  const faultSelect = document.createElement('select');
+  faultSelect.className = 'hud-debug-select';
+  faultSelect.setAttribute('aria-label', 'Select fault to inject');
+  for (const f of FAULT_CATALOG) {
+    const opt = document.createElement('option');
+    opt.value = f.id;
+    opt.textContent = FAULT_META[f.id].label;
+    faultSelect.append(opt);
+  }
+
+  const cabSelect = document.createElement('select');
+  cabSelect.className = 'hud-debug-select';
+  cabSelect.setAttribute('aria-label', 'Select target cabinet');
+
+  const populateCabinets = (ids: readonly string[]): void => {
+    const prev = cabSelect.value;
+    cabSelect.replaceChildren();
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = 'Auto Cabinet';
+    cabSelect.append(autoOpt);
+    for (const id of ids) {
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = id.toUpperCase();
+      cabSelect.append(opt);
+    }
+    if (prev && ids.includes(prev)) cabSelect.value = prev;
+  };
+  populateCabinets([]);
+  selectsRow.append(faultSelect, cabSelect);
+
+  const faultBtns = createEl('div', 'hud-debug-grid');
+  faultBtns.append(
+    makeDebugBtn('Trigger Fault', () => {
+      callbacks.onTriggerFault(faultSelect.value as FaultId, cabSelect.value || undefined);
+    }, 'danger'),
+    makeDebugBtn('Trigger Stumped', () => {
+      callbacks.onTriggerStumped(faultSelect.value as FaultId, cabSelect.value || undefined);
+    }, 'warn'),
+  );
+  faultSection.append(selectsRow, faultBtns);
+
+  // 3. Economy & Time
+  const econSection = makeSection('Economy & Time');
+  const cashK = Math.round(DEBUG_CONFIG.cashStep / 1000);
+  econSection.body.classList.add('hud-debug-grid-3');
+  econSection.body.append(
+    makeDebugBtn(`+$${cashK}k`, () => callbacks.onAdjustCash(DEBUG_CONFIG.cashStep), 'ok'),
+    makeDebugBtn(`-$${cashK}k`, () => callbacks.onAdjustCash(-DEBUG_CONFIG.cashStep), 'danger'),
+    makeDebugBtn(`Rep ${DEBUG_CONFIG.fullReputation}`, () => callbacks.onSetReputation(DEBUG_CONFIG.fullReputation), 'accent'),
+    makeDebugBtn(`+${DEBUG_CONFIG.timeWarpShortSec}s Warp`, () => callbacks.onTimeWarp(DEBUG_CONFIG.timeWarpShortSec)),
+    makeDebugBtn(`+${DEBUG_CONFIG.timeWarpLongSec}s Warp`, () => callbacks.onTimeWarp(DEBUG_CONFIG.timeWarpLongSec)),
+  );
+
+  // 4. Parts & Shipments
+  const partsSection = makeSection('Parts & Shipments');
+  partsSection.body.append(
+    makeDebugBtn(`Refill +${DEBUG_CONFIG.refillPartQty}`, () => callbacks.onSetPartsStock('refill'), 'ok'),
+    makeDebugBtn('Empty Stock', () => callbacks.onSetPartsStock('empty'), 'danger'),
+    makeDebugBtn(`+${DEBUG_CONFIG.brokenCoreQty} Cores`, () => callbacks.onSetPartsStock('add_cores'), 'warn'),
+    makeDebugBtn('Deliver Orders', () => callbacks.onDeliverOrders(), 'accent'),
+  );
+
+  // 5. Gaming Inspector
+  const gamingSection = makeSection('Gaming Inspector');
+  gamingSection.body.append(
+    makeDebugBtn('Gaming On-Site', () => callbacks.onSetGamingInspector('arrive_now'), 'warn'),
+    makeDebugBtn('Clear Gaming', () => callbacks.onSetGamingInspector('depart_now')),
+  );
+
+  // 6. Staff
+  const staffSection = makeSection('Staff');
+  staffSection.body.append(
+    makeDebugBtn('Full Stamina', () => callbacks.onStaffAction('restore_stamina'), 'ok'),
+    makeDebugBtn('Tire Staff', () => callbacks.onStaffAction('drain_stamina'), 'warn'),
+    makeDebugBtn('Max Mastery', () => callbacks.onStaffAction('max_mastery'), 'accent'),
+    makeDebugBtn('Zero Mastery', () => callbacks.onStaffAction('reset_mastery'), 'danger'),
+  );
+
+  panel.append(
+    telSection,
+    faultSection,
+    econSection.root,
+    partsSection.root,
+    gamingSection.root,
+    staffSection.root,
+  );
+
+  function update(snapshot: DebugSnapshot): void {
+    timeVal.textContent = `${Math.floor(snapshot.elapsedSec)}s`;
+    speedVal.textContent = snapshot.speed === 0 ? 'PAUSED' : `${snapshot.speed}x`;
+    patronsVal.textContent = String(snapshot.patronCount);
+    ticketsVal.textContent = String(snapshot.openTicketCount);
+    ordersVal.textContent = String(snapshot.activeOrderCount);
+    diagVal.textContent = String(snapshot.activeDiagSessionCount);
+    gamingVal.textContent = snapshot.inspectorStatus;
+    floorVal.textContent = `${snapshot.stateCounts.inUse}/${snapshot.stateCounts.faulted}/${snapshot.stateCounts.oos}`;
+
+    const machineSig = snapshot.machineIds.join(',');
+    if (machineSig !== lastMachineSig) {
+      lastMachineSig = machineSig;
+      populateCabinets(snapshot.machineIds);
+    }
+  }
+
+  return { element: panel, update };
+}

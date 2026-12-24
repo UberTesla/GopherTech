@@ -12,6 +12,7 @@ export interface ControlStripCallbacks {
   onSave?: () => boolean;
   onReset?: () => void;
   onBeforeReset?: () => void;
+  onToggleDebug?: () => void;
   onAnnounce: (message: string) => void;
   initialSpeed: SimSpeed;
   initialViewMode: ViewMode;
@@ -232,6 +233,14 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   resetBtn.classList.add('hud-reset-btn');
 
   strip.append(audioBtn, saveBtn, resetBtn);
+
+  if (callbacks.onToggleDebug) {
+    strip.append(makeSep());
+    const debugBtn = makeBtn('🐛', 'Toggle Debug Panel', () => {
+      callbacks.onToggleDebug?.();
+    });
+    strip.append(debugBtn);
+  }
 
   function setSpeedDisplay(speed: SimSpeed): void {
     for (const [value, btn] of speedButtons.entries()) {
