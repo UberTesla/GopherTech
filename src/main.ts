@@ -75,6 +75,7 @@ export const hud = initHud({
   onFireTech: (techId) => gameScene.fireTech(techId),
   onSendToRest: (techId) => gameScene.sendTechToRest(techId),
   onFocusTech: (techId) => gameScene.focusTech(techId),
+  onFocusMachine: (machineId) => gameScene.focusMachine(machineId),
   onPrioritizeMachine: (machineId) => {
     const prioritized = prioritizeTicket(gameScene.getSimState(), machineId);
     gameScene.notifyHud();
@@ -143,9 +144,9 @@ gameScene.setProjectionChangeHandler((mode) => {
   hud.setProjectionDisplay(mode);
 });
 
-gameScene.setStatsUpdateHandler((snapshot, staff) => {
+gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
-  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff);
+  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff, analytics);
 });
 
 gameScene.setSelectMachineHandler((inspection) => {

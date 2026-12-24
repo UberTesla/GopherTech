@@ -6,12 +6,13 @@ import {
   createDefaultWorld,
   fireTech,
   getEligibleDonorMachines,
+  getMachineAnalyticsSnapshot,
   getStaffSnapshot,
   getStatsSnapshot,
   sendTechToRest,
   tickWorld,
 } from '../sim/world';
-import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import {
   DEFAULT_CAMERA,
@@ -71,7 +72,11 @@ export interface MachineInspectionSnapshot {
   readonly eligibleDonorIds: readonly string[];
 }
 
-export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot, staff: readonly StaffSnapshot[]) => void;
+export type StatsUpdateHandler = (
+  snapshot: WorldStatsSnapshot,
+  staff: readonly StaffSnapshot[],
+  analytics: MachineAnalyticsSnapshot,
+) => void;
 export type TileClickHandler = (pos: GridPos) => void;
 export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
 
@@ -177,9 +182,22 @@ export class GameScene extends Phaser.Scene {
     this.focusedTechId = techId;
     this.focusedTechTimerMs = 2400;
     this.renderFrame();
+    this.panToGridPos(tech.pos);
+  }
+
+  public focusMachine(machineId: string): void {
+    const machine = this.simState.machines.find((m) => m.id === machineId);
+    if (!machine) return;
+    this.selectedMachineId = machine.id;
+    this.emitSelectedMachine();
+    this.renderFrame();
+    this.panToGridPos(machine.pos);
+  }
+
+  private panToGridPos(pos: GridPos): void {
     if (!this.cameras?.main) return;
     const cam = this.cameras.main;
-    const pt = gridToIso(tech.pos.x, tech.pos.y, this.layout);
+    const pt = gridToIso(pos.x, pos.y, this.layout);
     const target = this.getClampedScroll(pt.sx - cam.width / 2, pt.sy - cam.height / 2);
     this.stopCameraTween();
     this.hasManualCameraControl = true;
@@ -493,7 +511,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private emitStatsSnapshot(): void {
-    if (this.onStatsUpdate) this.onStatsUpdate(getStatsSnapshot(this.simState), getStaffSnapshot(this.simState));
+    if (this.onStatsUpdate) {
+      this.onStatsUpdate(
+        getStatsSnapshot(this.simState),
+        getStaffSnapshot(this.simState),
+        getMachineAnalyticsSnapshot(this.simState),
+      );
+    }
     if (this.selectedMachineId !== null) this.emitSelectedMachine();
   }
 }

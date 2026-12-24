@@ -2,7 +2,8 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
-import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import { createAnalyticsPanel } from './analyticsPanel';
 import { createControlStrip } from './controlStrip';
 import { createDiagnosticModal } from './diagnosticModal';
 import { DrawerManager } from './hudMenus';
@@ -21,6 +22,7 @@ export interface HudCallbacks {
   onFireTech?: (techId: string) => boolean;
   onSendToRest?: (techId: string) => boolean;
   onFocusTech?: (techId: string) => void;
+  onFocusMachine?: (machineId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
   onTogglePower?: (machineId: string) => boolean;
   onMoveMachine?: (machineId: string) => void;
@@ -51,6 +53,7 @@ export interface HudController {
     partsInventory?: Readonly<Record<PartType, PartStock>>,
     partOrders?: readonly PartOrder[],
     staff?: readonly StaffSnapshot[],
+    analytics?: MachineAnalyticsSnapshot,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
@@ -153,6 +156,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
+  const analyticsPanel = createAnalyticsPanel({
+    onFocusMachine: (id) => {
+      drawers.closeAll();
+      callbacks.onFocusMachine?.(id);
+    },
+  });
 
   // Drawer 1: Build
   const buildDrawer = drawers.createDrawer('hud-drawer-build', 'Build');
@@ -196,22 +205,26 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
   staffDrawer.body.append(hireGrid, staffPanel.element);
 
-  // Drawer 3: Ops (Tickets / Parts)
+  // Drawer 3: Ops (Tickets / Parts / Analytics)
   const opsDrawer = drawers.createDrawer('hud-drawer-ops', 'Operations');
-  const opsTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const opsTabs = createEl('div', 'hud-drawer-tabs');
   const ticketsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Tickets (0)');
   const partsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Parts');
-  ticketsTabBtn.type = partsTabBtn.type = 'button';
-  const selectOpsTab = (tab: 'tickets' | 'parts'): void => {
+  const analyticsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Analytics');
+  ticketsTabBtn.type = partsTabBtn.type = analyticsTabBtn.type = 'button';
+  const selectOpsTab = (tab: 'tickets' | 'parts' | 'analytics'): void => {
     ticketsTabBtn.setAttribute('aria-pressed', String(tab === 'tickets'));
     partsTabBtn.setAttribute('aria-pressed', String(tab === 'parts'));
+    analyticsTabBtn.setAttribute('aria-pressed', String(tab === 'analytics'));
     ticketQueue.element.hidden = tab !== 'tickets';
     partsPanel.element.hidden = tab !== 'parts';
+    analyticsPanel.element.hidden = tab !== 'analytics';
   };
   ticketsTabBtn.addEventListener('click', () => selectOpsTab('tickets'));
   partsTabBtn.addEventListener('click', () => selectOpsTab('parts'));
-  opsTabs.append(ticketsTabBtn, partsTabBtn);
-  opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element);
+  analyticsTabBtn.addEventListener('click', () => selectOpsTab('analytics'));
+  opsTabs.append(ticketsTabBtn, partsTabBtn, analyticsTabBtn);
+  opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element);
   selectOpsTab('tickets');
 
   // Cabinet Inspector & live status banner
@@ -279,6 +292,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     partsInventory?: Readonly<Record<PartType, PartStock>>,
     partOrders?: readonly PartOrder[],
     staff?: readonly StaffSnapshot[],
+    analytics?: MachineAnalyticsSnapshot,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -299,13 +313,15 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? []) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
+    const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
 
     ticketsTabBtn.textContent = `Tickets (${tSummary.openCount})`;
     partsTabBtn.textContent = pSummary.outCount > 0 ? `Parts (${pSummary.outCount}!)` : 'Parts';
+    analyticsTabBtn.textContent = aSummary.flaggedCount > 0 ? `Analytics (${aSummary.flaggedCount}!)` : 'Analytics';
     staffNavBadge.textContent = `(${sSummary.count})`;
     staffNavBtn.dataset.alert = String(sSummary.tiredCount > 0);
     opsNavBadge.textContent = `(${tSummary.openCount})`;
-    opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0);
+    opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
   }
 
   function destroy(): void {

@@ -1,4 +1,4 @@
-import type { FaultId, Machine, MachineMetrics, MealEntry, MealRole, SlotTech } from './types';
+import type { FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
 
 export const MEAL_TUNING = {
   maxLogEntries: 25,
@@ -126,4 +126,76 @@ export function getRepairMealReason(faultId: FaultId, hasPart: boolean): string 
   if (hasPart) return 'PART_SWAP';
   if (faultId === 'TITO_JAM' || faultId === 'BILL_VAL_JAM') return 'JAM_CLEAR';
   return 'REPAIR';
+}
+
+export interface MachineAnalyticsRow {
+  readonly id: string;
+  readonly state: MachineState;
+  readonly uptimePct: number;
+  readonly netProfit: number;
+  readonly faultCount: number;
+  readonly mealEntries: number;
+  readonly missedSignOffs: number;
+  readonly rootCauseFlagged: boolean;
+  readonly flaggedFaultId?: FaultId;
+  readonly isDonor: boolean;
+}
+
+export interface MachineAnalyticsSummary {
+  readonly floorAvgUptimePct: number;
+  readonly totalNetProfit: number;
+  readonly flaggedCount: number;
+  readonly donorCount: number;
+}
+
+export interface MachineAnalyticsSnapshot {
+  readonly rows: readonly MachineAnalyticsRow[];
+  readonly summary: MachineAnalyticsSummary;
+}
+
+export function getMachineAnalyticsSnapshot(state: SimState): MachineAnalyticsSnapshot {
+  let uptimeSum = 0;
+  let totalNetProfit = 0;
+  let flaggedCount = 0;
+  let donorCount = 0;
+
+  const rows: MachineAnalyticsRow[] = state.machines.map((machine) => {
+    const metrics = machine.metrics;
+    const mealLog = Array.isArray(machine.mealLog) ? machine.mealLog : [];
+    const uptimeSec = typeof metrics?.uptimeSec === 'number' ? metrics.uptimeSec : 0;
+    const downtimeSec = typeof metrics?.downtimeSec === 'number' ? metrics.downtimeSec : 0;
+    const totalSec = uptimeSec + downtimeSec;
+    const uptimePct = totalSec > 0 ? Math.max(0, Math.min(100, Math.round((uptimeSec / totalSec) * 100))) : 100;
+    const totalRevenue = typeof metrics?.totalRevenue === 'number' ? metrics.totalRevenue : (machine.totalRevenue ?? 0);
+    const totalRepairCost = typeof metrics?.totalRepairCost === 'number' ? metrics.totalRepairCost : 0;
+    const netProfit = totalRevenue - totalRepairCost;
+    const faultCount = typeof metrics?.faultCount === 'number' ? metrics.faultCount : 0;
+    const missedSignOffs = mealLog.filter((e) => e.missedSignOff === true).length;
+    const rootCauseFlagged = Boolean(metrics?.rootCauseFlagged);
+    const isDonor = machine.state === 'PARTS_DONOR';
+
+    uptimeSum += uptimePct;
+    totalNetProfit += netProfit;
+    if (rootCauseFlagged) flaggedCount += 1;
+    if (isDonor) donorCount += 1;
+
+    return {
+      id: machine.id,
+      state: machine.state,
+      uptimePct,
+      netProfit,
+      faultCount,
+      mealEntries: mealLog.length,
+      missedSignOffs,
+      rootCauseFlagged,
+      ...(metrics?.flaggedFaultId !== undefined ? { flaggedFaultId: metrics.flaggedFaultId } : {}),
+      isDonor,
+    };
+  });
+
+  const floorAvgUptimePct = rows.length > 0 ? Math.round(uptimeSum / rows.length) : 100;
+  return {
+    rows,
+    summary: { floorAvgUptimePct, totalNetProfit, flaggedCount, donorCount },
+  };
 }

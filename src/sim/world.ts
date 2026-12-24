@@ -21,7 +21,8 @@ export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './wor
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
-export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getStaffInitials } from './meal';
+export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getStaffInitials } from './meal';
+export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export { completeManualDiagnosis } from './tech';
 export {

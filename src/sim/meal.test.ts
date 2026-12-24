@@ -4,6 +4,7 @@ import { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getStaffInit
 import {
   completeManualDiagnosis,
   createDefaultWorld,
+  getMachineAnalyticsSnapshot,
   restoreDonorMachine,
   swapPartFromDonor,
   tickWorld,
@@ -103,5 +104,59 @@ describe('MEAL access log, repeat-issue detection, and machine metrics', () => {
     expect(flagged.metrics.flaggedFaultId).toBe('BILL_VAL_FAIL');
     expect(flagged.metrics.downtimeSec).toBeGreaterThan(0);
     expect(flagged.metrics.faultCount).toBe(1);
+  });
+
+  it('computes floor analytics rows and summary accurately across healthy, flagged, and donor cabinets', () => {
+    const state = createDefaultWorld();
+    const cab1 = state.machines.find((m) => m.id === 'cab-1')!;
+    const cab2 = state.machines.find((m) => m.id === 'cab-2')!;
+    const cab3 = state.machines.find((m) => m.id === 'cab-3')!;
+
+    // cab-1: 0s elapsed -> default 100% uptime
+    // cab-2: 60s up, 40s down, net -$50, 3 faults, 2 MEAL entries (1 missed sign-off), flagged repeat
+    cab2.metrics = {
+      uptimeSec: 60,
+      downtimeSec: 40,
+      totalRevenue: 150,
+      totalRepairCost: 200,
+      faultCount: 3,
+      rootCauseFlagged: true,
+      flaggedFaultId: 'BILL_VAL_FAIL',
+    };
+    appendMealEntry(cab2, { timestampSec: 10, initials: 'AX', role: 'green_tech', reason: 'DIAG', faultId: 'BILL_VAL_FAIL', missedSignOff: true });
+    appendMealEntry(cab2, { timestampSec: 20, initials: 'MO', role: 'lead_tech', reason: 'ROOT_CAUSE', faultId: 'BILL_VAL_FAIL' });
+
+    // cab-3: parts donor
+    cab3.state = 'PARTS_DONOR';
+    cab3.metrics = { uptimeSec: 80, downtimeSec: 20, totalRevenue: 300, totalRepairCost: 50, faultCount: 1 };
+
+    const analytics = getMachineAnalyticsSnapshot(state);
+    expect(analytics.rows.length).toBe(state.machines.length);
+
+    const r1 = analytics.rows.find((r) => r.id === cab1.id)!;
+    expect(r1.uptimePct).toBe(100);
+    expect(r1.netProfit).toBe(0);
+    expect(r1.isDonor).toBe(false);
+
+    const r2 = analytics.rows.find((r) => r.id === cab2.id)!;
+    expect(r2.uptimePct).toBe(60);
+    expect(r2.netProfit).toBe(-50);
+    expect(r2.faultCount).toBe(3);
+    expect(r2.mealEntries).toBe(2);
+    expect(r2.missedSignOffs).toBe(1);
+    expect(r2.rootCauseFlagged).toBe(true);
+    expect(r2.flaggedFaultId).toBe('BILL_VAL_FAIL');
+
+    const r3 = analytics.rows.find((r) => r.id === cab3.id)!;
+    expect(r3.uptimePct).toBe(80);
+    expect(r3.netProfit).toBe(250);
+    expect(r3.isDonor).toBe(true);
+
+    expect(analytics.summary.flaggedCount).toBe(1);
+    expect(analytics.summary.donorCount).toBe(1);
+    expect(analytics.summary.totalNetProfit).toBe(200);
+    expect(analytics.summary.floorAvgUptimePct).toBe(
+      Math.round((analytics.rows.reduce((sum, r) => sum + r.uptimePct, 0)) / analytics.rows.length),
+    );
   });
 });

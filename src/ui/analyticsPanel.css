@@ -1,0 +1,212 @@
+.hud-analytics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-analytics-panel[hidden] {
+  display: none !important;
+}
+
+.hud-analytics-summary {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.hud-analytics-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 4px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface-strong);
+  text-align: center;
+}
+
+.hud-analytics-lbl {
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-analytics-val {
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-analytics-val[data-tone='pos'],
+.hud-analytics-metric[data-tone='pos'] {
+  color: var(--hud-ok);
+}
+
+.hud-analytics-val[data-tone='neg'],
+.hud-analytics-metric[data-tone='neg'] {
+  color: var(--hud-danger);
+}
+
+.hud-analytics-val[data-tone='warn'],
+.hud-analytics-metric[data-tone='warn'] {
+  color: var(--hud-warn);
+}
+
+.hud-analytics-val[data-tone='donor'] {
+  color: #fb923c;
+}
+
+.hud-analytics-sorts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.hud-analytics-sort {
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: 4px 5px;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.hud-analytics-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-block-size: 280px;
+  overflow-y: auto;
+}
+
+.hud-analytics-empty {
+  padding: 12px 6px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--hud-muted);
+}
+
+.hud-analytics-row {
+  appearance: none;
+  inline-size: 100%;
+  min-block-size: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+  color: var(--hud-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hud-analytics-row:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .hud-analytics-row:hover {
+    border-color: var(--hud-accent);
+  }
+}
+
+.hud-analytics-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hud-analytics-id {
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.hud-analytics-state {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.hud-analytics-state[data-state='IN_USE'] {
+  border-color: var(--hud-ok);
+  color: var(--hud-ok);
+}
+
+.hud-analytics-state[data-state='FAULTED'] {
+  border-color: var(--hud-danger);
+  color: #fecaca;
+}
+
+.hud-analytics-state[data-state='PARTS_DONOR'] {
+  border-color: #f97316;
+  color: #fed7aa;
+}
+
+.hud-analytics-badges {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.hud-analytics-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-badge-repeat {
+  border: 1px solid var(--hud-accent);
+  background: rgba(12, 74, 110, 0.72);
+  color: #e0f2fe;
+}
+
+.hud-badge-meal {
+  border: 1px solid var(--hud-warn);
+  background: rgba(120, 53, 15, 0.65);
+  color: #fef3c7;
+}
+
+.hud-badge-donor {
+  border: 1px solid #f97316;
+  background: rgba(124, 45, 18, 0.72);
+  color: #ffedd5;
+}
+
+.hud-analytics-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-muted);
+}
+
+@media (forced-colors: active) {
+  .hud-analytics-cell,
+  .hud-analytics-row,
+  .hud-analytics-state,
+  .hud-analytics-badge {
+    background: Canvas;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+}
