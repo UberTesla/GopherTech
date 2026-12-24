@@ -296,18 +296,19 @@ export class GameScene extends Phaser.Scene {
         drawPatronBody(g, item.patron, this.layout);
       } else {
         activeTechIds.add(item.tech.id);
-        const { sx, labelY } = drawTechBody(g, item.tech, this.layout);
+        const { sx, labelY } = drawTechBody(g, item.tech, this.layout, flashBright);
         const initial = item.tech.name.charAt(0).toUpperCase();
+        const roleLabelColor = RENDER_CONFIG.roleLabelColors[item.tech.role];
         let label = this.techLabels.get(item.tech.id);
         if (!label) {
           label = this.add.text(sx, labelY, initial, {
             fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
-            color: RENDER_CONFIG.techLabelColor, backgroundColor: 'rgba(15, 23, 42, 0.8)', padding: { x: 3, y: 1 },
+            color: roleLabelColor, backgroundColor: 'rgba(15, 23, 42, 0.85)', padding: { x: 3, y: 1 },
           });
           label.setOrigin(0.5, 1);
           this.techLabels.set(item.tech.id, label);
         } else {
-          label.setText(initial); label.setFontSize(`${fontSize}px`); label.setPosition(sx, labelY);
+          label.setText(initial); label.setFontSize(`${fontSize}px`); label.setColor(roleLabelColor); label.setPosition(sx, labelY);
         }
       }
     }

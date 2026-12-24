@@ -1,5 +1,5 @@
-import type { SimSpeed, Ticket } from '../sim/types';
-import { BUILD_COSTS, WORLD_TUNING } from '../sim/world';
+import type { SimSpeed, StaffRole, Ticket } from '../sim/types';
+import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { createCabinetInspector, FAULT_META } from './inspector';
 import type { CabinetInspectorData } from './inspector';
@@ -9,7 +9,7 @@ export type PlacementMode = 'cabinet' | 'parts_cage' | null;
 export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onPlacementModeChange: (mode: PlacementMode) => void;
-  onHireTech: (name: string) => boolean;
+  onHireTech: (name: string, role: StaffRole) => boolean;
   onPrioritizeMachine?: (machineId: string) => boolean;
   onTogglePower?: (machineId: string) => boolean;
   onCloseInspector?: () => void;
@@ -204,12 +204,33 @@ export function initHud(
   partsBtn.type = 'button';
   partsBtn.setAttribute('aria-pressed', 'false');
 
-  const hireBtn = createEl(
-    'button',
-    'hud-btn hud-action-btn hud-hire-btn',
-    `Hire Tech (${currencyFormatter.format(WORLD_TUNING.techHireCost)})`,
-  );
-  hireBtn.type = 'button';
+  const hireRoles: readonly { role: StaffRole; label: string }[] = [
+    { role: 'attendant', label: '+ Attendant' },
+    { role: 'green_tech', label: '+ Green Tech' },
+    { role: 'lead_tech', label: '+ Lead Tech' },
+  ];
+  const hireButtons = hireRoles.map(({ role, label }) => {
+    const btn = createEl(
+      'button',
+      'hud-btn hud-action-btn hud-hire-btn',
+      `${label} (${currencyFormatter.format(HIRE_COSTS[role])})`,
+    );
+    btn.type = 'button';
+    btn.dataset.role = role;
+    btn.addEventListener('click', () => {
+      const name =
+        hireCounter < HUD_CONFIG.techNames.length
+          ? HUD_CONFIG.techNames[hireCounter]
+          : `Staff ${hireCounter + 1}`;
+      if (callbacks.onHireTech(name, role)) {
+        hireCounter += 1;
+        announce(`Hired ${name} (${label.slice(2)})`);
+      } else {
+        announce(`Insufficient cash to hire ${label.slice(2)}`);
+      }
+    });
+    return btn;
+  });
 
   const togglePlacement = (target: Exclude<PlacementMode, null>): void => {
     const next: PlacementMode = currentPlacementMode === target ? null : target;
@@ -219,19 +240,6 @@ export function initHud(
 
   cabinetBtn.addEventListener('click', () => togglePlacement('cabinet'));
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
-  hireBtn.addEventListener('click', () => {
-    const name =
-      hireCounter < HUD_CONFIG.techNames.length
-        ? HUD_CONFIG.techNames[hireCounter]
-        : `Tech ${hireCounter + 1}`;
-    const hired = callbacks.onHireTech(name);
-    if (hired) {
-      hireCounter += 1;
-      announce(`Hired ${name}`);
-    } else {
-      announce('Insufficient cash to hire tech');
-    }
-  });
 
   const inspector = createCabinetInspector({
     onPrioritize: (machineId) => {
@@ -249,7 +257,7 @@ export function initHud(
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
-  bottomBar.append(cabinetBtn, partsBtn, hireBtn);
+  bottomBar.append(cabinetBtn, partsBtn, ...hireButtons);
   installRovingTabindexFallback(bottomBar);
   bottomWrap.append(inspector.element, statusEl, bottomBar);
 

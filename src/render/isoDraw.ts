@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import type { Machine, MachineState, Patron, PatronState, SimEventKind, SlotTech, TechState, TileType } from '../sim/types';
+import type { Machine, MachineState, Patron, PatronState, SimEventKind, SlotTech, StaffRole, TechState, TileType } from '../sim/types';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 
@@ -39,6 +39,16 @@ export const RENDER_CONFIG = {
     IDLE: 0xf8fafc, WALKING_TO_CABINET: 0x84cc16, DIAGNOSING: 0xfacc15,
     WALKING_TO_PARTS: 0xf59e0b, REPAIRING: 0xfde047, RESTING: 0x7dd3fc,
   } as Readonly<Record<TechState, number>>,
+  roleColors: {
+    attendant: 0xec4899,
+    green_tech: 0x84cc16,
+    lead_tech: 0xf59e0b,
+  } as Readonly<Record<StaffRole, number>>,
+  roleLabelColors: {
+    attendant: '#f9a8d4',
+    green_tech: '#bef264',
+    lead_tech: '#fde68a',
+  } as Readonly<Record<StaffRole, string>>,
   patronColors: {
     WALKING_TO_CABINET: 0xd946ef,
     PLAYING: 0xfef3c7,
@@ -207,17 +217,31 @@ export function drawTechBody(
   g: Phaser.GameObjects.Graphics,
   tech: SlotTech,
   layout: IsoLayout,
+  flashBright: boolean,
 ): { sx: number; labelY: number } {
   const { originX, originY, scale } = layout;
   const { sx, sy } = gridToIso(tech.pos.x, tech.pos.y, originX, originY, scale);
   const r = Math.max(4, TILE_W * scale * RENDER_CONFIG.techRadiusRatio);
   const bodyH = Math.max(10, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.6);
-  const color = RENDER_CONFIG.techColors[tech.state];
+  const roleColor = RENDER_CONFIG.roleColors[tech.role];
+  const stateColor = RENDER_CONFIG.techColors[tech.state];
+  const tipBoosted = tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0;
+
+  if (tipBoosted) {
+    const auraColor = flashBright ? 0xfbbf24 : 0xf472b6;
+    g.lineStyle(2, auraColor, 0.9);
+    g.fillStyle(auraColor, 0.28);
+    g.fillEllipse(sx, sy + 1.5 * scale, r * 3.1, r * 1.65);
+    g.strokeEllipse(sx, sy + 1.5 * scale, r * 3.1, r * 1.65);
+  }
 
   g.fillStyle(0x020617, 0.42); g.fillEllipse(sx, sy + 2 * scale, r * 2.1, r * 1.1);
-  g.fillStyle(shadeHex(color, 0.78), 1); g.fillRect(sx - r, sy - bodyH, r * 2, bodyH); g.fillEllipse(sx, sy, r * 2, r * 0.95);
-  g.fillStyle(shadeHex(color, 1.1), 1); g.lineStyle(1.5, RENDER_CONFIG.techStrokeColor, 1);
+  g.fillStyle(shadeHex(roleColor, 0.78), 1); g.fillRect(sx - r, sy - bodyH, r * 2, bodyH); g.fillEllipse(sx, sy, r * 2, r * 0.95);
+  g.fillStyle(shadeHex(roleColor, 1.1), 1); g.lineStyle(1.5, RENDER_CONFIG.techStrokeColor, 1);
   g.fillEllipse(sx, sy - bodyH, r * 2, r * 0.95); g.strokeEllipse(sx, sy - bodyH, r * 2, r * 0.95);
+  // Small state indicator dot on top cap
+  g.fillStyle(stateColor, 1);
+  g.fillCircle(sx, sy - bodyH, Math.max(2, r * 0.34));
 
   return { sx, labelY: sy - bodyH - r * 0.65 };
 }

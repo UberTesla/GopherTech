@@ -296,8 +296,16 @@
   backdrop-filter: blur(6px);
 }
 
-.hud-hire-btn {
-  border-color: #22c55e;
+.hud-hire-btn[data-role='attendant'] {
+  border-color: #ec4899;
+}
+
+.hud-hire-btn[data-role='green_tech'] {
+  border-color: #84cc16;
+}
+
+.hud-hire-btn[data-role='lead_tech'] {
+  border-color: #f59e0b;
 }
 
 @media (pointer: coarse) {

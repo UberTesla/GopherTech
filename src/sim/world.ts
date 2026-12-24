@@ -1,9 +1,9 @@
-import type { Grid, GridPos, GridTile, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech } from './types';
+import type { Grid, GridPos, GridTile, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech, StaffRole } from './types';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
-import { isInBounds, isWalkableTile } from './pathfinding';
+import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
-import { createTech, tickTech } from './tech';
+import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
 
@@ -21,8 +21,12 @@ export const WORLD_TUNING = {
   startingCash: 10000, startingReputation: 100, minReputation: 0, maxReputation: 100,
   maxRawDtSec: 0.25, patronSpawnIntervalSec: 3, wageIntervalSec: 60, wageSimHoursPerPayroll: 1,
   patronAbandonedRepPenalty: 5, repairBonusCash: 25, repairReputationBonus: 1, techHireCost: 500,
-  cashPopupThreshold: 15, maxQueuedEvents: 40,
+  cashPopupThreshold: 15, maxQueuedEvents: 40, tipRadarChanceOnPayout: 0.25,
 } as const;
+
+export const HIRE_COSTS: Readonly<Record<StaffRole, number>> = {
+  attendant: 300, green_tech: 500, lead_tech: 1200,
+};
 
 export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
   cabinet: 1200, parts_cage: 800, break_room: 400,
@@ -123,8 +127,9 @@ export function createDefaultWorld(): SimState {
   });
 
   const techs: SlotTech[] = [
-    createTech('tech-1', 'Alex', 2, 4, { skill: 55, speed: 55, stamina: 100, patience: 55 }),
-    createTech('tech-2', 'Morgan', 10, 4, { skill: 50, speed: 60, stamina: 100, patience: 50 }),
+    createTech('tech-1', 'Mia', 6, 10, 'attendant'),
+    createTech('tech-2', 'Alex', 2, 4, 'green_tech'),
+    createTech('tech-3', 'Morgan', 10, 4, 'lead_tech'),
   ];
 
   const partsInventory: Record<PartType, number> = {
@@ -184,6 +189,16 @@ export function tickWorld(
         const remaining = acc % WORLD_TUNING.cashPopupThreshold;
         counters.cashAccByMachine.set(result.machine.id, remaining);
         pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${WORLD_TUNING.cashPopupThreshold}`, 'cash');
+        for (const tech of state.techs) {
+          if (
+            tech.role === 'attendant' &&
+            (tech.tipBoostTimer ?? 0) <= 0 &&
+            manhattanDistance(tech.pos, result.machine.pos) <= TECH_TUNING.tipRadarRangeTiles &&
+            rng() < WORLD_TUNING.tipRadarChanceOnPayout
+          ) {
+            grantTipBoost(tech, state);
+          }
+        }
       } else {
         counters.cashAccByMachine.set(result.machine.id, acc);
       }
@@ -203,6 +218,8 @@ export function tickWorld(
           status: 'OPEN',
           assignedTechId: null,
           createdAtSec: state.elapsedSec,
+          assignedRole: FAULTS_BY_ID[result.machine.activeFaultId].initialRole,
+          escalated: false,
         });
       }
     }
@@ -301,9 +318,10 @@ export function placeTile(
   return true;
 }
 
-export function hireTech(state: SimState, name: string): SlotTech | null {
+export function hireTech(state: SimState, name: string, role: StaffRole = 'green_tech'): SlotTech | null {
   const trimmedName = name.trim();
-  if (trimmedName.length === 0 || state.cash < WORLD_TUNING.techHireCost) {
+  const cost = HIRE_COSTS[role];
+  if (trimmedName.length === 0 || state.cash < cost) {
     return null;
   }
 
@@ -312,10 +330,10 @@ export function hireTech(state: SimState, name: string): SlotTech | null {
     return null;
   }
 
-  state.cash -= WORLD_TUNING.techHireCost;
+  state.cash -= cost;
   const counters = getCounters(state);
   counters.tech += 1;
-  const tech = createTech(`tech-${counters.tech}`, trimmedName, spawn.x, spawn.y);
+  const tech = createTech(`tech-${counters.tech}`, trimmedName, spawn.x, spawn.y, role);
   state.techs.push(tech);
   return tech;
 }

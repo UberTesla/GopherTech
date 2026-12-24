@@ -37,8 +37,8 @@ export const hud = initHud({
     placementMode = mode;
     gameScene.setPlacementActive(mode !== null);
   },
-  onHireTech: (name) => {
-    const hired = hireTech(gameScene.getSimState(), name);
+  onHireTech: (name, role) => {
+    const hired = hireTech(gameScene.getSimState(), name, role);
     gameScene.notifyHud();
     return hired !== null;
   },

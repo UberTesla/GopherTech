@@ -1,4 +1,4 @@
-import type { Grid, GridPos, Machine, PartType, SimState, SlotTech, Ticket } from './types';
+import type { Grid, GridPos, Machine, PartType, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime } from './faults';
 import { setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
@@ -9,8 +9,17 @@ export const TECH_TUNING = {
   baseWalkTilesPerSec: 1.5, maxSpeedWalkBonus: 2.0, tiredSpeedMultiplier: 0.65,
   lowStaminaThreshold: 20, restExitStamina: 90,
   walkStaminaDrainPerSec: 1.2, workStaminaDrainPerSec: 0.8, staminaRecoverPerSec: 12,
+  tipBoostMultiplier: 1.8, tipBoostDurationSec: 8, tipQuickResolveSec: 18, tipRadarRangeTiles: 6,
   timerEpsilonSec: 1e-9,
 } as const;
+
+export const ROLE_DEFAULTS: Readonly<
+  Record<StaffRole, { skill: number; speed: number; stamina: number; patience: number; wagePerHour: number }>
+> = {
+  attendant: { skill: 40, speed: 82, stamina: 100, patience: 70, wagePerHour: 15 },
+  green_tech: { skill: 42, speed: 55, stamina: 100, patience: 50, wagePerHour: 24 },
+  lead_tech: { skill: 88, speed: 65, stamina: 100, patience: 75, wagePerHour: 45 },
+};
 
 export const PART_COSTS: Readonly<Record<PartType, number>> = {
   PRINTER_PAPER: 15, BUTTON_PACK: 60, BILL_VALIDATOR: 250, TOUCHSCREEN: 320, POWER_SUPPLY: 280,
@@ -31,9 +40,25 @@ function getWalkSpeed(tech: SlotTech): number {
   const base =
     TECH_TUNING.baseWalkTilesPerSec +
     (clampStat(tech.speed) / TECH_TUNING.maxStat) * TECH_TUNING.maxSpeedWalkBonus;
-  return tech.stamina < TECH_TUNING.lowStaminaThreshold
+  const fatigued = tech.stamina < TECH_TUNING.lowStaminaThreshold
     ? base * TECH_TUNING.tiredSpeedMultiplier
     : base;
+  return tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0
+    ? fatigued * TECH_TUNING.tipBoostMultiplier
+    : fatigued;
+}
+
+export function grantTipBoost(tech: SlotTech, state: SimState): boolean {
+  if (tech.role !== 'attendant') return false;
+  const alreadyBoosted = (tech.tipBoostTimer ?? 0) > 0;
+  tech.tipBoostTimer = TECH_TUNING.tipBoostDurationSec;
+  if (!alreadyBoosted) {
+    state.events.push({
+      id: `tip-${Math.round(state.elapsedSec * 100)}-${tech.id}`,
+      x: tech.pos.x, y: tech.pos.y, text: 'TIP!', kind: 'cash',
+    });
+  }
+  return true;
 }
 
 function advanceAlongPath(tech: SlotTech, dtSec: number): boolean {
@@ -129,16 +154,19 @@ export function createTech(
   name: string,
   x: number,
   y: number,
+  role: StaffRole = 'green_tech',
   stats: TechStatsInput = {},
 ): SlotTech {
+  const defaults = ROLE_DEFAULTS[role];
   return {
-    id, name, pos: { x, y }, state: 'IDLE',
-    skill: clampStat(stats.skill ?? TECH_TUNING.defaultSkill),
-    speed: clampStat(stats.speed ?? TECH_TUNING.defaultSpeed),
-    stamina: clampStat(stats.stamina ?? TECH_TUNING.defaultStamina),
-    patience: clampStat(stats.patience ?? TECH_TUNING.defaultPatience),
+    id, name, role, pos: { x, y }, state: 'IDLE',
+    skill: clampStat(stats.skill ?? defaults.skill),
+    speed: clampStat(stats.speed ?? defaults.speed),
+    stamina: clampStat(stats.stamina ?? defaults.stamina),
+    patience: clampStat(stats.patience ?? defaults.patience),
     assignedTicketId: null, carriedPart: null, path: [], actionRemainingSec: 0,
-    wagePerHour: stats.wagePerHour ?? TECH_TUNING.defaultWagePerHour,
+    wagePerHour: stats.wagePerHour ?? defaults.wagePerHour,
+    tipBoostTimer: 0,
   };
 }
 
@@ -149,15 +177,27 @@ export function claimNextTicket(
   grid: Grid,
 ): Ticket | null {
   const machineById = new Map(machines.map((m) => [m.id, m]));
+  const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
+  const isRoleEligible = (t: Ticket): boolean => {
+    if (tech.role === 'lead_tech') return true;
+    if (tech.role === 'attendant') return !t.escalated && getTargetRole(t) === 'attendant';
+    return getTargetRole(t) === 'green_tech';
+  };
   const candidates = tickets
     .filter((t) => {
-      if (t.status !== 'OPEN' || t.assignedTechId !== null) return false;
+      if (t.status !== 'OPEN' || t.assignedTechId !== null || !isRoleEligible(t)) return false;
       const m = machineById.get(t.machineId);
       return m !== undefined && (m.state === 'FAULTED' || m.state === 'AWAITING_PART');
     })
     .sort((a, b) => {
       const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
       if (boostDiff !== 0) return boostDiff;
+      if (tech.role === 'lead_tech') {
+        const escDiff = (b.escalated ? 1 : 0) - (a.escalated ? 1 : 0);
+        if (escDiff !== 0) return escDiff;
+        const leadDiff = (getTargetRole(b) === 'lead_tech' ? 1 : 0) - (getTargetRole(a) === 'lead_tech' ? 1 : 0);
+        if (leadDiff !== 0) return leadDiff;
+      }
       if (a.severity !== b.severity) return a.severity - b.severity;
       const distDiff =
         manhattanDistance(tech.pos, machineById.get(a.machineId)!.pos) -
@@ -187,6 +227,9 @@ export function claimNextTicket(
 
 export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTech {
   if (dtSec <= 0) return tech;
+  if ((tech.tipBoostTimer ?? 0) > 0) {
+    tech.tipBoostTimer = Math.max(0, (tech.tipBoostTimer ?? 0) - dtSec);
+  }
 
   switch (tech.state) {
     case 'IDLE': {
@@ -315,6 +358,9 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       }
       state.machines[ctx.machineIndex] = startReboot(ctx.machine);
       ctx.ticket.status = 'RESOLVED';
+      if (tech.role === 'attendant' && state.elapsedSec - ctx.ticket.createdAtSec <= TECH_TUNING.tipQuickResolveSec) {
+        grantTipBoost(tech, state);
+      }
       resetTechToIdle(tech);
       return tech;
     }

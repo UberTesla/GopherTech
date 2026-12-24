@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILD_COSTS,
-  WORLD_TUNING,
+  HIRE_COSTS,
   createDefaultWorld,
   getStatsSnapshot,
   hireTech,
@@ -56,7 +56,7 @@ describe('world loop, economy, and actions', () => {
     expect(state.tickets.length).toBeGreaterThan(0);
     expect(resolvedTickets.length).toBeGreaterThan(0);
     expect(sawPartFetch).toBe(true);
-    expect(getStatsSnapshot(state).techCount).toBe(2);
+    expect(getStatsSnapshot(state).techCount).toBe(3);
   });
 
   it('fully pauses elapsed time and revenue when speed is 0', () => {
@@ -102,16 +102,22 @@ describe('world loop, economy, and actions', () => {
     expect(state.grid.tiles[0][0].walkable).toBe(false);
   });
 
-  it('hireTech deducts the hiring fee and spawns the new tech on a walkable tile', () => {
+  it('hireTech deducts role-specific hiring fees and spawns on a walkable tile', () => {
     const state = createDefaultWorld();
     const initialCash = state.cash;
     const initialCount = state.techs.length;
 
-    const hired = hireTech(state, 'Jordan');
-    expect(hired).not.toBeNull();
-    expect(hired!.name).toBe('Jordan');
-    expect(state.cash).toBe(initialCash - WORLD_TUNING.techHireCost);
-    expect(state.techs.length).toBe(initialCount + 1);
-    expect(isWalkableTile(state.grid, hired!.pos)).toBe(true);
+    const attendant = hireTech(state, 'Riley', 'attendant');
+    expect(attendant).not.toBeNull();
+    expect(attendant!.role).toBe('attendant');
+    expect(state.cash).toBe(initialCash - HIRE_COSTS.attendant);
+    expect(isWalkableTile(state.grid, attendant!.pos)).toBe(true);
+
+    const lead = hireTech(state, 'Jordan', 'lead_tech');
+    expect(lead).not.toBeNull();
+    expect(lead!.role).toBe('lead_tech');
+    expect(state.cash).toBe(initialCash - HIRE_COSTS.attendant - HIRE_COSTS.lead_tech);
+    expect(state.techs.length).toBe(initialCount + 2);
+    expect(isWalkableTile(state.grid, lead!.pos)).toBe(true);
   });
 });

@@ -56,6 +56,8 @@ export type FaultId =
   | 'PSU_FAULT'
   | 'RAM_CLEAR_TILT';
 
+export type StaffRole = 'attendant' | 'green_tech' | 'lead_tech';
+
 export type FaultSeverity = 1 | 2 | 3;
 
 export interface FaultDef {
@@ -65,6 +67,7 @@ export interface FaultDef {
   readonly baseRepairSec: number;
   readonly requiredPart: PartType | null;
   readonly weight: number;
+  readonly initialRole: StaffRole;
 }
 
 export type TicketStatus = 'OPEN' | 'ASSIGNED' | 'RESOLVED';
@@ -78,6 +81,8 @@ export interface Ticket {
   assignedTechId: string | null;
   createdAtSec: number;
   priorityBoost?: boolean;
+  assignedRole?: StaffRole;
+  escalated?: boolean;
 }
 
 export interface Machine {
@@ -97,6 +102,7 @@ export interface Machine {
 export interface SlotTech {
   id: string;
   name: string;
+  role: StaffRole;
   pos: GridPos;
   state: TechState;
   skill: number;
@@ -108,6 +114,7 @@ export interface SlotTech {
   path: GridPos[];
   actionRemainingSec: number;
   wagePerHour: number;
+  tipBoostTimer?: number;
 }
 
 export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';
