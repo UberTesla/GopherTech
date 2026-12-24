@@ -97,6 +97,45 @@
   font-size: 0.76rem;
 }
 
+.hud-drawer-tabs-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.hud-ctrl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-ctrl-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-ctrl-grid-4,
+.hud-camera-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.hud-ctrl-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.hud-ctrl-btn,
+.hud-ctrl-cam-btn {
+  min-inline-size: 0;
+  min-block-size: 2.15rem;
+  padding: 5px 6px;
+  font-size: 0.76rem;
+}
+
 .hud-drawer-btn {
   min-inline-size: 0;
   font-size: 0.78rem;
@@ -115,35 +154,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.hud-top-utils {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-inline-start: auto;
-  pointer-events: auto;
-}
-
-.hud-view-cycle-btn {
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-block-size: 2.25rem;
-  padding: 5px 10px;
-  font-size: 0.78rem;
-  background: var(--hud-bg);
-}
-
-.hud-view-cycle-btn[data-mode='xray'] {
-  border-color: var(--hud-accent);
-  color: var(--hud-accent);
-}
-
-.hud-view-cycle-btn[data-mode='outline'] {
-  border-color: var(--hud-warn);
-  color: #fde68a;
 }
 
 .hud-nav-btn {
@@ -169,8 +179,7 @@
 
 @media (forced-colors: active) {
   .hud-drawer,
-  .hud-drawer-close,
-  .hud-view-cycle-btn {
+  .hud-drawer-close {
     background: Canvas;
     color: ButtonText;
     border-color: ButtonText;
