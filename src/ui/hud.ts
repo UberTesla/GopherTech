@@ -3,8 +3,9 @@ import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { createCameraControls } from './cameraControls';
 import type { CameraCallbacks } from './cameraControls';
-import { createCabinetInspector, FAULT_META } from './inspector';
+import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
+import { createTicketQueue } from './ticketQueue';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
 
@@ -98,10 +99,8 @@ export function initHud(
 ): HudController {
   let currentSpeed: SimSpeed = callbacks.initialSpeed ?? 1;
   let currentPlacementMode: PlacementMode = null;
-  let ticketsExpanded = false;
   let hireCounter = 0;
   let statusTimer: number | undefined;
-  let lastTicketSignature = '';
 
   const overlay = createEl('div', 'hud-overlay');
 
@@ -141,32 +140,8 @@ export function initHud(
   topBar.append(statsWrap, boardChip, speedToolbar);
 
   // Collapsible ticket queue panel
-  const ticketArea = createEl('div', 'hud-ticket-area');
-  const ticketToggle = createEl('button', 'hud-btn hud-ticket-toggle');
-  ticketToggle.type = 'button';
-  ticketToggle.setAttribute('aria-expanded', 'false');
-  ticketToggle.setAttribute('aria-controls', 'hud-ticket-panel');
-  const ticketToggleText = createEl('span', undefined, 'Tickets');
-  const ticketBadge = createEl('span', 'hud-ticket-badge', '(0)');
-  ticketToggle.append(ticketToggleText, ticketBadge);
-
-  const ticketPanel = createEl('section', 'hud-ticket-panel');
-  ticketPanel.id = 'hud-ticket-panel';
-  ticketPanel.setAttribute('aria-label', 'Open tickets');
-  ticketPanel.hidden = true;
-
-  const ticketList = createEl('ul', 'hud-ticket-list');
-  ticketList.setAttribute('role', 'list');
-  ticketPanel.append(ticketList);
-
-  ticketToggle.addEventListener('click', () => {
-    ticketsExpanded = !ticketsExpanded;
-    ticketToggle.setAttribute('aria-expanded', String(ticketsExpanded));
-    ticketPanel.hidden = !ticketsExpanded;
-  });
-
-  ticketArea.append(ticketToggle, ticketPanel);
-  topRow.append(topBar, ticketArea);
+  const ticketQueue = createTicketQueue();
+  topRow.append(topBar, ticketQueue.element);
 
   let storedCount = 0;
 
@@ -333,48 +308,6 @@ export function initHud(
     }
   }
 
-  function updateTicketList(tickets: readonly Ticket[]): void {
-    const open = tickets
-      .filter((t) => t.status !== 'RESOLVED')
-      .sort((a, b) => {
-        const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
-        if (boostDiff !== 0) return boostDiff;
-        return a.severity !== b.severity ? a.severity - b.severity : a.createdAtSec - b.createdAtSec;
-      });
-
-    ticketBadge.textContent = `(${open.length})`;
-    ticketToggle.dataset.alert = open.some((t) => t.severity === 1 || t.priorityBoost) ? 'true' : 'false';
-
-    const signature = open.map((t) => `${t.id}:${t.status}:${t.priorityBoost ? 1 : 0}`).join('|');
-    if (signature === lastTicketSignature) return;
-    lastTicketSignature = signature;
-
-    ticketList.replaceChildren();
-    if (open.length === 0) {
-      ticketList.append(createEl('li', 'hud-ticket-empty', 'No open tickets'));
-      return;
-    }
-
-    for (const ticket of open) {
-      const item = createEl('li', 'hud-ticket-item');
-      item.dataset.severity = String(ticket.severity);
-
-      const sev = createEl('span', 'hud-ticket-sev', `SEV ${ticket.severity}`);
-      const info = createEl('div', 'hud-ticket-info');
-      info.append(
-        createEl('span', 'hud-ticket-fault', FAULT_META[ticket.faultId].label),
-        createEl('span', 'hud-ticket-meta', ticket.machineId),
-      );
-      const statusText =
-        ticket.status === 'ASSIGNED' ? 'CLAIMED' : ticket.priorityBoost ? 'PRIORITY' : 'OPEN';
-      const status = createEl('span', 'hud-ticket-state', statusText);
-      status.dataset.claimed = String(ticket.status === 'ASSIGNED');
-
-      item.append(sev, info, status);
-      ticketList.append(item);
-    }
-  }
-
   function updateHud(snapshot: WorldStatsSnapshot, tickets: readonly Ticket[]): void {
     cashStat.valueEl.textContent = currencyFormatter.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -396,7 +329,7 @@ export function initHud(
           : `Board: ON-SITE ${secs}s`;
     }
 
-    updateTicketList(tickets);
+    ticketQueue.update(tickets);
   }
 
   function destroy(): void {
@@ -407,7 +340,6 @@ export function initHud(
     overlay.remove();
   }
 
-  updateTicketList([]);
   return {
     updateHud,
     updateInspector: inspector.update,

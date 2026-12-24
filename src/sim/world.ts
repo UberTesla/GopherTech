@@ -1,162 +1,24 @@
-import type { Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech, StaffRole } from './types';
-import { createDefaultInspector, tickInspector } from './compliance';
+import type { SimSpeed, SimState, SlotTech, StaffRole } from './types';
+import { tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
-import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
+import { isInBounds, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
+import {
+  BUILD_COSTS,
+  HIRE_COSTS,
+  WORLD_TUNING,
+  clampReputation,
+  findWalkableSpawnTile,
+  getCounters,
+  pushEvent,
+} from './worldSetup';
+import type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
+export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './worldSetup';
+export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
-
-export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
-
-export interface WorldStatsSnapshot {
-  readonly cash: number;
-  readonly reputation: number;
-  readonly openTickets: number;
-  readonly activeMachines: number;
-  readonly faultedMachines: number;
-  readonly storedMachines: number;
-  readonly techCount: number;
-  readonly inspectorStatus: InspectorStatus;
-  readonly inspectorTimerSec: number;
-  readonly inspectorVisitType: InspectorVisitType | null;
-}
-
-export const WORLD_TUNING = {
-  gridWidth: 16, gridHeight: 12,
-  startingCash: 10000, startingReputation: 100, minReputation: 0, maxReputation: 100,
-  maxRawDtSec: 0.25, patronSpawnIntervalSec: 3, wageIntervalSec: 60, wageSimHoursPerPayroll: 1,
-  patronAbandonedRepPenalty: 5, repairBonusCash: 25, repairReputationBonus: 1, techHireCost: 500,
-  cashPopupThreshold: 15, maxQueuedEvents: 40, tipRadarChanceOnPayout: 0.25,
-} as const;
-
-export const HIRE_COSTS: Readonly<Record<StaffRole, number>> = {
-  attendant: 300, green_tech: 500, lead_tech: 1200,
-};
-
-export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
-  cabinet: 1200, parts_cage: 800, break_room: 400,
-};
-
-interface WorldCounters {
-  patron: number;
-  ticket: number;
-  machine: number;
-  tech: number;
-  event: number;
-  cashAccByMachine: Map<string, number>;
-}
-
-const worldCounters = new WeakMap<SimState, WorldCounters>();
-
-function getCounters(state: SimState): WorldCounters {
-  let counters = worldCounters.get(state);
-  if (!counters) {
-    counters = {
-      patron: 0,
-      ticket: state.tickets.length,
-      machine: state.machines.length,
-      tech: state.techs.length,
-      event: state.events.length,
-      cashAccByMachine: new Map(),
-    };
-    worldCounters.set(state, counters);
-  }
-  return counters;
-}
-
-function pushEvent(state: SimState, x: number, y: number, text: string, kind: SimEventKind): void {
-  const counters = getCounters(state);
-  counters.event += 1;
-  state.events.push({ id: `ev-${counters.event}`, x, y, text, kind });
-  if (state.events.length > WORLD_TUNING.maxQueuedEvents) {
-    state.events.splice(0, state.events.length - WORLD_TUNING.maxQueuedEvents);
-  }
-}
-
-const clampReputation = (value: number): number =>
-  Math.max(WORLD_TUNING.minReputation, Math.min(WORLD_TUNING.maxReputation, value));
-
-function createFloorGrid(width: number, height: number): Grid {
-  const tiles: GridTile[][] = [];
-  for (let y = 0; y < height; y += 1) {
-    const row: GridTile[] = [];
-    for (let x = 0; x < width; x += 1) {
-      row.push({ x, y, type: 'floor', walkable: true, entityId: null });
-    }
-    tiles.push(row);
-  }
-  return { width, height, tiles };
-}
-
-function findWalkableSpawnTile(state: SimState): GridPos | null {
-  let fallback: GridPos | null = null;
-  for (let y = 0; y < state.grid.height; y += 1) {
-    for (let x = 0; x < state.grid.width; x += 1) {
-      const pos = { x, y };
-      if (!isWalkableTile(state.grid, pos)) continue;
-      if (fallback === null) fallback = pos;
-      const occupied = state.techs.some(
-        (tech) => Math.round(tech.pos.x) === x && Math.round(tech.pos.y) === y,
-      );
-      if (!occupied) return pos;
-    }
-  }
-  return fallback;
-}
-
-export function createDefaultWorld(): SimState {
-  const grid = createFloorGrid(WORLD_TUNING.gridWidth, WORLD_TUNING.gridHeight);
-
-  // 3x2 break room zone in the upper-left corner
-  for (let y = 1; y <= 2; y += 1) {
-    for (let x = 1; x <= 3; x += 1) {
-      grid.tiles[y][x] = { x, y, type: 'break_room', walkable: true, entityId: null };
-    }
-  }
-
-  // 2 parts cage tiles in the upper-right area
-  const partsCageCoords: readonly GridPos[] = [{ x: 13, y: 1 }, { x: 14, y: 1 }];
-  for (const pos of partsCageCoords) {
-    grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'parts_cage', walkable: false, entityId: null };
-  }
-
-  // 8 starter cabinets in two banks with clear walking aisles
-  const cabinetCoords: readonly GridPos[] = [
-    { x: 4, y: 5 }, { x: 5, y: 5 }, { x: 6, y: 5 }, { x: 7, y: 5 },
-    { x: 4, y: 8 }, { x: 5, y: 8 }, { x: 6, y: 8 }, { x: 7, y: 8 },
-  ];
-  const machines: Machine[] = cabinetCoords.map((pos, index) => {
-    const machine = createMachine(`cab-${index + 1}`, pos.x, pos.y);
-    grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'cabinet', walkable: false, entityId: machine.id };
-    return machine;
-  });
-
-  const techs: SlotTech[] = [
-    createTech('tech-1', 'Mia', 6, 10, 'attendant'),
-    createTech('tech-2', 'Alex', 2, 4, 'green_tech'),
-    createTech('tech-3', 'Morgan', 10, 4, 'lead_tech'),
-  ];
-
-  const partsInventory: Record<PartType, number> = {
-    PRINTER_PAPER: 0, BILL_VALIDATOR: 0, BUTTON_PACK: 0, TOUCHSCREEN: 0, POWER_SUPPLY: 0,
-  };
-
-  // Casino floor entrance doorway on the bottom edge
-  grid.tiles[11][7] = { x: 7, y: 11, type: 'entrance', walkable: true, entityId: null };
-
-  const state: SimState = {
-    elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
-    grid, machines, storedMachines: [], techs, patrons: [], tickets: [], events: [], partsInventory,
-    inspector: createDefaultInspector(),
-  };
-
-  worldCounters.set(state, {
-    patron: 0, ticket: 0, machine: machines.length, tech: techs.length, event: 0, cashAccByMachine: new Map(),
-  });
-  return state;
-}
 
 export function tickWorld(
   state: SimState,
