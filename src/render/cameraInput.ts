@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { CAMERA_LIMITS } from './iso';
 
 const TWIST_THRESHOLD_RAD = Math.PI / 4;
+const SUPPORTS_POPOVER =
+  typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
 export interface CameraInputCallbacks {
   onTap: (sx: number, sy: number) => void;
@@ -33,7 +35,29 @@ export class IsoCameraInput {
   private lastPinchMid: { x: number; y: number } | null = null;
   private lastPinchAngle: number | null = null;
   private twistAccumRad = 0;
+  private blockCanvasUntilMs = 0;
   private panKeys: PanKeys = {};
+
+  private readonly handleWindowInputCapture = (event: Event): void => {
+    const overlayOpen = this.hasOpenOverlay();
+    const onCanvas = this.isCanvasElement(event.target);
+    if (!overlayOpen && onCanvas) return;
+
+    const isTouch = event.type.startsWith('touch')
+      || ('pointerType' in event && (event as PointerEvent).pointerType === 'touch');
+    this.blockCanvasUntilMs = Math.max(
+      this.blockCanvasUntilMs,
+      performance.now() + (isTouch ? 360 : 80),
+    );
+    if (overlayOpen) {
+      this.dragOrigin = null;
+      this.isDragging = false;
+      this.lastPinchDist = null;
+      this.lastPinchMid = null;
+      this.lastPinchAngle = null;
+      this.twistAccumRad = 0;
+    }
+  };
 
   constructor(scene: Phaser.Scene, callbacks: CameraInputCallbacks) {
     this.scene = scene;
@@ -46,6 +70,10 @@ export class IsoCameraInput {
     scene.input.on('pointerup', this.handlePointerUp, this);
     scene.input.on('pointerupoutside', this.handlePointerUpOutside, this);
     scene.input.on('wheel', this.handleWheel, this);
+    window.addEventListener('pointerdown', this.handleWindowInputCapture, { capture: true });
+    window.addEventListener('touchstart', this.handleWindowInputCapture, { capture: true });
+    window.addEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
+    window.addEventListener('click', this.handleWindowInputCapture, { capture: true });
 
     const kb = scene.input.keyboard;
     if (kb) {
@@ -69,6 +97,7 @@ export class IsoCameraInput {
   }
 
   public update(dtSec: number): void {
+    if (this.hasOpenOverlay()) return;
     let vx = 0;
     let vy = 0;
     if (this.panKeys.left?.isDown || this.panKeys.a?.isDown) vx += 1;
@@ -88,6 +117,10 @@ export class IsoCameraInput {
     this.scene.input.off('pointerup', this.handlePointerUp, this);
     this.scene.input.off('pointerupoutside', this.handlePointerUpOutside, this);
     this.scene.input.off('wheel', this.handleWheel, this);
+    window.removeEventListener('pointerdown', this.handleWindowInputCapture, { capture: true });
+    window.removeEventListener('touchstart', this.handleWindowInputCapture, { capture: true });
+    window.removeEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
+    window.removeEventListener('click', this.handleWindowInputCapture, { capture: true });
     const kb = this.scene.input.keyboard;
     if (kb) {
       kb.off('keydown-ESC', this.handleEscape, this);
@@ -99,11 +132,23 @@ export class IsoCameraInput {
     }
   }
 
-  private handleEscape(): void { this.callbacks.onEscape(); }
-  private handleRotateLeft(): void { this.callbacks.onRotate(-1); }
-  private handleRotateRight(): void { this.callbacks.onRotate(1); }
-  private handleToggleProjection(): void { this.callbacks.onToggleProjection?.(); }
-  private handleReset(): void { this.callbacks.onReset(); }
+  private handleEscape(): void {
+    if (document.querySelector('dialog[open]')) return;
+    this.callbacks.onEscape();
+  }
+  private handleRotateLeft(): void { if (!this.hasOpenOverlay()) this.callbacks.onRotate(-1); }
+  private handleRotateRight(): void { if (!this.hasOpenOverlay()) this.callbacks.onRotate(1); }
+  private handleToggleProjection(): void { if (!this.hasOpenOverlay()) this.callbacks.onToggleProjection?.(); }
+  private handleReset(): void { if (!this.hasOpenOverlay()) this.callbacks.onReset(); }
+
+  private hasOpenOverlay(): boolean {
+    if (document.querySelector('dialog[open], .hud-drawer.is-open') !== null) return true;
+    return SUPPORTS_POPOVER && document.querySelector('.hud-drawer:popover-open') !== null;
+  }
+
+  private isCanvasInputBlocked(): boolean {
+    return this.hasOpenOverlay() || performance.now() < this.blockCanvasUntilMs;
+  }
 
   private isCanvasElement(el: unknown): boolean {
     return el === this.scene.game.canvas;
@@ -115,7 +160,7 @@ export class IsoCameraInput {
     _dx: number,
     dy: number,
   ): void {
-    if (pointer.event && !this.isCanvasElement(pointer.event.target)) return;
+    if (this.hasOpenOverlay() || (pointer.event && !this.isCanvasElement(pointer.event.target))) return;
     const factor = dy > 0 ? 0.88 : 1.14;
     this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
   }
@@ -125,7 +170,7 @@ export class IsoCameraInput {
   }
 
   private handlePointerDown(pointer: Phaser.Input.Pointer): void {
-    if (!this.isCanvasElement(pointer.downElement)) return;
+    if (!this.isCanvasElement(pointer.downElement) || this.isCanvasInputBlocked()) return;
     const active = this.getActivePointers();
     if (active.length >= 2) {
       this.isDragging = true;
@@ -148,6 +193,7 @@ export class IsoCameraInput {
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
+    if (this.isCanvasInputBlocked()) return;
     const active = this.getActivePointers();
     if (active.length >= 2) {
       const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
@@ -214,6 +260,7 @@ export class IsoCameraInput {
     if (
       hadOrigin &&
       !wasDragging &&
+      !this.isCanvasInputBlocked() &&
       isPrimaryTap &&
       this.isCanvasElement(pointer.downElement) &&
       this.isCanvasElement(pointer.upElement)

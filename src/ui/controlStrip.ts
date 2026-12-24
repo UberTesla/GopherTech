@@ -68,6 +68,50 @@ function makeBtn(text: string, ariaLabel: string, onClick: () => void): HTMLButt
   return btn;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createSvgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Readonly<Record<string, string>>,
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+  return el;
+}
+
+function createProjectionIcon(mode: ProjectionMode): SVGSVGElement {
+  const svg = createSvgEl('svg', {
+    viewBox: '0 0 16 16',
+    width: '15',
+    height: '15',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '1.4',
+    'stroke-linejoin': 'round',
+    'stroke-linecap': 'round',
+    class: 'hud-strip-icon',
+    'aria-hidden': 'true',
+  });
+  if (mode === 'iso') {
+    svg.append(
+      createSvgEl('polygon', {
+        points: '8,1.5 14,5 8,8.5 2,5',
+        fill: 'currentColor',
+        'fill-opacity': '0.24',
+      }),
+      createSvgEl('path', { d: 'M2,5 V11 L8,14.5 L14,11 V5 M8,8.5 V14.5' }),
+    );
+  } else {
+    svg.append(
+      createSvgEl('rect', { x: '2', y: '2', width: '12', height: '12', rx: '1.5' }),
+      createSvgEl('path', { d: 'M8,2 V14 M2,8 H14' }),
+      createSvgEl('rect', { x: '3.5', y: '3.5', width: '3', height: '3', fill: 'currentColor', 'fill-opacity': '0.35', stroke: 'none' }),
+      createSvgEl('rect', { x: '9.5', y: '9.5', width: '3', height: '3', fill: 'currentColor', 'fill-opacity': '0.35', stroke: 'none' }),
+    );
+  }
+  return svg;
+}
+
 function makeSep(): HTMLSpanElement {
   const sep = document.createElement('span');
   sep.className = 'hud-strip-sep';
@@ -104,7 +148,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   // 2. Projection toggle (Iso / Top-Down) + Fit/Recenter
   strip.append(makeSep());
   const projBtn = makeBtn(
-    currentProjection === 'topdown' ? '⊞ Top' : '◩ Iso',
+    '',
     `Projection: ${currentProjection === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`,
     () => {
       const next: ProjectionMode = callbacks.onToggleProjection
@@ -114,8 +158,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
       callbacks.onAnnounce(`Projection: ${next === 'topdown' ? 'Top-Down' : 'Isometric'}`);
     },
   );
-  projBtn.dataset.projection = currentProjection;
-  projBtn.setAttribute('aria-pressed', String(currentProjection === 'topdown'));
+  setProjectionDisplay(currentProjection);
   strip.append(projBtn);
 
   if (callbacks.onRecenterCamera) {
@@ -212,7 +255,9 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
 
   function setProjectionDisplay(mode: ProjectionMode): void {
     currentProjection = mode;
-    projBtn.textContent = mode === 'topdown' ? '⊞ Top' : '◩ Iso';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = mode === 'topdown' ? 'Top' : 'Iso';
+    projBtn.replaceChildren(createProjectionIcon(mode), textSpan);
     projBtn.dataset.projection = mode;
     projBtn.setAttribute('aria-pressed', String(mode === 'topdown'));
     const label = `Projection: ${mode === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`;
