@@ -8,6 +8,7 @@ export interface CabinetInspectorData {
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
+  readonly assignedTechName: string | null;
 }
 
 export interface InspectorCallbacks {
@@ -16,6 +17,7 @@ export interface InspectorCallbacks {
   onMove: (machineId: string) => void;
   onStore: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
+  onStartManualDiagnosis: (data: CabinetInspectorData) => void;
   onClose: () => void;
 }
 
@@ -96,6 +98,7 @@ export function createCabinetInspector(
   callbacks: InspectorCallbacks,
 ): CabinetInspectorController {
   let currentMachineId: string | null = null;
+  let lastData: CabinetInspectorData | null = null;
   let canPrioritize = false;
   let canTogglePower = false;
   let canRelocate = false;
@@ -191,6 +194,16 @@ export function createCabinetInspector(
   complianceActions.append(standardBoardBtn, emergencyBoardBtn);
   complianceBox.append(complianceNote, complianceActions);
 
+  // Escalated green-tech diagnosis CTA
+  const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnose & Train');
+  diagnoseBtn.type = 'button';
+  diagnoseBtn.hidden = true;
+  diagnoseBtn.addEventListener('click', () => {
+    if (lastData !== null && lastData.ticket?.needsEscalation) {
+      callbacks.onStartManualDiagnosis(lastData);
+    }
+  });
+
   // Action buttons
   const actions = createEl('div', 'hud-inspector-actions');
   const priorityBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Priority Dispatch');
@@ -226,21 +239,24 @@ export function createCabinetInspector(
   });
 
   actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
-  panel.append(header, faultBox, complianceBox, meters, actions);
+  panel.append(header, faultBox, diagnoseBtn, complianceBox, meters, actions);
 
   function update(data: CabinetInspectorData | null): void {
     if (data === null) {
       currentMachineId = null;
+      lastData = null;
       canPrioritize = false;
       canTogglePower = false;
       canRelocate = false;
       canScheduleStandard = false;
       canScheduleEmergency = false;
+      diagnoseBtn.hidden = true;
       panel.hidden = true;
       return;
     }
 
     const { machine, fault, ticket, inspector } = data;
+    lastData = data;
     currentMachineId = machine.id;
     panel.hidden = false;
 
@@ -265,7 +281,10 @@ export function createCabinetInspector(
       faultNameEl.textContent = meta.label;
       faultCodeEl.textContent = `${fault.id} · SEV ${fault.severity}`;
       faultSymptomEl.textContent = meta.symptom;
-      if (ticket?.status === 'ASSIGNED') {
+      if (ticket?.needsEscalation) {
+        faultTicketEl.textContent = 'STUMPED';
+        faultTicketEl.dataset.tone = 'escalation';
+      } else if (ticket?.status === 'ASSIGNED') {
         faultTicketEl.textContent = 'CLAIMED';
         faultTicketEl.dataset.tone = 'ok';
       } else if (ticket?.priorityBoost) {
@@ -279,6 +298,8 @@ export function createCabinetInspector(
         faultTicketEl.dataset.tone = '';
       }
     }
+
+    diagnoseBtn.hidden = !(ticket?.needsEscalation && machine.state === 'DIAGNOSING' && fault !== null);
 
     const wearPct = Math.max(0, Math.min(100, Math.round(machine.wear)));
     wearVal.textContent = `${wearPct}%`;

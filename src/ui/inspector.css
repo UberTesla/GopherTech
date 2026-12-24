@@ -178,6 +178,17 @@
   color: var(--hud-danger);
 }
 
+.hud-inspector-ticket-tag[data-tone='escalation'] {
+  color: #e9d5ff;
+}
+
+.hud-diagnose-btn {
+  border-color: #c084fc;
+  background: #581c87;
+  color: #fef3c7;
+  font-weight: 700;
+}
+
 .hud-inspector-meters {
   display: flex;
   flex-direction: column;

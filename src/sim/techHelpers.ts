@@ -1,4 +1,4 @@
-import type { Grid, GridPos, PartType, SimState, SlotTech, StaffRole } from './types';
+import type { FaultId, Grid, GridPos, PartType, SimState, SlotTech, StaffRole } from './types';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 
 export const TECH_TUNING = {
@@ -8,8 +8,15 @@ export const TECH_TUNING = {
   lowStaminaThreshold: 20, restExitStamina: 90,
   walkStaminaDrainPerSec: 1.2, workStaminaDrainPerSec: 0.8, staminaRecoverPerSec: 12,
   tipBoostMultiplier: 1.8, tipBoostDurationSec: 8, tipQuickResolveSec: 18, tipRadarRangeTiles: 6,
+  leadTeachXp: 50, manualDiagXp: 100, maxMastery: 100,
   baseInstallSec: 5, baseRemovalSec: 4, timerEpsilonSec: 1e-9,
 } as const;
+
+export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<FaultId, number>>>> = {
+  attendant: { TITO_PAPER_OUT: 100, TITO_JAM: 100, BILL_VAL_JAM: 100 },
+  green_tech: { DOOR_OPEN_TILT: 100, TITO_JAM: 100, BUTTON_STUCK: 20, TOUCH_DRIFT: 15 },
+  lead_tech: {},
+};
 
 export const ROLE_DEFAULTS: Readonly<
   Record<StaffRole, { skill: number; speed: number; stamina: number; patience: number; wagePerHour: number }>
@@ -23,7 +30,13 @@ export const PART_COSTS: Readonly<Record<PartType, number>> = {
   PRINTER_PAPER: 15, BUTTON_PACK: 60, BILL_VALIDATOR: 250, TOUCHSCREEN: 320, POWER_SUPPLY: 280,
 };
 
-export type TechStatsInput = Partial<Pick<SlotTech, 'skill' | 'speed' | 'stamina' | 'patience' | 'wagePerHour'>>;
+export type TechStatsInput = Partial<Pick<SlotTech, 'skill' | 'speed' | 'stamina' | 'patience' | 'wagePerHour' | 'knownFaults'>>;
+
+export function grantFaultMastery(tech: SlotTech, faultId: FaultId, xp: number): number {
+  const next = Math.max(0, Math.min(TECH_TUNING.maxMastery, (tech.knownFaults[faultId] ?? 0) + xp));
+  tech.knownFaults[faultId] = next;
+  return next;
+}
 
 const CARDINAL_OFFSETS: readonly GridPos[] = [
   { x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 },
@@ -146,5 +159,6 @@ export function createTech(
     assignedTicketId: null, carriedPart: null, path: [], actionRemainingSec: 0,
     wagePerHour: stats.wagePerHour ?? defaults.wagePerHour,
     tipBoostTimer: 0,
+    knownFaults: { ...DEFAULT_KNOWN_FAULTS[role], ...(stats.knownFaults ?? {}) },
   };
 }

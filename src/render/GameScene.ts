@@ -15,6 +15,7 @@ export interface MachineInspectionSnapshot {
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
+  readonly assignedTechName: string | null;
 }
 
 export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
@@ -49,6 +50,7 @@ export class GameScene extends Phaser.Scene {
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private cameraInput?: IsoCameraInput;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
+  private readonly escalationLabels = new Map<string, Phaser.GameObjects.Text>();
   private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
   private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
@@ -220,6 +222,8 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput?.destroy();
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
+    for (const label of this.escalationLabels.values()) label.destroy();
+    this.escalationLabels.clear();
     this.inspectorLabel?.destroy();
     this.inspectorLabel = undefined;
     for (const popup of this.activePopups) popup.text.destroy();
@@ -301,7 +305,13 @@ export class GameScene extends Phaser.Scene {
     }
     items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.rx - b.rx));
 
+    const escalatedIds = new Set(
+      this.simState.tickets
+        .filter((t) => t.status !== 'RESOLVED' && t.needsEscalation === true)
+        .map((t) => t.machineId),
+    );
     const activeTechIds = new Set<string>();
+    const activeEscalationIds = new Set<string>();
     let sawInspector = false;
     const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
     for (const item of items) {
@@ -309,7 +319,25 @@ export class GameScene extends Phaser.Scene {
         const { sx, sy } = gridToIso(item.x, item.y, this.layout);
         drawPartsCage(g, sx, sy, this.layout);
       } else if (item.kind === 'cabinet') {
-        drawCabinet(g, item.machine, this.layout, flashBright, item.machine.id === this.selectedMachineId, slowPulseAlpha);
+        const isEscalated = escalatedIds.has(item.machine.id);
+        const marker = drawCabinet(
+          g, item.machine, this.layout, flashBright,
+          item.machine.id === this.selectedMachineId, slowPulseAlpha, isEscalated,
+        );
+        if (marker.escalationY !== null) {
+          activeEscalationIds.add(item.machine.id);
+          const qSize = Math.max(10, Math.min(15, Math.floor(13 * scale)));
+          let qLabel = this.escalationLabels.get(item.machine.id);
+          if (!qLabel) {
+            qLabel = this.add.text(marker.sx, marker.escalationY, '?', {
+              fontFamily: 'system-ui, sans-serif', fontSize: `${qSize}px`, fontStyle: 'bold',
+              color: '#fde68a',
+            }).setOrigin(0.5, 0.72).setDepth(50);
+            this.escalationLabels.set(item.machine.id, qLabel);
+          } else {
+            qLabel.setFontSize(`${qSize}px`).setPosition(marker.sx, marker.escalationY);
+          }
+        }
       } else if (item.kind === 'patron') {
         drawPatronBody(g, item.patron, this.layout);
       } else if (item.kind === 'inspector') {
@@ -345,6 +373,9 @@ export class GameScene extends Phaser.Scene {
     for (const [id, label] of this.techLabels.entries()) {
       if (!activeTechIds.has(id)) { label.destroy(); this.techLabels.delete(id); }
     }
+    for (const [id, label] of this.escalationLabels.entries()) {
+      if (!activeEscalationIds.has(id)) { label.destroy(); this.escalationLabels.delete(id); }
+    }
     if (!sawInspector && this.inspectorLabel) {
       this.inspectorLabel.destroy();
       this.inspectorLabel = undefined;
@@ -357,7 +388,9 @@ export class GameScene extends Phaser.Scene {
     if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); return; }
     const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
     const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
-    this.onSelectMachine({ machine, fault, ticket, inspector: this.simState.inspector });
+    const techId = ticket?.escalatedByTechId ?? ticket?.assignedTechId ?? machine.assignedTechId;
+    const assignedTechName = techId !== null ? this.simState.techs.find((t) => t.id === techId)?.name ?? null : null;
+    this.onSelectMachine({ machine, fault, ticket, inspector: this.simState.inspector, assignedTechName });
   }
 
   private emitStatsSnapshot(): void {

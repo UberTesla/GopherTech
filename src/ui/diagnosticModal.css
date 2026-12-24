@@ -1,0 +1,162 @@
+dialog.hud-diag-modal {
+  padding: 0;
+  border: 1px solid #c084fc;
+  border-radius: 14px;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  inline-size: min(400px, calc(100vw - 24px));
+  max-block-size: min(85vh, 520px);
+  box-shadow: 0 20px 50px rgba(2, 6, 23, 0.7);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+dialog.hud-diag-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.hud-diag-modal:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.hud-diag-modal::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.hud-diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.hud-diag-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.hud-diag-close {
+  appearance: none;
+  min-inline-size: 2.5rem;
+  min-block-size: 2.5rem;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hud-diag-close:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+.hud-diag-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.hud-diag-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid #6b21a8;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.hud-diag-fault {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.hud-diag-code {
+  font-size: 0.72rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #d8b4fe;
+}
+
+.hud-diag-symptom,
+.hud-diag-hint {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  color: var(--hud-muted);
+}
+
+.hud-diag-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-diag-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-surface);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hud-diag-step[data-done='true'] {
+  border-color: var(--hud-ok);
+  background: rgba(20, 83, 45, 0.45);
+  color: #dcfce7;
+}
+
+.hud-diag-step[data-locked='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hud-diag-checkbox {
+  accent-color: #c084fc;
+  inline-size: 1.25em;
+  aspect-ratio: 1;
+  margin: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hud-diag-checkbox:focus-visible {
+  outline: 2px solid #c084fc;
+  outline-offset: 2px;
+}
+
+.hud-diag-checkbox:disabled {
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  dialog.hud-diag-modal,
+  .hud-diag-meta,
+  .hud-diag-step,
+  .hud-diag-close {
+    background: Canvas;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+}

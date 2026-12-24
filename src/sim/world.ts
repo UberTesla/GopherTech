@@ -18,7 +18,9 @@ import type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './worldSetup';
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
+export { isFaultMastered } from './faults';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
+export { completeManualDiagnosis } from './tech';
 
 export function tickWorld(
   state: SimState,

@@ -3,10 +3,12 @@ import {
   BUILD_COSTS,
   COMPLIANCE_TUNING,
   HIRE_COSTS,
+  completeManualDiagnosis,
   createDefaultWorld,
   deployStoredMachine,
   getStatsSnapshot,
   hireTech,
+  isFaultMastered,
   moveMachine,
   placeTile,
   scheduleInspector,
@@ -243,5 +245,87 @@ describe('world loop, economy, and actions', () => {
     expect(sawResealed).toBe(true);
     expect(sawFixed).toBe(true);
     expect(state.inspector.status).toBe('IDLE');
+  });
+
+  it('tracks role mastery, stalls green techs on unmastered faults, and supports manual diagnosis', () => {
+    const state = createDefaultWorld();
+    const attendant = state.techs.find((t) => t.role === 'attendant')!;
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+
+    expect(isFaultMastered(attendant, 'TITO_PAPER_OUT')).toBe(true);
+    expect(isFaultMastered(attendant, 'BUTTON_STUCK')).toBe(false);
+    expect(isFaultMastered(green, 'DOOR_OPEN_TILT')).toBe(true);
+    expect(isFaultMastered(green, 'TITO_JAM')).toBe(true);
+    expect(isFaultMastered(green, 'BUTTON_STUCK')).toBe(false);
+    expect(isFaultMastered(lead, 'RAM_CLEAR_TILT')).toBe(true);
+
+    // Keep only the green tech so the manual diagnosis path is tested deterministically
+    state.techs = [green];
+    const rng = () => 0.99;
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'BUTTON_STUCK');
+
+    let sawStumped = false;
+    for (let step = 0; step < 200; step += 1) {
+      tickWorld(state, 0.1, rng);
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'STUMPED!') sawStumped = true;
+      }
+      if (state.tickets.some((t) => t.machineId === 'cab-1' && t.needsEscalation)) break;
+    }
+
+    const stalledTicket = state.tickets.find((t) => t.machineId === 'cab-1')!;
+    expect(sawStumped).toBe(true);
+    expect(stalledTicket.needsEscalation).toBe(true);
+    expect(stalledTicket.escalatedByTechId).toBe(green.id);
+    expect(state.machines.find((m) => m.id === 'cab-1')!.state).toBe('DIAGNOSING');
+
+    expect(completeManualDiagnosis(state, 'cab-1')).toBe(true);
+    expect(isFaultMastered(green, 'BUTTON_STUCK')).toBe(true);
+    expect(state.events.some((ev) => ev.text === 'TRAINED!')).toBe(true);
+    expect(state.machines.find((m) => m.id === 'cab-1')!.state).toBe('AWAITING_PART');
+    expect(green.state).toBe('WALKING_TO_PARTS');
+
+    // Verify green tech fetches the part and completes the repair
+    for (let step = 0; step < 400; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (stalledTicket.status === 'RESOLVED') break;
+    }
+    expect(stalledTicket.status).toBe('RESOLVED');
+  });
+
+  it('allows lead tech to take over a stalled green-tech ticket and grant +50 mastery XP', () => {
+    const state = createDefaultWorld();
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    const initialXp = green.knownFaults.BUTTON_STUCK ?? 0;
+
+    // Pause lead briefly so green tech reaches and stalls on BUTTON_STUCK first
+    state.techs = [green];
+    const rng = () => 0.99;
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'BUTTON_STUCK');
+
+    for (let step = 0; step < 200; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (state.tickets.some((t) => t.machineId === 'cab-1' && t.needsEscalation)) break;
+    }
+    expect(state.tickets.find((t) => t.machineId === 'cab-1')?.needsEscalation).toBe(true);
+
+    // Bring lead tech back to take over and finish the call
+    state.techs = [green, lead];
+    let sawTrained = false;
+    for (let step = 0; step < 500; step += 1) {
+      tickWorld(state, 0.1, rng);
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'TRAINED!') sawTrained = true;
+      }
+      if (state.tickets.find((t) => t.machineId === 'cab-1')?.status === 'RESOLVED') break;
+    }
+
+    expect(state.tickets.find((t) => t.machineId === 'cab-1')?.status).toBe('RESOLVED');
+    expect(sawTrained).toBe(true);
+    expect(green.knownFaults.BUTTON_STUCK).toBe(Math.min(100, initialXp + 50));
   });
 });

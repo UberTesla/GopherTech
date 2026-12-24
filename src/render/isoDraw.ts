@@ -169,7 +169,8 @@ export function drawCabinet(
   flashBright: boolean,
   isSelected: boolean,
   slowPulseAlpha = 1,
-): void {
+  isEscalated = false,
+): { sx: number; escalationY: number | null } {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const isFaulted = machine.state === 'FAULTED';
@@ -187,6 +188,10 @@ export function drawCabinet(
     g.strokePath();
   } else if (isAwaitingInspector) {
     g.lineStyle(2.5, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
+    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96);
+    g.strokePath();
+  } else if (isEscalated) {
+    g.lineStyle(2.5, flashBright ? 0xc084fc : 0xfbbf24, 0.55 + 0.45 * slowPulseAlpha);
     diamondPath(g, sx, sy, hw * 0.96, hh * 0.96);
     g.strokePath();
   }
@@ -215,14 +220,16 @@ export function drawCabinet(
   const by = sy - h - Math.max(2, 4 * scale);
   const br = Math.max(2.5, 4.5 * scale);
   const hasFloorJob = Boolean(machine.pendingRemoval || machine.pendingInstall);
-  const lit = hasFloorJob || isAwaitingInspector || (machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright));
+  const lit = hasFloorJob || isAwaitingInspector || isEscalated || (machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright));
   const bColor = machine.pendingRemoval
     ? (flashBright ? 0xf59e0b : 0x78350f)
     : machine.pendingInstall
       ? (flashBright ? 0x38bdf8 : 0x0369a1)
-      : (lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b);
+      : isEscalated
+        ? (flashBright ? 0xc084fc : 0xfbbf24)
+        : (lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b);
   if (lit && (machine.state !== 'IDLE' || hasFloorJob)) {
-    const haloAlpha = isAwaitingInspector
+    const haloAlpha = isAwaitingInspector || isEscalated
       ? 0.2 + 0.45 * slowPulseAlpha
       : isFaulted
         ? 0.42
@@ -252,6 +259,17 @@ export function drawCabinet(
     g.fillStyle(0xfbbf24, 0.7 + 0.3 * slowPulseAlpha);
     g.fillCircle(sx, badgeY + bh * 0.17, Math.max(1.2, 1.8 * scale));
   }
+
+  let escalationY: number | null = null;
+  if (isEscalated && !isAwaitingInspector) {
+    escalationY = by - br - Math.max(5, 7 * scale);
+    g.fillStyle(0x581c87, 0.94);
+    g.lineStyle(1.6, 0xfbbf24, 0.65 + 0.35 * slowPulseAlpha);
+    const badgeR = Math.max(6, 8.5 * scale);
+    g.fillCircle(sx, escalationY - badgeR * 0.45, badgeR);
+    g.strokeCircle(sx, escalationY - badgeR * 0.45, badgeR);
+  }
+  return { sx, escalationY };
 }
 
 export function drawTechBody(

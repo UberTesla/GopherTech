@@ -57,9 +57,9 @@ export function createTicketQueue(): TicketQueueController {
       });
 
     ticketBadge.textContent = `(${open.length})`;
-    ticketToggle.dataset.alert = open.some((t) => t.severity === 1 || t.priorityBoost) ? 'true' : 'false';
+    ticketToggle.dataset.alert = open.some((t) => t.severity === 1 || t.priorityBoost || t.needsEscalation) ? 'true' : 'false';
 
-    const signature = open.map((t) => `${t.id}:${t.status}:${t.priorityBoost ? 1 : 0}`).join('|');
+    const signature = open.map((t) => `${t.id}:${t.status}:${t.priorityBoost ? 1 : 0}:${t.needsEscalation ? 1 : 0}`).join('|');
     if (signature === lastTicketSignature) return;
     lastTicketSignature = signature;
 
@@ -79,10 +79,15 @@ export function createTicketQueue(): TicketQueueController {
         createEl('span', 'hud-ticket-fault', FAULT_META[ticket.faultId].label),
         createEl('span', 'hud-ticket-meta', ticket.machineId),
       );
-      const statusText =
-        ticket.status === 'ASSIGNED' ? 'CLAIMED' : ticket.priorityBoost ? 'PRIORITY' : 'OPEN';
+      const statusText = ticket.needsEscalation
+        ? 'STUMPED'
+        : ticket.status === 'ASSIGNED'
+          ? 'CLAIMED'
+          : ticket.priorityBoost
+            ? 'PRIORITY'
+            : 'OPEN';
       const status = createEl('span', 'hud-ticket-state', statusText);
-      status.dataset.claimed = String(ticket.status === 'ASSIGNED');
+      status.dataset.claimed = String(ticket.status === 'ASSIGNED' && !ticket.needsEscalation);
 
       item.append(sev, info, status);
       ticketList.append(item);

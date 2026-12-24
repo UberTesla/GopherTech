@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
 import {
+  completeManualDiagnosis,
   deployStoredMachine,
   hireTech,
   moveMachine,
@@ -86,6 +87,11 @@ export const hud = initHud({
   },
   onScheduleInspector: (type) => {
     const ok = scheduleInspector(gameScene.getSimState(), type);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onCompleteManualDiagnosis: (machineId) => {
+    const ok = completeManualDiagnosis(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
     return ok;
   },

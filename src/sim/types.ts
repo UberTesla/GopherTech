@@ -70,6 +70,7 @@ export interface FaultDef {
   readonly weight: number;
   readonly initialRole: StaffRole;
   readonly requiresGamingBoard?: boolean;
+  readonly diagnosticSteps?: readonly string[];
 }
 
 export type TicketStatus = 'OPEN' | 'ASSIGNED' | 'RESOLVED';
@@ -85,6 +86,8 @@ export interface Ticket {
   priorityBoost?: boolean;
   assignedRole?: StaffRole;
   escalated?: boolean;
+  needsEscalation?: boolean;
+  escalatedByTechId?: string;
 }
 
 export interface Machine {
@@ -128,6 +131,7 @@ export interface SlotTech {
   wagePerHour: number;
   tipBoostTimer?: number;
   floorJob?: TechFloorJob | null;
+  knownFaults: Partial<Record<FaultId, number>>;
 }
 
 export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';

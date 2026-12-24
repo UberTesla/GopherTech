@@ -3,6 +3,7 @@ import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { createCameraControls } from './cameraControls';
 import type { CameraCallbacks } from './cameraControls';
+import { createDiagnosticModal } from './diagnosticModal';
 import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
 import { createTicketQueue } from './ticketQueue';
@@ -18,6 +19,7 @@ export interface HudCallbacks {
   onMoveMachine?: (machineId: string) => void;
   onStoreMachine?: (machineId: string) => boolean;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
+  onCompleteManualDiagnosis?: (machineId: string) => boolean;
   onCloseInspector?: () => void;
   camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
@@ -219,6 +221,14 @@ export function initHud(
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
   storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
 
+  const diagnosticModal = createDiagnosticModal({
+    onComplete: (machineId) => {
+      if (callbacks.onCompleteManualDiagnosis?.(machineId)) {
+        announce(`Diagnosis complete on ${machineId.toUpperCase()} — tech trained!`);
+      }
+    },
+  });
+
   const inspector = createCabinetInspector({
     onPrioritize: (machineId) => {
       if (callbacks.onPrioritizeMachine?.(machineId)) {
@@ -251,6 +261,9 @@ export function initHud(
         announce('Cannot schedule Gaming Board inspector right now');
       }
     },
+    onStartManualDiagnosis: (data) => {
+      diagnosticModal.open(data);
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -262,7 +275,7 @@ export function initHud(
   bottomWrap.append(inspector.element, statusEl, bottomBar);
 
   overlay.append(topRow, bottomWrap);
-  mountTarget.append(overlay);
+  mountTarget.append(overlay, diagnosticModal.element);
 
   function setSpeedDisplay(speed: SimSpeed): void {
     currentSpeed = speed;
@@ -337,6 +350,8 @@ export function initHud(
       window.clearTimeout(statusTimer);
       statusTimer = undefined;
     }
+    diagnosticModal.close();
+    diagnosticModal.element.remove();
     overlay.remove();
   }
 
