@@ -1,6 +1,6 @@
 {
-  "name": "Slot Tech Sim",
-  "short_name": "SlotTech",
+  "name": "GopherTech",
+  "short_name": "GopherTech",
   "description": "Isometric slot technician management sim",
   "start_url": "./",
   "scope": "./",

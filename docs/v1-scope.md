@@ -1,6 +1,6 @@
-# V1 Scope
+# V1 Scope — GopherTech
 
-Lean V1 specification for the isometric slot technician management sim.
+Lean V1 specification for **GopherTech**, the isometric slot technician management sim.
 
 ## Goal
 

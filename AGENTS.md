@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project rules and working agreements for `slot-tech-sim`.
+Project rules and working agreements for GopherTech (`gophertech`).
 
 ## Stack
 
