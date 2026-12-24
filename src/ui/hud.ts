@@ -1,8 +1,9 @@
+import type { EntityInspectionSnapshot } from '../render/GameScene';
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { DiagnosticSession, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -10,6 +11,7 @@ import { createControlStrip } from './controlStrip';
 import { createDebugPanel } from './debugPanel';
 import type { DebugPanelCallbacks } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
+import { createEntityCard } from './entityCard';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
@@ -20,7 +22,14 @@ import { createTimerRing } from './timerRing';
 import { createTooltipController } from './tooltip';
 import type { CanvasHoverInfo } from './tooltip';
 
-export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
+export type PlacementMode =
+  | 'cabinet'
+  | 'parts_cage'
+  | 'deploy_stored'
+  | 'move_machine'
+  | 'move_cage'
+  | 'place_stored_cage'
+  | null;
 
 export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
@@ -39,6 +48,9 @@ export interface HudCallbacks {
   onDispatchTech?: (techId: string, machineId: string) => boolean;
   onMoveMachine?: (machineId: string) => void;
   onStoreMachine?: (machineId: string) => boolean;
+  onMoveCage?: (pos?: GridPos) => void;
+  onStoreCage?: (pos?: GridPos) => boolean;
+  onCloseEntityCard?: () => void;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
   onStartDiagnostic?: (machineId: string, techId?: string) => DiagnosticSession | null;
@@ -72,8 +84,10 @@ export interface HudController {
     staff?: readonly StaffSnapshot[],
     analytics?: MachineAnalyticsSnapshot,
     debug?: DebugSnapshot,
+    cageCountOnFloor?: number,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
+  updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
@@ -115,6 +129,7 @@ function createStatItem(
 export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = document.body): HudController {
   let currentPlacementMode: PlacementMode = null;
   let storedCount = 0;
+  let storedCageCount = 0;
   let hireCounter = 0;
   let statusTimer: number | undefined;
 
@@ -202,6 +217,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onRecyclePart: (partType, qty) => {
       if (callbacks.onRecyclePart?.(partType, qty)) announce('Recycled broken core for salvage credit');
     },
+    onMoveCage: () => {
+      opsDrawer.close();
+      callbacks.onMoveCage?.();
+    },
+    onStoreCage: () => {
+      if (callbacks.onStoreCage?.()) announce('Stashed Parts Cage in backroom');
+      else announce('No Parts Cage on floor to stash');
+    },
   }, { embedded: true });
 
   const staffPanel = createStaffPanel({
@@ -226,11 +249,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const cabinetBtn = createEl('button', 'hud-btn hud-drawer-btn', `Cabinet (${currencyFmt.format(BUILD_COSTS.cabinet)})`);
   const partsBtn = createEl('button', 'hud-btn hud-drawer-btn', `Parts Cage (${currencyFmt.format(BUILD_COSTS.parts_cage)})`);
   const storageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Storage (0)');
+  const placeCageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Place Cage (0)');
   const cancelPlaceBtn = createEl('button', 'hud-btn hud-drawer-btn', 'Cancel Placement');
-  cabinetBtn.type = partsBtn.type = storageBtn.type = cancelPlaceBtn.type = 'button';
+  cabinetBtn.type = partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
+  placeCageBtn.hidden = true;
   cancelPlaceBtn.hidden = true;
-  const togglePlacement = (target: 'cabinet' | 'parts_cage' | 'deploy_stored'): void => {
+  const togglePlacement = (target: 'cabinet' | 'parts_cage' | 'deploy_stored' | 'place_stored_cage'): void => {
     if (target === 'deploy_stored' && storedCount === 0) { announce('No cabinets in storage'); return; }
+    if (target === 'place_stored_cage' && storedCageCount === 0) { announce('No cages in backroom'); return; }
     const next: PlacementMode = currentPlacementMode === target ? null : target;
     setPlacementMode(next);
     callbacks.onPlacementModeChange(next);
@@ -239,8 +265,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   cabinetBtn.addEventListener('click', () => togglePlacement('cabinet'));
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
   storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
+  placeCageBtn.addEventListener('click', () => togglePlacement('place_stored_cage'));
   cancelPlaceBtn.addEventListener('click', () => { setPlacementMode(null); callbacks.onPlacementModeChange(null); buildDrawer.close(); });
-  buildGrid.append(cabinetBtn, partsBtn, storageBtn, cancelPlaceBtn);
+  buildGrid.append(cabinetBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
   buildDrawer.body.append(buildGrid);
 
   // Drawer 2: Staff
@@ -321,7 +348,23 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   opsDrawer.bindTrigger(opsNavBtn);
   bottomBar.append(buildNavBtn, staffNavBtn, opsNavBtn);
 
-  bottomWrap.append(inspector.element, statusEl, bottomBar);
+  const entityCard = createEntityCard({
+    onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
+    onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
+    onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
+    onOpenStaffRoster: () => staffDrawer.open(),
+    onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
+    onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),
+    onOpenPartsPanel: () => { selectOpsTab('parts'); opsDrawer.open(); },
+    onMoveCage: (pos) => callbacks.onMoveCage?.(pos),
+    onStoreCage: (pos) => {
+      if (callbacks.onStoreCage?.(pos)) announce('Stashed Parts Cage in backroom');
+      else announce('Cannot stash Parts Cage');
+    },
+    onClose: () => callbacks.onCloseEntityCard?.(),
+  });
+
+  bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
   mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, diagnosticModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
@@ -331,11 +374,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet'));
     partsBtn.setAttribute('aria-pressed', String(mode === 'parts_cage'));
     storageBtn.setAttribute('aria-pressed', String(mode === 'deploy_stored'));
+    placeCageBtn.setAttribute('aria-pressed', String(mode === 'place_stored_cage'));
     cancelPlaceBtn.hidden = mode === null;
     if (message) announce(message);
     else if (mode === 'cabinet') announce('Tap an empty floor tile to place a cabinet');
     else if (mode === 'parts_cage') announce('Tap an empty floor tile to place a parts cage');
     else if (mode === 'deploy_stored') announce('Tap an empty floor tile to deploy from storage');
+    else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
+    else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
     else if (statusTimer === undefined) { statusEl.hidden = true; statusEl.textContent = ''; }
   }
 
@@ -355,6 +401,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     staff?: readonly StaffSnapshot[],
     analytics?: MachineAnalyticsSnapshot,
     debug?: DebugSnapshot,
+    cageCountOnFloor?: number,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -362,7 +409,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     faultedStat.valueEl.textContent = String(snapshot.faultedMachines);
     faultedStat.root.dataset.alert = String(snapshot.faultedMachines > 0);
     storedCount = snapshot.storedMachines;
+    storedCageCount = snapshot.storedCages;
     storageBtn.textContent = `Storage (${storedCount})`;
+    placeCageBtn.textContent = `Place Cage (${storedCageCount})`;
+    placeCageBtn.hidden = storedCageCount <= 0;
 
     if (snapshot.inspectorStatus === 'IDLE') boardChip.hidden = true;
     else {
@@ -378,7 +428,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     }
 
     const tSummary = ticketQueue.update(tickets);
-    const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? []) : { outCount: 0, orderCount: 0, coreCount: 0 };
+    const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
 
@@ -413,6 +463,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       inspector.update(data);
       diagnosticModal.refresh(data);
     },
+    updateEntityCard: entityCard.update,
     setSpeedDisplay: controlStrip.setSpeedDisplay,
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,

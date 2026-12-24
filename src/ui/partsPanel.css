@@ -249,6 +249,24 @@
   flex-shrink: 0;
 }
 
+.hud-parts-cage-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hud-border);
+}
+
+.hud-parts-cage-move {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
+.hud-parts-cage-store {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
 @media (forced-colors: active) {
   .hud-parts-panel,
   .hud-parts-row {

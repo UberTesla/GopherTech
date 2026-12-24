@@ -23,10 +23,13 @@ interface FloatingPopup {
   startY: number;
 }
 
+import type { SelectedEntityRef } from './GameScene';
+
 export interface WorldRenderOptions {
   readonly layout: IsoLayout;
   readonly viewMode: ViewMode;
   readonly selectedMachineId: string | null;
+  readonly selectedEntity?: SelectedEntityRef | null;
   readonly hoveredTile?: GridPos | null;
   readonly focusedTechId: string | null;
   readonly elapsedMs: number;
@@ -68,7 +71,7 @@ export class WorldRenderer {
   }
 
   public render(state: SimState, opts: WorldRenderOptions): void {
-    const { layout, viewMode, selectedMachineId, hoveredTile, focusedTechId, elapsedMs } = opts;
+    const { layout, viewMode, selectedMachineId, selectedEntity, hoveredTile, focusedTechId, elapsedMs } = opts;
     const { halfW, halfH, scale } = layout;
 
     const gGrid = this.gridGraphics;
@@ -149,6 +152,15 @@ export class WorldRenderer {
     for (const item of items) {
       if (item.kind === 'parts_cage') {
         const { sx, sy } = gridToIso(item.x, item.y, layout);
+        if (selectedEntity?.kind === 'cage' && selectedEntity.x === item.x && selectedEntity.y === item.y) {
+          g.lineStyle(3, RENDER_CONFIG.selectionAccentColor, 1);
+          if (isTopDown) {
+            g.strokeRect(sx - halfW * 0.96, sy - halfH * 0.96, halfW * 1.92, halfH * 1.92);
+          } else {
+            diamondPath(g, sx, sy, halfW * 0.98, halfH * 0.98);
+            g.strokePath();
+          }
+        }
         drawPartsCage(g, sx, sy, layout, viewMode);
         if (!drewCageTimer && soonestOrder !== null) {
           drewCageTimer = true;
@@ -218,9 +230,30 @@ export class WorldRenderer {
           }
         }
       } else if (item.kind === 'patron') {
+        if (selectedEntity?.kind === 'patron' && selectedEntity.id === item.patron.id) {
+          const pt = gridToIso(item.patron.x, item.patron.y, layout);
+          g.lineStyle(2.4, RENDER_CONFIG.selectionAccentColor, 1);
+          g.fillStyle(RENDER_CONFIG.selectionAccentColor, 0.18);
+          if (isTopDown) {
+            g.fillCircle(pt.sx, pt.sy, Math.max(8, 12 * scale));
+            g.strokeCircle(pt.sx, pt.sy, Math.max(8, 12 * scale));
+          } else {
+            g.fillEllipse(pt.sx, pt.sy + 1.5 * scale, Math.max(16, 22 * scale), Math.max(8, 12 * scale));
+            g.strokeEllipse(pt.sx, pt.sy + 1.5 * scale, Math.max(16, 22 * scale), Math.max(8, 12 * scale));
+          }
+        }
         drawPatronBody(g, item.patron, layout);
       } else if (item.kind === 'inspector') {
         const anchor = drawComplianceInspector(g, inspector, layout, slowPulseAlpha);
+        if (anchor && selectedEntity?.kind === 'inspector') {
+          const pt = gridToIso(inspector.x!, inspector.y!, layout);
+          g.lineStyle(2.6, RENDER_CONFIG.selectionAccentColor, 1);
+          if (isTopDown) {
+            g.strokeCircle(pt.sx, pt.sy, Math.max(11, 16 * scale));
+          } else {
+            g.strokeEllipse(pt.sx, pt.sy + 1.5 * scale, Math.max(22, 30 * scale), Math.max(11, 15 * scale));
+          }
+        }
         if (anchor) {
           sawInspector = true;
           if (!this.inspectorLabel) {
@@ -245,7 +278,10 @@ export class WorldRenderer {
         }
       } else {
         activeTechIds.add(item.tech.id);
-        const { sx, labelY } = drawTechBody(g, item.tech, layout, flashBright, item.tech.id === focusedTechId);
+        const isTechSelected =
+          item.tech.id === focusedTechId ||
+          (selectedEntity?.kind === 'tech' && selectedEntity.id === item.tech.id);
+        const { sx, labelY } = drawTechBody(g, item.tech, layout, flashBright, isTechSelected);
         if ((item.tech.state === 'DIAGNOSING' || item.tech.state === 'REPAIRING') && item.tech.actionRemainingSec > 0) {
           const total =
             item.tech.actionTotalSec && item.tech.actionTotalSec > 0

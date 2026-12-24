@@ -1,11 +1,28 @@
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
+import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
+import { PART_TYPES } from '../sim/parts';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
-import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, SimState, StaffRole, TechState, Ticket } from '../sim/types';
+import type {
+  FaultDef,
+  GridPos,
+  InspectorState,
+  InspectorVisitType,
+  Machine,
+  PartStock,
+  PartType,
+  PatronState,
+  SimState,
+  StaffRole,
+  TechOverride,
+  TechState,
+  Ticket,
+} from '../sim/types';
 import {
   cancelPartOrder,
+  countPartsCages,
   createDefaultWorld,
   fireTech,
   getEligibleDonorMachines,
@@ -101,10 +118,63 @@ const HOVER_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
   bench_tech: 'Bench Tech',
 };
 
+export type SelectedEntityRef =
+  | { readonly kind: 'tech'; readonly id: string }
+  | { readonly kind: 'patron'; readonly id: string }
+  | { readonly kind: 'inspector' }
+  | { readonly kind: 'cage'; readonly x: number; readonly y: number };
+
+export type EntityInspectionSnapshot =
+  | {
+      readonly kind: 'tech';
+      readonly id: string;
+      readonly name: string;
+      readonly role: StaffRole;
+      readonly state: TechState;
+      readonly stamina: number;
+      readonly carriedPart: PartType | null;
+      readonly override?: TechOverride;
+      readonly currentMachineId: string | null;
+      readonly actionRemainingSec: number;
+      readonly actionTotalSec: number;
+      readonly tipBoostTimer: number;
+    }
+  | {
+      readonly kind: 'patron';
+      readonly id: string;
+      readonly state: PatronState;
+      readonly patience: number;
+      readonly seatedMachineId: string | null;
+      readonly sessionRemainingSec: number;
+    }
+  | {
+      readonly kind: 'inspector';
+      readonly status: InspectorState['status'];
+      readonly etaSec: number;
+      readonly totalEtaSec: number;
+      readonly onSiteRemainingSec: number;
+      readonly onSiteTotalSec: number;
+      readonly visitType: InspectorVisitType | null;
+      readonly currentMachineId: string | null;
+    }
+  | {
+      readonly kind: 'cage';
+      readonly x: number;
+      readonly y: number;
+      readonly totalGood: number;
+      readonly totalBroken: number;
+      readonly outCount: number;
+      readonly activeOrderCount: number;
+      readonly cageCountOnFloor: number;
+    };
+
+export type SelectEntityHandler = (entity: EntityInspectionSnapshot | null) => void;
+
 export interface GameSceneOptions {
   onStatsUpdate?: StatsUpdateHandler;
   onTileClick?: TileClickHandler;
   onSelectMachine?: SelectMachineHandler;
+  onSelectEntity?: SelectEntityHandler;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -114,8 +184,10 @@ export class GameScene extends Phaser.Scene {
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
   private onSelectMachine?: SelectMachineHandler;
+  private onSelectEntity?: SelectEntityHandler;
   private onHoverChange?: HoverChangeHandler;
   private selectedMachineId: string | null = null;
+  private selectedEntity: SelectedEntityRef | null = null;
   private hoveredTile: GridPos | null = null;
   private focusedTechId: string | null = null;
   private focusedTechTimerMs = 0;
@@ -145,6 +217,7 @@ export class GameScene extends Phaser.Scene {
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
     this.onSelectMachine = options.onSelectMachine;
+    this.onSelectEntity = options.onSelectEntity;
     this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.projection, this.rotation);
     this.worldBounds = computeIsoBounds(this.layout);
   }
@@ -182,6 +255,7 @@ export class GameScene extends Phaser.Scene {
     clearSave();
     this.simState = createDefaultWorld();
     this.selectedMachineId = null;
+    this.selectedEntity = null;
     this.focusedTechId = null;
     this.focusedTechTimerMs = 0;
     this.statsAccumulatorMs = 0;
@@ -191,6 +265,7 @@ export class GameScene extends Phaser.Scene {
     this.recenterCamera(false);
     this.renderFrame();
     this.emitSelectedMachine();
+    this.emitSelectedEntity();
     this.emitStatsSnapshot();
   }
 
@@ -222,6 +297,8 @@ export class GameScene extends Phaser.Scene {
   public focusMachine(machineId: string): void {
     const machine = this.simState.machines.find((m) => m.id === machineId);
     if (!machine) return;
+    this.selectedEntity = null;
+    this.emitSelectedEntity();
     this.selectedMachineId = machine.id;
     this.emitSelectedMachine();
     this.renderFrame();
@@ -261,6 +338,10 @@ export class GameScene extends Phaser.Scene {
     this.onSelectMachine = handler;
     if (handler) this.emitSelectedMachine();
   }
+  public setSelectEntityHandler(handler?: SelectEntityHandler): void {
+    this.onSelectEntity = handler;
+    if (handler) this.emitSelectedEntity();
+  }
   public setHoverHandler(handler?: HoverChangeHandler): void {
     this.onHoverChange = handler;
   }
@@ -284,11 +365,13 @@ export class GameScene extends Phaser.Scene {
   }
   public setPlacementActive(active: boolean): void {
     this.isPlacementActive = active;
-    if (active && this.selectedMachineId !== null) this.clearSelection();
+    if (active && (this.selectedMachineId !== null || this.selectedEntity !== null)) this.clearSelection();
   }
   public clearSelection(): void {
     this.selectedMachineId = null;
+    this.selectedEntity = null;
     this.emitSelectedMachine();
+    this.emitSelectedEntity();
     this.renderFrame();
   }
 
@@ -595,33 +678,134 @@ export class GameScene extends Phaser.Scene {
     return null;
   }
 
+  private pickPartsCageAtWorld(worldX: number, worldY: number): GridPos | null {
+    const { halfW, halfH, scale, verticalScale, projection } = this.layout;
+    const isTopDown = projection === 'topdown';
+    const cageH = TILE_W * scale * RENDER_CONFIG.partsCageHeightRatio * verticalScale;
+    let best: { x: number; y: number; depth: number } | null = null;
+    for (let y = 0; y < this.simState.grid.height; y += 1) {
+      for (let x = 0; x < this.simState.grid.width; x += 1) {
+        if (this.simState.grid.tiles[y][x].type !== 'parts_cage') continue;
+        const { sx, sy } = gridToIso(x, y, this.layout);
+        const hit = isTopDown
+          ? Math.abs(worldX - sx) <= halfW * 0.9 && Math.abs(worldY - sy) <= halfH * 0.9
+          : Math.abs(worldX - sx) <= halfW * 0.85 && worldY >= sy - cageH - halfH * 0.82 && worldY <= sy + halfH * 0.82;
+        if (!hit) continue;
+        const depth = getIsoDepth(x, y, this.layout).depth;
+        if (!best || depth >= best.depth) best = { x, y, depth };
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
+  }
+
+  private selectEntity(ref: SelectedEntityRef): void {
+    this.selectedMachineId = null;
+    this.selectedEntity = ref;
+    this.emitSelectedMachine();
+    this.emitSelectedEntity();
+    this.renderFrame();
+  }
+
   private handleTap(screenX: number, screenY: number): void {
     const worldPt = this.screenToWorld(screenX, screenY);
+    const { halfW } = this.layout;
     if (this.isPlacementActive) {
       const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
       const { width, height } = this.simState.grid;
       if (gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height) this.onTileClick?.(gridPos);
       return;
     }
+
+    // 1. Techs / Staff
+    let hitTech = null as (typeof this.simState.techs)[number] | null;
+    let bestTechDist = halfW * 0.58;
+    for (const tech of this.simState.techs) {
+      const pt = gridToIso(tech.pos.x, tech.pos.y, this.layout);
+      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10));
+      if (d <= bestTechDist) {
+        bestTechDist = d;
+        hitTech = tech;
+      }
+    }
+    if (hitTech) {
+      this.selectEntity({ kind: 'tech', id: hitTech.id });
+      return;
+    }
+
+    // 2. Gaming Inspector (on-site)
+    const insp = this.simState.inspector;
+    if (insp.status === 'ON_SITE' && insp.x !== undefined && insp.y !== undefined) {
+      const pt = gridToIso(insp.x, insp.y, this.layout);
+      if (Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10)) <= halfW * 0.62) {
+        this.selectEntity({ kind: 'inspector' });
+        return;
+      }
+    }
+
+    // 3. Guests / Patrons
+    let hitPatron = null as (typeof this.simState.patrons)[number] | null;
+    let bestPatronDist = halfW * 0.48;
+    for (const patron of this.simState.patrons) {
+      const pt = gridToIso(patron.x, patron.y, this.layout);
+      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 6));
+      if (d <= bestPatronDist) {
+        bestPatronDist = d;
+        hitPatron = patron;
+      }
+    }
+    if (hitPatron) {
+      this.selectEntity({ kind: 'patron', id: hitPatron.id });
+      return;
+    }
+
+    // 4. Parts Cages & Slot Cabinets (prefer closer depth when overlapping)
+    const hitCage = this.pickPartsCageAtWorld(worldPt.x, worldPt.y);
     const hitCabinet = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+    if (hitCage && hitCabinet) {
+      const cageDepth = getIsoDepth(hitCage.x, hitCage.y, this.layout).depth;
+      const cabDepth = getIsoDepth(hitCabinet.pos.x, hitCabinet.pos.y, this.layout).depth;
+      if (cageDepth > cabDepth) {
+        this.selectEntity({ kind: 'cage', x: hitCage.x, y: hitCage.y });
+      } else {
+        this.selectedEntity = null;
+        this.emitSelectedEntity();
+        this.selectedMachineId = hitCabinet.id;
+        this.emitSelectedMachine();
+        this.renderFrame();
+      }
+      return;
+    }
+    if (hitCage) {
+      this.selectEntity({ kind: 'cage', x: hitCage.x, y: hitCage.y });
+      return;
+    }
     if (hitCabinet !== null) {
+      this.selectedEntity = null;
+      this.emitSelectedEntity();
       this.selectedMachineId = hitCabinet.id;
       this.emitSelectedMachine();
       this.renderFrame();
       return;
     }
+
     const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
     const { width, height } = this.simState.grid;
     if (gridPos.x < 0 || gridPos.x >= width || gridPos.y < 0 || gridPos.y >= height) {
-      if (this.selectedMachineId !== null) this.clearSelection();
+      if (this.selectedMachineId !== null || this.selectedEntity !== null) this.clearSelection();
       return;
     }
     const tile = this.simState.grid.tiles[gridPos.y]?.[gridPos.x];
+    if (tile?.type === 'parts_cage') {
+      this.selectEntity({ kind: 'cage', x: gridPos.x, y: gridPos.y });
+      return;
+    }
     if (tile?.type === 'cabinet' && tile.entityId !== null) {
+      this.selectedEntity = null;
+      this.emitSelectedEntity();
       this.selectedMachineId = tile.entityId;
       this.emitSelectedMachine();
       this.renderFrame();
-    } else if (this.selectedMachineId !== null) {
+    } else if (this.selectedMachineId !== null || this.selectedEntity !== null) {
       this.clearSelection();
     }
     this.onTileClick?.(gridPos);
@@ -649,6 +833,7 @@ export class GameScene extends Phaser.Scene {
       layout: this.layout,
       viewMode: this.viewMode,
       selectedMachineId: this.selectedMachineId,
+      selectedEntity: this.selectedEntity,
       hoveredTile: this.hoveredTile,
       focusedTechId: this.focusedTechId,
       elapsedMs: this.flashElapsedMs,
@@ -689,6 +874,100 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
+  private emitSelectedEntity(): void {
+    if (!this.onSelectEntity) return;
+    const ref = this.selectedEntity;
+    if (ref === null) {
+      this.onSelectEntity(null);
+      return;
+    }
+
+    if (ref.kind === 'tech') {
+      const tech = this.simState.techs.find((t) => t.id === ref.id);
+      if (!tech) { this.selectedEntity = null; this.onSelectEntity(null); return; }
+      const ticket = tech.assignedTicketId !== null
+        ? this.simState.tickets.find((t) => t.id === tech.assignedTicketId)
+        : undefined;
+      this.onSelectEntity({
+        kind: 'tech',
+        id: tech.id,
+        name: tech.name,
+        role: tech.role,
+        state: tech.state,
+        stamina: tech.stamina,
+        carriedPart: tech.carriedPart,
+        ...(tech.override ? { override: { ...tech.override } } : {}),
+        currentMachineId: ticket?.machineId ?? tech.floorJob?.machineId ?? null,
+        actionRemainingSec: tech.actionRemainingSec,
+        actionTotalSec: tech.actionTotalSec ?? 0,
+        tipBoostTimer: tech.tipBoostTimer ?? 0,
+      });
+      return;
+    }
+
+    if (ref.kind === 'patron') {
+      const patron = this.simState.patrons.find((p) => p.id === ref.id);
+      if (!patron) { this.selectedEntity = null; this.onSelectEntity(null); return; }
+      this.onSelectEntity({
+        kind: 'patron',
+        id: patron.id,
+        state: patron.state,
+        patience: patron.patience,
+        seatedMachineId: patron.targetMachineId,
+        sessionRemainingSec: patron.sessionRemainingSec,
+      });
+      return;
+    }
+
+    if (ref.kind === 'inspector') {
+      const insp = this.simState.inspector;
+      if (insp.status === 'IDLE') { this.selectedEntity = null; this.onSelectEntity(null); return; }
+      const currentMachine = this.simState.machines.find(
+        (m) =>
+          (m.state === 'REPAIRING' && m.activeFaultId !== null && Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard)) ||
+          m.state === 'AWAITING_INSPECTOR',
+      );
+      this.onSelectEntity({
+        kind: 'inspector',
+        status: insp.status,
+        etaSec: insp.etaSec,
+        totalEtaSec: insp.totalEtaSec ?? (insp.visitType === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec),
+        onSiteRemainingSec: insp.onSiteRemainingSec,
+        onSiteTotalSec: insp.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec,
+        visitType: insp.visitType,
+        currentMachineId: currentMachine?.id ?? null,
+      });
+      return;
+    }
+
+    // Parts Cage
+    const tile = this.simState.grid.tiles[ref.y]?.[ref.x];
+    if (!tile || tile.type !== 'parts_cage') {
+      this.selectedEntity = null;
+      this.onSelectEntity(null);
+      return;
+    }
+    let totalGood = 0;
+    let totalBroken = 0;
+    let outCount = 0;
+    for (const p of PART_TYPES) {
+      const s = this.simState.partsInventory[p];
+      totalGood += s.good;
+      totalBroken += s.broken;
+      if (s.good <= 0) outCount += 1;
+    }
+    this.onSelectEntity({
+      kind: 'cage',
+      x: ref.x,
+      y: ref.y,
+      totalGood,
+      totalBroken,
+      outCount,
+      activeOrderCount: this.simState.partOrders.length,
+      cageCountOnFloor: countPartsCages(this.simState.grid),
+    });
+  }
+
   private emitStatsSnapshot(): void {
     if (this.onStatsUpdate) {
       this.onStatsUpdate(
@@ -698,5 +977,6 @@ export class GameScene extends Phaser.Scene {
       );
     }
     if (this.selectedMachineId !== null) this.emitSelectedMachine();
+    if (this.selectedEntity !== null) this.emitSelectedEntity();
   }
 }

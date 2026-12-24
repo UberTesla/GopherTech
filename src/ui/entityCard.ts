@@ -1,0 +1,267 @@
+import './entityCard.css';
+import type { EntityInspectionSnapshot } from '../render/GameScene';
+import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { getStaffInitials } from '../sim/meal';
+import type { GridPos, InspectorVisitType, StaffRole } from '../sim/types';
+import { createTimerRing } from './timerRing';
+
+export interface EntityCardCallbacks {
+  onSendToRest: (techId: string) => void;
+  onRecallTech: (techId: string) => void;
+  onCancelOverride: (techId: string) => void;
+  onOpenStaffRoster: () => void;
+  onFocusMachine: (machineId: string) => void;
+  onScheduleInspector: (type: InspectorVisitType) => void;
+  onOpenPartsPanel: () => void;
+  onMoveCage: (pos: GridPos) => void;
+  onStoreCage: (pos: GridPos) => void;
+  onClose: () => void;
+}
+
+export interface EntityCardController {
+  readonly element: HTMLElement;
+  update: (entity: EntityInspectionSnapshot | null) => void;
+}
+
+const ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
+  attendant: 'Attendant',
+  green_tech: 'Green Tech',
+  lead_tech: 'Lead Tech',
+  bench_tech: 'Bench Tech',
+};
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardController {
+  let currentTechId: string | null = null;
+  let currentTechResting = false;
+  let currentTechMachineId: string | null = null;
+  let currentPatronMachineId: string | null = null;
+  let currentInspMachineId: string | null = null;
+  let currentCagePos: GridPos | null = null;
+
+  const card = createEl('aside', 'hud-entity-card');
+  card.setAttribute('aria-label', 'Entity details');
+  card.hidden = true;
+  card.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+  // Header
+  const header = createEl('div', 'hud-entity-header');
+  const titleWrap = createEl('div', 'hud-entity-title-wrap');
+  const titleEl = createEl('span', 'hud-entity-title', '');
+  const badgeEl = createEl('span', 'hud-entity-badge', '');
+  titleWrap.append(titleEl, badgeEl);
+  const closeBtn = createEl('button', 'hud-entity-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close entity card');
+  closeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    callbacks.onClose();
+  });
+  header.append(titleWrap, closeBtn);
+
+  // --- Tech Pane ---
+  const techPane = createEl('div', 'hud-entity-pane');
+  const techTaskEl = createEl('p', 'hud-entity-line', '');
+  const techOverrideEl = createEl('div', 'hud-entity-override', '');
+  techOverrideEl.hidden = true;
+  const techStaminaWrap = createEl('div', 'hud-entity-meter');
+  const techStaminaHead = createEl('div', 'hud-entity-meter-head');
+  const techStaminaVal = createEl('span', undefined, '100%');
+  techStaminaHead.append(createEl('span', undefined, 'Stamina'), techStaminaVal);
+  const techStaminaBar = document.createElement('progress');
+  techStaminaBar.className = 'hud-progress';
+  techStaminaBar.max = 100;
+  techStaminaWrap.append(techStaminaHead, techStaminaBar);
+
+  const techActions = createEl('div', 'hud-entity-actions');
+  const techRestBtn = createEl('button', 'hud-btn hud-entity-btn', 'Rest');
+  const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
+  const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
+  const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
+  techRestBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techAutoBtn.hidden = true;
+  techCabBtn.hidden = true;
+  techRestBtn.addEventListener('click', () => {
+    if (!currentTechId) return;
+    if (currentTechResting) callbacks.onRecallTech(currentTechId);
+    else callbacks.onSendToRest(currentTechId);
+  });
+  techAutoBtn.addEventListener('click', () => {
+    if (currentTechId) callbacks.onCancelOverride(currentTechId);
+  });
+  techRosterBtn.addEventListener('click', () => callbacks.onOpenStaffRoster());
+  techCabBtn.addEventListener('click', () => {
+    if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
+  });
+  techActions.append(techRestBtn, techAutoBtn, techCabBtn, techRosterBtn);
+  techPane.append(techTaskEl, techOverrideEl, techStaminaWrap, techActions);
+
+  // --- Guest / Patron Pane ---
+  const patronPane = createEl('div', 'hud-entity-pane');
+  const patronMoodWrap = createEl('div', 'hud-entity-meter');
+  const patronMoodHead = createEl('div', 'hud-entity-meter-head');
+  const patronMoodVal = createEl('span', undefined, 'Happy');
+  patronMoodHead.append(createEl('span', undefined, 'Mood'), patronMoodVal);
+  const patronMoodBar = document.createElement('progress');
+  patronMoodBar.className = 'hud-progress';
+  patronMoodBar.max = 100;
+  patronMoodWrap.append(patronMoodHead, patronMoodBar);
+  const patronSeatEl = createEl('p', 'hud-entity-line', '');
+  const patronCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'Inspect Cabinet');
+  patronCabBtn.type = 'button';
+  patronCabBtn.hidden = true;
+  patronCabBtn.addEventListener('click', () => {
+    if (currentPatronMachineId) callbacks.onFocusMachine(currentPatronMachineId);
+  });
+  patronPane.append(patronMoodWrap, patronSeatEl, patronCabBtn);
+
+  // --- Gaming Inspector Pane ---
+  const inspectorPane = createEl('div', 'hud-entity-pane');
+  const inspTimerRow = createEl('div', 'hud-entity-timer-row');
+  const inspRing = createTimerRing({ size: 32, showText: true, tone: 'gold', ariaLabel: 'Gaming inspector timer' });
+  const inspInfo = createEl('p', 'hud-entity-line', '');
+  inspTimerRow.append(inspRing.element, inspInfo);
+  const inspCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Sealed Cabinet');
+  inspCabBtn.type = 'button';
+  inspCabBtn.hidden = true;
+  inspCabBtn.addEventListener('click', () => {
+    if (currentInspMachineId) callbacks.onFocusMachine(currentInspMachineId);
+  });
+  const inspActions = createEl('div', 'hud-entity-actions');
+  const inspExtendFreeBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend +${COMPLIANCE_TUNING.extendVisitSec}s`);
+  const inspExtendEmgBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend $${COMPLIANCE_TUNING.extendFeeEmergency}`);
+  inspExtendFreeBtn.type = inspExtendEmgBtn.type = 'button';
+  inspExtendFreeBtn.addEventListener('click', () => callbacks.onScheduleInspector('STANDARD'));
+  inspExtendEmgBtn.addEventListener('click', () => callbacks.onScheduleInspector('EMERGENCY'));
+  inspActions.append(inspExtendFreeBtn, inspExtendEmgBtn);
+  inspectorPane.append(inspTimerRow, inspCabBtn, inspActions);
+
+  // --- Parts Cage Pane ---
+  const cagePane = createEl('div', 'hud-entity-pane');
+  const cageMetrics = createEl('div', 'hud-entity-metrics');
+  const mkMetric = (label: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-entity-metric-cell');
+    const val = createEl('span', 'hud-entity-metric-val', '0');
+    cell.append(createEl('span', 'hud-entity-metric-lbl', label), val);
+    cageMetrics.append(cell);
+    return val;
+  };
+  const cageGoodVal = mkMetric('Good');
+  const cageBrokenVal = mkMetric('Cores');
+  const cageOutVal = mkMetric('Out');
+  const cageOrdersVal = mkMetric('Orders');
+  const cageWarnEl = createEl('p', 'hud-entity-warn', 'Last cage on floor — stashing pauses bench repairs.');
+  cageWarnEl.hidden = true;
+  const cageActions = createEl('div', 'hud-entity-actions');
+  const moveCageBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Cage');
+  const storeCageBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Stash in Backroom');
+  const openPartsBtn = createEl('button', 'hud-btn hud-entity-btn', 'Open Parts Panel');
+  moveCageBtn.type = storeCageBtn.type = openPartsBtn.type = 'button';
+  moveCageBtn.addEventListener('click', () => {
+    if (currentCagePos) callbacks.onMoveCage(currentCagePos);
+  });
+  storeCageBtn.addEventListener('click', () => {
+    if (currentCagePos) callbacks.onStoreCage(currentCagePos);
+  });
+  openPartsBtn.addEventListener('click', () => callbacks.onOpenPartsPanel());
+  cageActions.append(moveCageBtn, storeCageBtn, openPartsBtn);
+  cagePane.append(cageMetrics, cageWarnEl, cageActions);
+
+  card.append(header, techPane, patronPane, inspectorPane, cagePane);
+
+  function update(entity: EntityInspectionSnapshot | null): void {
+    if (entity === null) {
+      currentTechId = null;
+      currentCagePos = null;
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    techPane.hidden = entity.kind !== 'tech';
+    patronPane.hidden = entity.kind !== 'patron';
+    inspectorPane.hidden = entity.kind !== 'inspector';
+    cagePane.hidden = entity.kind !== 'cage';
+
+    if (entity.kind === 'tech') {
+      currentTechId = entity.id;
+      currentTechResting = entity.state === 'RESTING';
+      currentTechMachineId = entity.currentMachineId;
+      titleEl.textContent = `${entity.name} (${getStaffInitials(entity.name, entity.role)})`;
+      badgeEl.textContent = ROLE_LABELS[entity.role];
+      badgeEl.dataset.tone = entity.role;
+
+      const taskBase = entity.tipBoostTimer > 0 ? 'TIP BOOST!' : entity.state.replaceAll('_', ' ');
+      const machinePart = entity.currentMachineId ? ` · ${entity.currentMachineId.toUpperCase()}` : '';
+      const partCarry = entity.carriedPart ? ` · Carrying ${entity.carriedPart.replaceAll('_', ' ')}` : '';
+      techTaskEl.textContent = `${taskBase}${machinePart}${partCarry}`;
+
+      const pct = Math.max(0, Math.min(100, Math.round(entity.stamina)));
+      techStaminaBar.value = pct;
+      techStaminaBar.dataset.tone = pct < 25 ? 'high' : pct < 55 ? 'warn' : 'ok';
+      techStaminaVal.textContent = `${pct}%`;
+
+      techOverrideEl.hidden = !entity.override;
+      if (entity.override) {
+        techOverrideEl.textContent = `Override: ${entity.override.kind.replaceAll('_', ' ')}`;
+      }
+      techAutoBtn.hidden = !entity.override;
+      techCabBtn.hidden = entity.currentMachineId === null;
+      techRestBtn.textContent = currentTechResting ? 'Recall' : 'Rest';
+      return;
+    }
+
+    if (entity.kind === 'patron') {
+      currentPatronMachineId = entity.seatedMachineId;
+      titleEl.textContent = entity.id.replace('patron-', 'Guest #');
+      badgeEl.textContent = entity.state === 'WALKING_TO_CABINET' ? 'WAITING' : entity.state;
+      badgeEl.dataset.tone = entity.state === 'PLAYING' ? 'ok' : entity.state === 'LEAVING' ? 'high' : 'warn';
+
+      const moodPct = Math.max(0, Math.min(100, Math.round(entity.patience)));
+      const moodLabel = moodPct >= 60 ? 'Happy' : moodPct >= 30 ? 'Impatient' : 'Upset';
+      patronMoodBar.value = moodPct;
+      patronMoodBar.dataset.tone = moodPct >= 60 ? 'ok' : moodPct >= 30 ? 'warn' : 'high';
+      patronMoodVal.textContent = `${moodLabel} (${moodPct}%)`;
+      patronSeatEl.textContent = entity.seatedMachineId
+        ? `Target cabinet: ${entity.seatedMachineId.toUpperCase()}`
+        : 'Walking the floor';
+      patronCabBtn.hidden = entity.seatedMachineId === null;
+      return;
+    }
+
+    if (entity.kind === 'inspector') {
+      currentInspMachineId = entity.currentMachineId;
+      titleEl.textContent = 'Gaming Inspector';
+      badgeEl.textContent = entity.status;
+      badgeEl.dataset.tone = 'gold';
+      inspRing.update(entity.onSiteRemainingSec, entity.onSiteTotalSec, 'gold');
+      inspInfo.textContent = entity.currentMachineId
+        ? `On-site (${Math.ceil(entity.onSiteRemainingSec)}s left) · ${entity.currentMachineId.toUpperCase()}`
+        : `On-site (${Math.ceil(entity.onSiteRemainingSec)}s left) · Ready for sealed faults`;
+      inspCabBtn.hidden = entity.currentMachineId === null;
+      return;
+    }
+
+    // Parts Cage
+    currentCagePos = { x: entity.x, y: entity.y };
+    titleEl.textContent = `Parts Cage (${entity.x}, ${entity.y})`;
+    badgeEl.textContent = `${entity.cageCountOnFloor} on floor`;
+    badgeEl.dataset.tone = 'warn';
+    cageGoodVal.textContent = String(entity.totalGood);
+    cageBrokenVal.textContent = String(entity.totalBroken);
+    cageOutVal.textContent = String(entity.outCount);
+    cageOrdersVal.textContent = String(entity.activeOrderCount);
+    cageWarnEl.hidden = entity.cageCountOnFloor > 1;
+  }
+
+  return { element: card, update };
+}

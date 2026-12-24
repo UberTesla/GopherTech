@@ -276,6 +276,7 @@ export interface SimState {
   grid: Grid;
   machines: Machine[];
   storedMachines: Machine[];
+  storedCages?: number;
   techs: SlotTech[];
   patrons: Patron[];
   tickets: Ticket[];

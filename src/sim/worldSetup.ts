@@ -14,6 +14,7 @@ export interface WorldStatsSnapshot {
   readonly activeMachines: number;
   readonly faultedMachines: number;
   readonly storedMachines: number;
+  readonly storedCages: number;
   readonly techCount: number;
   readonly inspectorStatus: InspectorStatus;
   readonly inspectorTimerSec: number;
@@ -144,7 +145,7 @@ export function createDefaultWorld(): SimState {
 
   const state: SimState = {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
-    grid, machines, storedMachines: [], techs, patrons: [], tickets: [], events: [], partsInventory,
+    grid, machines, storedMachines: [], storedCages: 0, techs, patrons: [], tickets: [], events: [], partsInventory,
     partOrders: [], inspector: createDefaultInspector(),
   };
 

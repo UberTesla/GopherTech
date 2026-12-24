@@ -3,12 +3,14 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
+import type { GridPos } from './sim/types';
 import {
   assignTechToMachine,
   cancelTechOverride,
   clearMachineOos,
   completeDiagnosticRepair,
   completeManualDiagnosis,
+  countPartsCages,
   debugAdjustCash,
   debugDeliverPartOrders,
   debugSetGamingInspector,
@@ -19,10 +21,13 @@ import {
   debugTriggerFault,
   debugTriggerStumped,
   deployStoredMachine,
+  findFirstPartsCage,
   getDebugSnapshot,
   hireTech,
   moveMachine,
+  movePartsCage,
   orderPart,
+  placeStoredCage,
   placeTile,
   prioritizeTicket,
   recallTechToFloor,
@@ -34,6 +39,7 @@ import {
   setSpeed,
   startDiagnosticSession,
   storeMachine,
+  storePartsCage,
   swapPartFromDonor,
   toggleMachinePower,
 } from './sim/world';
@@ -63,10 +69,12 @@ export const gameScene = new GameScene();
 
 let placementMode: PlacementMode = null;
 let movingMachineId: string | null = null;
+let movingCagePos: GridPos | null = null;
 
 function clearActivePlacement(): void {
   placementMode = null;
   movingMachineId = null;
+  movingCagePos = null;
   gameScene.setPlacementActive(false);
   hud.setPlacementMode(null);
 }
@@ -87,6 +95,7 @@ export const hud = initHud({
   onPlacementModeChange: (mode) => {
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
+    if (mode !== 'move_cage') movingCagePos = null;
     gameScene.setPlacementActive(mode !== null);
   },
   onHireTech: (name, role) => {
@@ -145,6 +154,28 @@ export const hud = initHud({
       gameScene.notifyHud();
     }
     return stored;
+  },
+  onMoveCage: (pos) => {
+    const source = pos ?? findFirstPartsCage(gameScene.getSimState().grid);
+    if (!source) {
+      hud.announce('No Parts Cage on floor to move');
+      return;
+    }
+    movingCagePos = source;
+    placementMode = 'move_cage';
+    gameScene.setPlacementActive(true);
+    hud.setPlacementMode('move_cage', `Tap an empty floor tile to move Parts Cage (${source.x}, ${source.y})`);
+  },
+  onStoreCage: (pos) => {
+    const state = gameScene.getSimState();
+    const source = pos ?? findFirstPartsCage(state.grid);
+    if (!source) return false;
+    const ok = storePartsCage(state, source.x, source.y);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onCloseEntityCard: () => {
+    gameScene.clearSelection();
   },
   onScheduleInspector: (type) => {
     const ok = scheduleInspector(gameScene.getSimState(), type);
@@ -265,11 +296,24 @@ gameScene.setProjectionChangeHandler((mode) => {
 
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
-  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff, analytics, getDebugSnapshot(state));
+  hud.updateHud(
+    snapshot,
+    state.tickets,
+    state.partsInventory,
+    state.partOrders,
+    staff,
+    analytics,
+    getDebugSnapshot(state),
+    countPartsCages(state.grid),
+  );
 });
 
 gameScene.setSelectMachineHandler((inspection) => {
   hud.updateInspector(inspection);
+});
+
+gameScene.setSelectEntityHandler((entity) => {
+  hud.updateEntityCard(entity);
 });
 
 gameScene.setHoverHandler((hover) => {
@@ -283,6 +327,29 @@ gameScene.setTileClickHandler((pos) => {
   }
   const state = gameScene.getSimState();
   if (placementMode === null) return;
+
+  if (placementMode === 'move_cage' && movingCagePos !== null) {
+    const from = movingCagePos;
+    if (movePartsCage(state, from.x, from.y, pos.x, pos.y)) {
+      clearActivePlacement();
+      gameScene.notifyHud();
+      hud.announce(`Moved Parts Cage to (${pos.x}, ${pos.y})`);
+    } else {
+      hud.announce('Cannot move cage there (occupied or blocked)');
+    }
+    return;
+  }
+
+  if (placementMode === 'place_stored_cage') {
+    if (placeStoredCage(state, pos.x, pos.y)) {
+      gameScene.notifyHud();
+      hud.announce(`Placed Parts Cage at (${pos.x}, ${pos.y})`);
+      if ((state.storedCages ?? 0) <= 0) clearActivePlacement();
+    } else {
+      hud.announce('Cannot place cage there (occupied or blocked)');
+    }
+    return;
+  }
 
   if (placementMode === 'move_machine' && movingMachineId !== null) {
     const id = movingMachineId;

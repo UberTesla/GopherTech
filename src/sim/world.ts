@@ -26,6 +26,13 @@ export { isFaultMastered } from './faults';
 export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getStaffInitials } from './meal';
 export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
+export {
+  countPartsCages,
+  findFirstPartsCage,
+  movePartsCage,
+  placeStoredCage,
+  storePartsCage,
+} from './cageActions';
 export { completeManualDiagnosis } from './tech';
 export {
   DIAGNOSTIC_CATALOG,
@@ -412,7 +419,8 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
 
   return {
     cash: state.cash, reputation: state.reputation, openTickets,
-    activeMachines, faultedMachines, storedMachines: state.storedMachines.length, techCount: state.techs.length,
+    activeMachines, faultedMachines, storedMachines: state.storedMachines.length,
+    storedCages: state.storedCages ?? 0, techCount: state.techs.length,
     inspectorStatus: state.inspector.status,
     inspectorTimerSec: state.inspector.status === 'SCHEDULED' ? state.inspector.etaSec : state.inspector.onSiteRemainingSec,
     inspectorTotalSec:

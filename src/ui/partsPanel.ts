@@ -16,6 +16,8 @@ export interface PartsPanelCallbacks {
   onOrderPart: (partType: PartType, qty: number, rush: boolean) => void;
   onRecyclePart: (partType: PartType, qty: number) => void;
   onCancelOrder?: (orderId: string) => void;
+  onMoveCage?: () => void;
+  onStoreCage?: () => void;
 }
 
 export interface PartsPanelController {
@@ -23,6 +25,7 @@ export interface PartsPanelController {
   update: (
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
+    cageCountOnFloor?: number,
   ) => { outCount: number; orderCount: number; coreCount: number };
 }
 
@@ -134,13 +137,40 @@ export function createPartsPanel(
   orderList.setAttribute('role', 'list');
   ordersBox.append(ordersHead, orderList);
 
-  panel.append(list, ordersBox);
+  let currentCageCount = 1;
+  const cageActions = createEl('div', 'hud-parts-cage-actions');
+  const moveCageBtn = createEl('button', 'hud-btn hud-parts-btn hud-parts-cage-move', 'Move Cage');
+  const storeCageBtn = createEl('button', 'hud-btn hud-parts-btn hud-parts-cage-store', 'Stash in Backroom');
+  moveCageBtn.type = storeCageBtn.type = 'button';
+  moveCageBtn.addEventListener('click', () => {
+    if (currentCageCount <= 0) return;
+    callbacks.onMoveCage?.();
+  });
+  storeCageBtn.addEventListener('click', () => {
+    if (currentCageCount <= 0) return;
+    callbacks.onStoreCage?.();
+  });
+  cageActions.append(moveCageBtn, storeCageBtn);
+
+  panel.append(list, ordersBox, cageActions);
   area.append(toggle, panel);
 
   function update(
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
+    cageCountOnFloor = 1,
   ): { outCount: number; orderCount: number; coreCount: number } {
+    currentCageCount = cageCountOnFloor;
+    const noCage = cageCountOnFloor <= 0;
+    moveCageBtn.setAttribute('aria-disabled', String(noCage));
+    storeCageBtn.setAttribute('aria-disabled', String(noCage));
+    if (noCage) {
+      moveCageBtn.dataset.tooltip = 'No Parts Cage on floor — place one from Build';
+      storeCageBtn.dataset.tooltip = 'No Parts Cage on floor — place one from Build';
+    } else {
+      delete moveCageBtn.dataset.tooltip;
+      delete storeCageBtn.dataset.tooltip;
+    }
     let outCount = 0;
     let coreCount = 0;
 
