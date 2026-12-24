@@ -40,7 +40,9 @@
   box-sizing: border-box;
 }
 
-.hud-overlay [hidden] {
+.hud-overlay [hidden],
+.hud-drawer [hidden],
+.hud-diag-modal [hidden] {
   display: none !important;
 }
 
