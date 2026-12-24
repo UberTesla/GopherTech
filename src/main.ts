@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
@@ -68,3 +69,11 @@ export const game = new Phaser.Game({
   },
   scene: [gameScene],
 });
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+      // Service worker registration is progressive enhancement only.
+    });
+  });
+}

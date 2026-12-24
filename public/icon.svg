@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Slot Tech Sim icon">
+  <rect width="512" height="512" fill="#0f172a" />
+  <!-- Top beacon light -->
+  <rect x="220" y="92" width="72" height="28" rx="14" fill="#38bdf8" />
+  <rect x="236" y="100" width="40" height="12" rx="6" fill="#e0f2fe" />
+  <!-- Cabinet body -->
+  <rect x="128" y="128" width="256" height="292" rx="28" fill="#1e293b" stroke="#38bdf8" stroke-width="10" />
+  <!-- Header marquee -->
+  <rect x="158" y="156" width="196" height="36" rx="8" fill="#0369a1" />
+  <!-- Reel window -->
+  <rect x="156" y="210" width="200" height="96" rx="12" fill="#0f172a" stroke="#475569" stroke-width="4" />
+  <!-- Three stylized reels -->
+  <rect x="170" y="224" width="50" height="68" rx="6" fill="#1e293b" />
+  <rect x="231" y="224" width="50" height="68" rx="6" fill="#1e293b" />
+  <rect x="292" y="224" width="50" height="68" rx="6" fill="#1e293b" />
+  <circle cx="195" cy="258" r="14" fill="#22c55e" />
+  <polygon points="256,240 272,274 240,274" fill="#38bdf8" />
+  <rect x="303" y="244" width="28" height="28" rx="6" fill="#fbbf24" />
+  <!-- Button deck -->
+  <path d="M128 326 H384 V362 A12 12 0 0 1 372 374 H140 A12 12 0 0 1 128 362 Z" fill="#334155" />
+  <circle cx="182" cy="350" r="11" fill="#ef4444" />
+  <circle cx="222" cy="350" r="11" fill="#fbbf24" />
+  <circle cx="262" cy="350" r="11" fill="#22c55e" />
+  <!-- Pull tray / base -->
+  <rect x="176" y="388" width="160" height="16" rx="6" fill="#0f172a" />
+  <!-- Wrench badge in lower-right -->
+  <circle cx="366" cy="376" r="56" fill="#0f172a" stroke="#fbbf24" stroke-width="8" />
+  <g transform="translate(366 376) rotate(-45)">
+    <rect x="-8" y="-26" width="16" height="58" rx="6" fill="#fbbf24" />
+    <path d="M-18,-28 A18,18 0 1,1 18,-28 L10,-16 L-10,-16 Z" fill="#fbbf24" />
+    <rect x="-7" y="-44" width="14" height="22" rx="4" fill="#0f172a" />
+  </g>
+</svg>
