@@ -1,0 +1,314 @@
+import type { Grid, GridPos, GridTile, Machine, PartType, SimSpeed, SimState, SlotTech } from './types';
+import { FAULTS_BY_ID } from './faults';
+import { assignPatron, createMachine, tickMachine } from './machine';
+import { isInBounds, isWalkableTile } from './pathfinding';
+import { createTech, tickTech } from './tech';
+
+export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
+
+export interface WorldStatsSnapshot {
+  readonly cash: number;
+  readonly reputation: number;
+  readonly openTickets: number;
+  readonly activeMachines: number;
+  readonly faultedMachines: number;
+  readonly techCount: number;
+}
+
+export const WORLD_TUNING = {
+  gridWidth: 16, gridHeight: 12,
+  startingCash: 10000, startingReputation: 100, minReputation: 0, maxReputation: 100,
+  maxRawDtSec: 0.25, patronSpawnIntervalSec: 3, wageIntervalSec: 60, wageSimHoursPerPayroll: 1,
+  patronAbandonedRepPenalty: 5, repairBonusCash: 25, repairReputationBonus: 1, techHireCost: 500,
+} as const;
+
+export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
+  cabinet: 1200, parts_cage: 800, break_room: 400,
+};
+
+interface WorldCounters {
+  patron: number;
+  ticket: number;
+  machine: number;
+  tech: number;
+}
+
+const worldCounters = new WeakMap<SimState, WorldCounters>();
+
+function getCounters(state: SimState): WorldCounters {
+  let counters = worldCounters.get(state);
+  if (!counters) {
+    counters = {
+      patron: 0,
+      ticket: state.tickets.length,
+      machine: state.machines.length,
+      tech: state.techs.length,
+    };
+    worldCounters.set(state, counters);
+  }
+  return counters;
+}
+
+const clampReputation = (value: number): number =>
+  Math.max(WORLD_TUNING.minReputation, Math.min(WORLD_TUNING.maxReputation, value));
+
+function createFloorGrid(width: number, height: number): Grid {
+  const tiles: GridTile[][] = [];
+  for (let y = 0; y < height; y += 1) {
+    const row: GridTile[] = [];
+    for (let x = 0; x < width; x += 1) {
+      row.push({ x, y, type: 'floor', walkable: true, entityId: null });
+    }
+    tiles.push(row);
+  }
+  return { width, height, tiles };
+}
+
+function findWalkableSpawnTile(state: SimState): GridPos | null {
+  let fallback: GridPos | null = null;
+  for (let y = 0; y < state.grid.height; y += 1) {
+    for (let x = 0; x < state.grid.width; x += 1) {
+      const pos = { x, y };
+      if (!isWalkableTile(state.grid, pos)) continue;
+      if (fallback === null) fallback = pos;
+      const occupied = state.techs.some(
+        (tech) => Math.round(tech.pos.x) === x && Math.round(tech.pos.y) === y,
+      );
+      if (!occupied) return pos;
+    }
+  }
+  return fallback;
+}
+
+export function createDefaultWorld(): SimState {
+  const grid = createFloorGrid(WORLD_TUNING.gridWidth, WORLD_TUNING.gridHeight);
+
+  // 3x2 break room zone in the upper-left corner
+  for (let y = 1; y <= 2; y += 1) {
+    for (let x = 1; x <= 3; x += 1) {
+      grid.tiles[y][x] = { x, y, type: 'break_room', walkable: true, entityId: null };
+    }
+  }
+
+  // 2 parts cage tiles in the upper-right area
+  const partsCageCoords: readonly GridPos[] = [{ x: 13, y: 1 }, { x: 14, y: 1 }];
+  for (const pos of partsCageCoords) {
+    grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'parts_cage', walkable: false, entityId: null };
+  }
+
+  // 8 starter cabinets in two banks with clear walking aisles
+  const cabinetCoords: readonly GridPos[] = [
+    { x: 4, y: 5 }, { x: 5, y: 5 }, { x: 6, y: 5 }, { x: 7, y: 5 },
+    { x: 4, y: 8 }, { x: 5, y: 8 }, { x: 6, y: 8 }, { x: 7, y: 8 },
+  ];
+  const machines: Machine[] = cabinetCoords.map((pos, index) => {
+    const machine = createMachine(`cab-${index + 1}`, pos.x, pos.y);
+    grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'cabinet', walkable: false, entityId: machine.id };
+    return machine;
+  });
+
+  const techs: SlotTech[] = [
+    createTech('tech-1', 'Alex', 2, 4, { skill: 55, speed: 55, stamina: 100, patience: 55 }),
+    createTech('tech-2', 'Morgan', 10, 4, { skill: 50, speed: 60, stamina: 100, patience: 50 }),
+  ];
+
+  const partsInventory: Record<PartType, number> = {
+    PRINTER_PAPER: 0, BILL_VALIDATOR: 0, BUTTON_PACK: 0, TOUCHSCREEN: 0, POWER_SUPPLY: 0,
+  };
+
+  const state: SimState = {
+    elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
+    grid, machines, techs, tickets: [], partsInventory,
+  };
+
+  worldCounters.set(state, { patron: 0, ticket: 0, machine: machines.length, tech: techs.length });
+  return state;
+}
+
+export function tickWorld(
+  state: SimState,
+  rawDtSec: number,
+  rng: () => number = Math.random,
+): void {
+  if (state.speed === 0 || rawDtSec <= 0) {
+    return;
+  }
+
+  const dtSec = Math.min(rawDtSec, WORLD_TUNING.maxRawDtSec) * state.speed;
+  const prevElapsed = state.elapsedSec;
+  state.elapsedSec += dtSec;
+  const counters = getCounters(state);
+
+  // Patron spawning on periodic intervals onto random IDLE cabinets
+  const spawnTicks =
+    Math.floor(state.elapsedSec / WORLD_TUNING.patronSpawnIntervalSec) -
+    Math.floor(prevElapsed / WORLD_TUNING.patronSpawnIntervalSec);
+  for (let s = 0; s < spawnTicks; s += 1) {
+    const idleIndices: number[] = [];
+    for (let i = 0; i < state.machines.length; i += 1) {
+      if (state.machines[i].state === 'IDLE') idleIndices.push(i);
+    }
+    if (idleIndices.length === 0) break;
+
+    const pick = Math.min(idleIndices.length - 1, Math.floor(Math.max(0, rng()) * idleIndices.length));
+    const machineIndex = idleIndices[pick];
+    counters.patron += 1;
+    state.machines[machineIndex] = assignPatron(state.machines[machineIndex], `patron-${counters.patron}`);
+  }
+
+  // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
+  for (let i = 0; i < state.machines.length; i += 1) {
+    const result = tickMachine(state.machines[i], dtSec, rng);
+    state.machines[i] = result.machine;
+    if (result.revenueEarned > 0) state.cash += result.revenueEarned;
+
+    if (result.machine.state === 'FAULTED' && result.machine.activeFaultId !== null) {
+      const hasActiveTicket = state.tickets.some(
+        (t) => t.machineId === result.machine.id && t.status !== 'RESOLVED',
+      );
+      if (!hasActiveTicket) {
+        counters.ticket += 1;
+        state.tickets.push({
+          id: `ticket-${counters.ticket}`,
+          machineId: result.machine.id,
+          faultId: result.machine.activeFaultId,
+          severity: FAULTS_BY_ID[result.machine.activeFaultId].severity,
+          status: 'OPEN',
+          assignedTechId: null,
+          createdAtSec: state.elapsedSec,
+        });
+      }
+    }
+
+    if (result.patronAbandoned) {
+      state.reputation = clampReputation(state.reputation - WORLD_TUNING.patronAbandonedRepPenalty);
+    }
+  }
+
+  // Advance techs and reward newly resolved tickets
+  const unresolvedBefore = new Set(
+    state.tickets.filter((t) => t.status !== 'RESOLVED').map((t) => t.id),
+  );
+  for (const tech of state.techs) tickTech(tech, dtSec, state);
+  for (const ticket of state.tickets) {
+    if (ticket.status === 'RESOLVED' && unresolvedBefore.has(ticket.id)) {
+      state.cash += WORLD_TUNING.repairBonusCash;
+      state.reputation = clampReputation(state.reputation + WORLD_TUNING.repairReputationBonus);
+    }
+  }
+
+  // Periodic tech payroll deduction
+  const wageTicks =
+    Math.floor(state.elapsedSec / WORLD_TUNING.wageIntervalSec) -
+    Math.floor(prevElapsed / WORLD_TUNING.wageIntervalSec);
+  if (wageTicks > 0) {
+    const totalWages = state.techs.reduce(
+      (sum, tech) => sum + tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll * wageTicks,
+      0,
+    );
+    state.cash -= totalWages;
+  }
+}
+
+export function setSpeed(state: SimState, multiplier: SimSpeed): void {
+  state.speed = multiplier;
+}
+
+export function placeTile(
+  state: SimState,
+  x: number,
+  y: number,
+  type: PlaceableTileType,
+): boolean {
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !isInBounds(state.grid, { x, y })) {
+    return false;
+  }
+
+  const tile = state.grid.tiles[y][x];
+  if (tile.type !== 'floor' || tile.entityId !== null) {
+    return false;
+  }
+
+  if (type === 'cabinet' || type === 'parts_cage') {
+    const hasTechHere = state.techs.some(
+      (tech) => Math.round(tech.pos.x) === x && Math.round(tech.pos.y) === y,
+    );
+    if (hasTechHere) return false;
+  }
+
+  const cost = BUILD_COSTS[type];
+  if (state.cash < cost) {
+    return false;
+  }
+
+  state.cash -= cost;
+  if (type === 'cabinet') {
+    const counters = getCounters(state);
+    counters.machine += 1;
+    const machine = createMachine(`cab-${counters.machine}`, x, y);
+    state.machines.push(machine);
+    tile.type = 'cabinet';
+    tile.walkable = false;
+    tile.entityId = machine.id;
+  } else if (type === 'parts_cage') {
+    tile.type = 'parts_cage';
+    tile.walkable = false;
+    tile.entityId = null;
+  } else {
+    tile.type = 'break_room';
+    tile.walkable = true;
+    tile.entityId = null;
+  }
+
+  return true;
+}
+
+export function hireTech(state: SimState, name: string): SlotTech | null {
+  const trimmedName = name.trim();
+  if (trimmedName.length === 0 || state.cash < WORLD_TUNING.techHireCost) {
+    return null;
+  }
+
+  const spawn = findWalkableSpawnTile(state);
+  if (spawn === null) {
+    return null;
+  }
+
+  state.cash -= WORLD_TUNING.techHireCost;
+  const counters = getCounters(state);
+  counters.tech += 1;
+  const tech = createTech(`tech-${counters.tech}`, trimmedName, spawn.x, spawn.y);
+  state.techs.push(tech);
+  return tech;
+}
+
+export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
+  let openTickets = 0;
+  for (const ticket of state.tickets) {
+    if (ticket.status !== 'RESOLVED') openTickets += 1;
+  }
+
+  let activeMachines = 0;
+  let faultedMachines = 0;
+  for (const machine of state.machines) {
+    if (machine.state === 'IN_USE') {
+      activeMachines += 1;
+    } else if (
+      machine.state === 'FAULTED' ||
+      machine.state === 'DIAGNOSING' ||
+      machine.state === 'AWAITING_PART' ||
+      machine.state === 'REPAIRING'
+    ) {
+      faultedMachines += 1;
+    }
+  }
+
+  return {
+    cash: state.cash,
+    reputation: state.reputation,
+    openTickets,
+    activeMachines,
+    faultedMachines,
+    techCount: state.techs.length,
+  };
+}
