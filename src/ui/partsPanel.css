@@ -47,6 +47,44 @@
   display: none !important;
 }
 
+.hud-parts-qty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-parts-qty-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-parts-qty-group {
+  display: inline-grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.hud-parts-qty-btn {
+  min-inline-size: 2.6rem;
+  min-block-size: 1.75rem;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: var(--hud-surface-strong);
+  border-color: var(--hud-border);
+}
+
+.hud-parts-qty-btn[aria-pressed='true'] {
+  border-color: var(--hud-accent);
+  background: var(--hud-accent-bg);
+  color: #ffffff;
+}
+
 .hud-parts-list {
   list-style: none;
   margin: 0;

@@ -48,12 +48,15 @@ interface OrderRowRefs {
   tierEl: HTMLSpanElement;
 }
 
+const ORDER_MULTIPLIERS = [1, 10, 100] as const;
+
 export function createPartsPanel(
   callbacks: PartsPanelCallbacks,
   options: { embedded?: boolean } = {},
 ): PartsPanelController {
   const embedded = Boolean(options.embedded);
   let expanded = embedded;
+  let selectedQty: (typeof ORDER_MULTIPLIERS)[number] = 1;
   const orderRows = new Map<string, OrderRowRefs>();
 
   const area = createEl('div', 'hud-parts-area');
@@ -77,13 +80,52 @@ export function createPartsPanel(
     panel.hidden = !expanded;
   });
 
+  const qtyBar = createEl('div', 'hud-parts-qty-bar');
+  qtyBar.append(createEl('span', 'hud-parts-qty-label', 'Order Qty'));
+  const qtyGroup = createEl('div', 'hud-parts-qty-group');
+  qtyGroup.setAttribute('role', 'group');
+  qtyGroup.setAttribute('aria-label', 'Order quantity multiplier');
+  const qtyButtons = new Map<number, HTMLButtonElement>();
+
   const list = createEl('ul', 'hud-parts-list');
   list.setAttribute('role', 'list');
 
   const rowRefs = new Map<
     PartType,
-    { row: HTMLLIElement; counts: HTMLSpanElement; recycleBtn: HTMLButtonElement; broken: number }
+    {
+      row: HTMLLIElement;
+      counts: HTMLSpanElement;
+      orderBtn: HTMLButtonElement;
+      rushBtn: HTMLButtonElement;
+      recycleBtn: HTMLButtonElement;
+      broken: number;
+    }
   >();
+
+  const syncOrderButtonLabels = (): void => {
+    for (const [m, btn] of qtyButtons.entries()) {
+      btn.setAttribute('aria-pressed', String(m === selectedQty));
+    }
+    for (const part of PART_TYPES) {
+      const ref = rowRefs.get(part);
+      if (!ref) continue;
+      ref.orderBtn.textContent = `Order $${getPartOrderCost(part, selectedQty, false).toLocaleString()}`;
+      ref.rushBtn.textContent = `Rush $${getPartOrderCost(part, selectedQty, true).toLocaleString()}`;
+    }
+  };
+
+  for (const mult of ORDER_MULTIPLIERS) {
+    const btn = createEl('button', 'hud-btn hud-parts-qty-btn', `×${mult}`);
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(mult === selectedQty));
+    btn.addEventListener('click', () => {
+      selectedQty = mult;
+      syncOrderButtonLabels();
+    });
+    qtyButtons.set(mult, btn);
+    qtyGroup.append(btn);
+  }
+  qtyBar.append(qtyGroup);
 
   for (const part of PART_TYPES) {
     const isPaper = part === 'PRINTER_PAPER';
@@ -94,17 +136,15 @@ export function createPartsPanel(
     head.append(name, counts);
 
     const actions = createEl('div', 'hud-parts-actions');
-    const stdCost = getPartOrderCost(part, 1, false);
-    const rushCost = getPartOrderCost(part, 1, true);
     const salvage = getPartSalvageValue(part);
 
-    const orderBtn = createEl('button', 'hud-btn hud-parts-btn', `Order $${stdCost}`);
+    const orderBtn = createEl('button', 'hud-btn hud-parts-btn', `Order $${getPartOrderCost(part, selectedQty, false).toLocaleString()}`);
     orderBtn.type = 'button';
-    orderBtn.addEventListener('click', () => callbacks.onOrderPart(part, 1, false));
+    orderBtn.addEventListener('click', () => callbacks.onOrderPart(part, selectedQty, false));
 
-    const rushBtn = createEl('button', 'hud-btn hud-parts-btn hud-parts-rush', `Rush $${rushCost}`);
+    const rushBtn = createEl('button', 'hud-btn hud-parts-btn hud-parts-rush', `Rush $${getPartOrderCost(part, selectedQty, true).toLocaleString()}`);
     rushBtn.type = 'button';
-    rushBtn.addEventListener('click', () => callbacks.onOrderPart(part, 1, true));
+    rushBtn.addEventListener('click', () => callbacks.onOrderPart(part, selectedQty, true));
 
     const recycleBtn = createEl(
       'button',
@@ -113,7 +153,7 @@ export function createPartsPanel(
     );
     recycleBtn.type = 'button';
     recycleBtn.setAttribute('aria-disabled', 'true');
-    const ref = { row, counts, recycleBtn, broken: 0 };
+    const ref = { row, counts, orderBtn, rushBtn, recycleBtn, broken: 0 };
     if (!isPaper) {
       recycleBtn.addEventListener('click', () => {
         if (ref.broken <= 0) return;
@@ -152,7 +192,7 @@ export function createPartsPanel(
   });
   cageActions.append(moveCageBtn, storeCageBtn);
 
-  panel.append(list, ordersBox, cageActions);
+  panel.append(qtyBar, list, ordersBox, cageActions);
   area.append(toggle, panel);
 
   function update(

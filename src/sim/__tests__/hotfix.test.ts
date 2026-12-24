@@ -56,8 +56,9 @@ describe('Hotfix: parallel part orders, cancellation, and moving faulted machine
     expect(state.events.some((e) => e.text === 'PARTS ARRIVED')).toBe(true);
   });
 
-  it('assigns strictly unique order IDs when ordering multiple parts while paused or after reload', () => {
+  it('assigns strictly unique order IDs for distinct items/tiers and appends same (partType, rush) quantities', () => {
     const state = createDefaultWorld();
+    state.cash = 10000;
     state.partOrders.push({
       id: 'order-1-0',
       partType: 'PRINTER_PAPER',
@@ -69,11 +70,46 @@ describe('Hotfix: parallel part orders, cancellation, and moving faulted machine
     const o1 = orderPart(state, 'BUTTON_PACK', 1, false)!;
     const o2 = orderPart(state, 'BUTTON_PACK', 1, false)!;
     const o3 = orderPart(state, 'POWER_SUPPLY', 1, true)!;
+    expect(o2.id).toBe(o1.id);
+    expect(o2.qty).toBe(2);
     const allIds = state.partOrders.map((o) => o.id);
-    expect(new Set(allIds).size).toBe(4);
+    expect(new Set(allIds).size).toBe(3);
     expect(o1.id).not.toBe('order-1-0');
-    expect(o2.id).not.toBe(o1.id);
-    expect(o3.id).not.toBe(o2.id);
+    expect(o3.id).not.toBe(o1.id);
+  });
+
+  it('appends x1, x10, x100 bulk orders onto one line per (partType, rush) and refunds full combined cost', () => {
+    const state = createDefaultWorld();
+    state.cash = 10000;
+    const startCash = state.cash;
+
+    const first = orderPart(state, 'PRINTER_PAPER', 1, false)!;
+    advanceSimSec(state, 5);
+    const etaAfter5s = first.etaSec;
+
+    const second = orderPart(state, 'PRINTER_PAPER', 10, false)!;
+    const third = orderPart(state, 'PRINTER_PAPER', 100, false)!;
+
+    expect(state.partOrders).toHaveLength(1);
+    expect(second.id).toBe(first.id);
+    expect(third.id).toBe(first.id);
+    expect(third.qty).toBe(111);
+    expect(third.etaSec).toBeCloseTo(etaAfter5s, 5);
+
+    const expectedTotalCost = getPartOrderCost('PRINTER_PAPER', 111, false);
+    expect(third.cost).toBe(expectedTotalCost);
+    expect(state.cash).toBe(startCash - expectedTotalCost);
+
+    // Separate Rush order for the same part remains on its own faster line
+    const rush = orderPart(state, 'PRINTER_PAPER', 10, true)!;
+    expect(state.partOrders).toHaveLength(2);
+    expect(rush.id).not.toBe(first.id);
+
+    // Cancel appended Standard order refunds exact combined cost
+    expect(cancelPartOrder(state, first.id)).toBe(true);
+    expect(state.cash).toBe(startCash - getPartOrderCost('PRINTER_PAPER', 10, true));
+    expect(state.partOrders).toHaveLength(1);
+    expect(state.partOrders[0].id).toBe(rush.id);
   });
 
   it('cancels an in-flight order, refunds exact cost, and returns false if already arrived', () => {

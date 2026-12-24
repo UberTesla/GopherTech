@@ -94,6 +94,16 @@ export function orderPart(
   if (state.cash < cost) return null;
 
   state.cash -= cost;
+  const existing = state.partOrders.find((o) => o.partType === partType && o.rush === rush);
+  if (existing) {
+    const prevCost = existing.cost ?? getPartOrderCost(existing.partType, existing.qty, existing.rush);
+    existing.qty += qty;
+    existing.cost = prevCost + cost;
+    const cage = findPartsCageTile(state.grid);
+    emitFloorEvent(state, cage.x, cage.y, rush ? 'RUSH ORDER' : 'PART ORDERED', 'warn');
+    return existing;
+  }
+
   const etaSec = rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec;
   let id: string;
   do {
