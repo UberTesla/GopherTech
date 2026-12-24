@@ -149,6 +149,7 @@ export interface SimState {
   reputation: number;
   grid: Grid;
   machines: Machine[];
+  storedMachines: Machine[];
   techs: SlotTech[];
   patrons: Patron[];
   tickets: Ticket[];

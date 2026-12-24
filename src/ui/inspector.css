@@ -209,12 +209,12 @@
 }
 
 .hud-inspector-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
 }
 
 .hud-inspector-btn {
-  flex: 1 1 0;
   font-size: 0.78rem;
   padding: 6px 8px;
 }

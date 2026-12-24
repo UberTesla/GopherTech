@@ -1,10 +1,12 @@
 import type { SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
+import { createCameraControls } from './cameraControls';
+import type { CameraCallbacks } from './cameraControls';
 import { createCabinetInspector, FAULT_META } from './inspector';
 import type { CabinetInspectorData } from './inspector';
 
-export type PlacementMode = 'cabinet' | 'parts_cage' | null;
+export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
 
 export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
@@ -12,7 +14,10 @@ export interface HudCallbacks {
   onHireTech: (name: string, role: StaffRole) => boolean;
   onPrioritizeMachine?: (machineId: string) => boolean;
   onTogglePower?: (machineId: string) => boolean;
+  onMoveMachine?: (machineId: string) => void;
+  onStoreMachine?: (machineId: string) => boolean;
   onCloseInspector?: () => void;
+  camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
 }
 
@@ -20,7 +25,7 @@ export interface HudController {
   updateHud: (snapshot: WorldStatsSnapshot, tickets: readonly Ticket[]) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
-  setPlacementMode: (mode: PlacementMode) => void;
+  setPlacementMode: (mode: PlacementMode, message?: string) => void;
   announce: (message: string) => void;
   destroy: () => void;
 }
@@ -63,41 +68,24 @@ function createStatItem(label: string, initialValue: string): { root: HTMLDivEle
 
 function installRovingTabindexFallback(toolbar: HTMLElement): void {
   if ('focusGroup' in HTMLElement.prototype) return;
-
   const items = Array.from(toolbar.querySelectorAll<HTMLButtonElement>('button'));
   if (items.length === 0) return;
-
-  items.forEach((btn, i) => {
-    btn.tabIndex = i === 0 ? 0 : -1;
-  });
-
+  items.forEach((btn, i) => { btn.tabIndex = i === 0 ? 0 : -1; });
   toolbar.addEventListener('focusin', (event) => {
     const target = event.target as HTMLButtonElement | null;
     if (!target || !items.includes(target)) return;
-    items.forEach((btn) => {
-      btn.tabIndex = btn === target ? 0 : -1;
-    });
+    items.forEach((btn) => { btn.tabIndex = btn === target ? 0 : -1; });
   });
-
   toolbar.addEventListener('keydown', (event) => {
     const current = items.indexOf(document.activeElement as HTMLButtonElement);
     if (current === -1) return;
-
     const rtl = getComputedStyle(toolbar).direction === 'rtl';
     let nextIndex = -1;
-
-    if (event.key === 'ArrowRight') {
-      nextIndex = (current + (rtl ? -1 : 1) + items.length) % items.length;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (current + (rtl ? 1 : -1) + items.length) % items.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = items.length - 1;
-    } else {
-      return;
-    }
-
+    if (event.key === 'ArrowRight') nextIndex = (current + (rtl ? -1 : 1) + items.length) % items.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (current + (rtl ? 1 : -1) + items.length) % items.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    else return;
     event.preventDefault();
     items[nextIndex].focus();
   });
@@ -176,6 +164,8 @@ export function initHud(
   ticketArea.append(ticketToggle, ticketPanel);
   topRow.append(topBar, ticketArea);
 
+  let storedCount = 0;
+
   // Live status banner outside toolbars for placement hints & action feedback
   const statusEl = createEl('p', 'hud-status');
   statusEl.setAttribute('role', 'status');
@@ -232,7 +222,15 @@ export function initHud(
     return btn;
   });
 
-  const togglePlacement = (target: Exclude<PlacementMode, null>): void => {
+  const storageBtn = createEl('button', 'hud-btn hud-action-btn hud-storage-btn', 'Storage (0)');
+  storageBtn.type = 'button';
+  storageBtn.setAttribute('aria-pressed', 'false');
+
+  const togglePlacement = (target: 'cabinet' | 'parts_cage' | 'deploy_stored'): void => {
+    if (target === 'deploy_stored' && storedCount === 0) {
+      announce('No cabinets in storage');
+      return;
+    }
     const next: PlacementMode = currentPlacementMode === target ? null : target;
     setPlacementMode(next);
     callbacks.onPlacementModeChange(next);
@@ -240,6 +238,7 @@ export function initHud(
 
   cabinetBtn.addEventListener('click', () => togglePlacement('cabinet'));
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
+  storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
 
   const inspector = createCabinetInspector({
     onPrioritize: (machineId) => {
@@ -254,11 +253,22 @@ export function initHud(
         announce(`Cannot toggle power on ${machineId} right now`);
       }
     },
+    onMove: (machineId) => callbacks.onMoveMachine?.(machineId),
+    onStore: (machineId) => {
+      if (callbacks.onStoreMachine?.(machineId)) {
+        announce(`Stored ${machineId}`);
+      } else {
+        announce(`Cannot store ${machineId} right now`);
+      }
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
-  bottomBar.append(cabinetBtn, partsBtn, ...hireButtons);
+  bottomBar.append(cabinetBtn, partsBtn, storageBtn, ...hireButtons);
   installRovingTabindexFallback(bottomBar);
+  if (callbacks.camera) {
+    bottomWrap.append(createCameraControls(callbacks.camera));
+  }
   bottomWrap.append(inspector.element, statusEl, bottomBar);
 
   overlay.append(topRow, bottomWrap);
@@ -271,15 +281,20 @@ export function initHud(
     }
   }
 
-  function setPlacementMode(mode: PlacementMode): void {
+  function setPlacementMode(mode: PlacementMode, message?: string): void {
     currentPlacementMode = mode;
     cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet'));
     partsBtn.setAttribute('aria-pressed', String(mode === 'parts_cage'));
+    storageBtn.setAttribute('aria-pressed', String(mode === 'deploy_stored'));
 
-    if (mode === 'cabinet') {
+    if (message) {
+      announce(message);
+    } else if (mode === 'cabinet') {
       announce('Tap an empty floor tile to place a cabinet');
     } else if (mode === 'parts_cage') {
       announce('Tap an empty floor tile to place a parts cage');
+    } else if (mode === 'deploy_stored') {
+      announce('Tap an empty floor tile to deploy from storage');
     } else if (statusTimer === undefined) {
       statusEl.hidden = true;
       statusEl.textContent = '';
@@ -351,6 +366,8 @@ export function initHud(
     activeStat.valueEl.textContent = String(snapshot.activeMachines);
     faultedStat.valueEl.textContent = String(snapshot.faultedMachines);
     faultedStat.root.dataset.alert = snapshot.faultedMachines > 0 ? 'true' : 'false';
+    storedCount = snapshot.storedMachines;
+    storageBtn.textContent = `Storage (${storedCount})`;
     updateTicketList(tickets);
   }
 

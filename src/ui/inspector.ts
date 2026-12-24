@@ -11,6 +11,8 @@ export interface CabinetInspectorData {
 export interface InspectorCallbacks {
   onPrioritize: (machineId: string) => void;
   onTogglePower: (machineId: string) => void;
+  onMove: (machineId: string) => void;
+  onStore: (machineId: string) => void;
   onClose: () => void;
 }
 
@@ -92,6 +94,7 @@ export function createCabinetInspector(
   let currentMachineId: string | null = null;
   let canPrioritize = false;
   let canTogglePower = false;
+  let canRelocate = false;
 
   const panel = createEl('aside', 'hud-inspector');
   panel.setAttribute('aria-label', 'Cabinet inspector');
@@ -177,7 +180,23 @@ export function createCabinetInspector(
     callbacks.onTogglePower(currentMachineId);
   });
 
-  actions.append(priorityBtn, powerBtn);
+  const moveBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Move');
+  moveBtn.type = 'button';
+  moveBtn.setAttribute('aria-disabled', 'true');
+  moveBtn.addEventListener('click', () => {
+    if (!canRelocate || currentMachineId === null) return;
+    callbacks.onMove(currentMachineId);
+  });
+
+  const storeBtn = createEl('button', 'hud-btn hud-inspector-btn', 'To Storage');
+  storeBtn.type = 'button';
+  storeBtn.setAttribute('aria-disabled', 'true');
+  storeBtn.addEventListener('click', () => {
+    if (!canRelocate || currentMachineId === null) return;
+    callbacks.onStore(currentMachineId);
+  });
+
+  actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
   panel.append(header, faultBox, meters, actions);
 
   function update(data: CabinetInspectorData | null): void {
@@ -185,6 +204,7 @@ export function createCabinetInspector(
       currentMachineId = null;
       canPrioritize = false;
       canTogglePower = false;
+      canRelocate = false;
       panel.hidden = true;
       return;
     }
@@ -243,13 +263,15 @@ export function createCabinetInspector(
     priorityBtn.setAttribute('aria-disabled', String(!canPrioritize));
 
     const isOff = machine.state === 'POWERED_OFF';
-    canTogglePower =
-      isOff ||
-      ((machine.state === 'IDLE' || machine.state === 'IN_USE') &&
-        machine.assignedTechId === null &&
-        ticket?.status !== 'ASSIGNED');
+    canRelocate =
+      (isOff || machine.state === 'IDLE' || machine.state === 'IN_USE') &&
+      machine.assignedTechId === null &&
+      ticket?.status !== 'ASSIGNED';
+    canTogglePower = canRelocate;
     powerBtn.textContent = isOff ? 'Power On' : 'Power Off';
     powerBtn.setAttribute('aria-disabled', String(!canTogglePower));
+    moveBtn.setAttribute('aria-disabled', String(!canRelocate));
+    storeBtn.setAttribute('aria-disabled', String(!canRelocate));
   }
 
   return { element: panel, update };

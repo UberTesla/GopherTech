@@ -2,7 +2,16 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
-import { hireTech, placeTile, prioritizeTicket, setSpeed, toggleMachinePower } from './sim/world';
+import {
+  deployStoredMachine,
+  hireTech,
+  moveMachine,
+  placeTile,
+  prioritizeTicket,
+  setSpeed,
+  storeMachine,
+  toggleMachinePower,
+} from './sim/world';
 import { initHud } from './ui/hud';
 import type { PlacementMode } from './ui/hud';
 
@@ -26,6 +35,14 @@ document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 export const gameScene = new GameScene();
 
 let placementMode: PlacementMode = null;
+let movingMachineId: string | null = null;
+
+function clearActivePlacement(): void {
+  placementMode = null;
+  movingMachineId = null;
+  gameScene.setPlacementActive(false);
+  hud.setPlacementMode(null);
+}
 
 export const hud = initHud({
   initialSpeed: gameScene.getSimState().speed,
@@ -35,6 +52,7 @@ export const hud = initHud({
   },
   onPlacementModeChange: (mode) => {
     placementMode = mode;
+    if (mode !== 'move_machine') movingMachineId = null;
     gameScene.setPlacementActive(mode !== null);
   },
   onHireTech: (name, role) => {
@@ -52,8 +70,28 @@ export const hud = initHud({
     gameScene.notifyHud();
     return toggled;
   },
+  onMoveMachine: (machineId) => {
+    movingMachineId = machineId;
+    placementMode = 'move_machine';
+    gameScene.setPlacementActive(true);
+    hud.setPlacementMode('move_machine', `Tap an empty floor tile to move ${machineId.toUpperCase()}`);
+  },
+  onStoreMachine: (machineId) => {
+    const stored = storeMachine(gameScene.getSimState(), machineId);
+    if (stored) {
+      gameScene.clearSelection();
+      gameScene.notifyHud();
+    }
+    return stored;
+  },
   onCloseInspector: () => {
     gameScene.clearSelection();
+  },
+  camera: {
+    onZoom: (delta) => gameScene.zoomBy(delta),
+    onRotate: (step) => gameScene.rotateBy(step),
+    onTilt: (delta) => gameScene.tiltBy(delta),
+    onReset: () => gameScene.resetCamera(),
   },
 });
 
@@ -66,12 +104,47 @@ gameScene.setSelectMachineHandler((inspection) => {
 });
 
 gameScene.setTileClickHandler((pos) => {
+  if (pos.x < 0 || pos.y < 0) {
+    clearActivePlacement();
+    return;
+  }
+  const state = gameScene.getSimState();
   if (placementMode === null) return;
-  const placed = placeTile(gameScene.getSimState(), pos.x, pos.y, placementMode);
-  if (placed) {
-    gameScene.notifyHud();
-  } else {
-    hud.announce('Cannot place there (occupied or insufficient cash)');
+
+  if (placementMode === 'move_machine' && movingMachineId !== null) {
+    const id = movingMachineId;
+    if (moveMachine(state, id, pos.x, pos.y)) {
+      clearActivePlacement();
+      gameScene.notifyHud();
+      hud.announce(`Moved ${id.toUpperCase()}`);
+    } else {
+      hud.announce('Cannot move there (occupied or blocked)');
+    }
+    return;
+  }
+
+  if (placementMode === 'deploy_stored') {
+    const stored = state.storedMachines[0];
+    if (!stored) {
+      clearActivePlacement();
+      return;
+    }
+    if (deployStoredMachine(state, stored.id, pos.x, pos.y)) {
+      gameScene.notifyHud();
+      hud.announce(`Deployed ${stored.id.toUpperCase()}`);
+      if (state.storedMachines.length === 0) clearActivePlacement();
+    } else {
+      hud.announce('Cannot deploy there (occupied or blocked)');
+    }
+    return;
+  }
+
+  if (placementMode === 'cabinet' || placementMode === 'parts_cage') {
+    if (placeTile(state, pos.x, pos.y, placementMode)) {
+      gameScene.notifyHud();
+    } else {
+      hud.announce('Cannot place there (occupied or insufficient cash)');
+    }
   }
 });
 

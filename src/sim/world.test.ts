@@ -3,12 +3,16 @@ import {
   BUILD_COSTS,
   HIRE_COSTS,
   createDefaultWorld,
+  deployStoredMachine,
   getStatsSnapshot,
   hireTech,
+  moveMachine,
   placeTile,
   setSpeed,
+  storeMachine,
   tickWorld,
 } from './world';
+import { triggerFault } from './machine';
 import { isWalkableTile } from './pathfinding';
 
 function createSeededRng(seed: number): () => number {
@@ -119,5 +123,35 @@ describe('world loop, economy, and actions', () => {
     expect(state.cash).toBe(initialCash - HIRE_COSTS.attendant - HIRE_COSTS.lead_tech);
     expect(state.techs.length).toBe(initialCount + 2);
     expect(isWalkableTile(state.grid, lead!.pos)).toBe(true);
+  });
+
+  it('supports moving, storing, and redeploying cabinets safely', () => {
+    const state = createDefaultWorld();
+    const cashBefore = state.cash;
+
+    // Move starter cabinet cab-1 from (4,5) to (0,0)
+    expect(moveMachine(state, 'cab-1', 5, 5)).toBe(false); // occupied by cab-2
+    expect(moveMachine(state, 'cab-1', 0, 0)).toBe(true);
+    expect(state.grid.tiles[5][4].type).toBe('floor');
+    expect(state.grid.tiles[0][0].type).toBe('cabinet');
+    expect(state.grid.tiles[0][0].entityId).toBe('cab-1');
+    expect(state.machines.find((m) => m.id === 'cab-1')!.pos).toEqual({ x: 0, y: 0 });
+
+    // Faulted cabinets cannot be moved or stored
+    const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
+    state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'TITO_JAM');
+    expect(moveMachine(state, 'cab-2', 1, 0)).toBe(false);
+    expect(storeMachine(state, 'cab-2')).toBe(false);
+
+    // Store cab-1 and redeploy it for free at (2, 0)
+    expect(storeMachine(state, 'cab-1')).toBe(true);
+    expect(state.grid.tiles[0][0].type).toBe('floor');
+    expect(getStatsSnapshot(state).storedMachines).toBe(1);
+
+    expect(deployStoredMachine(state, 'cab-1', 2, 0)).toBe(true);
+    expect(state.cash).toBe(cashBefore);
+    expect(getStatsSnapshot(state).storedMachines).toBe(0);
+    expect(state.grid.tiles[0][2].type).toBe('cabinet');
+    expect(state.machines.find((m) => m.id === 'cab-1')!.state).toBe('IDLE');
   });
 });

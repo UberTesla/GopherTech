@@ -1,0 +1,163 @@
+import Phaser from 'phaser';
+import { CAMERA_LIMITS } from './iso';
+
+export interface CameraInputCallbacks {
+  onTap: (sx: number, sy: number) => void;
+  onEscape: () => void;
+  onPan: (dx: number, dy: number) => void;
+  onZoom: (delta: number) => void;
+  onRotate: (step: -1 | 1) => void;
+  onTilt: (delta: number) => void;
+  onReset: () => void;
+}
+
+interface PanKeys {
+  up?: Phaser.Input.Keyboard.Key;
+  down?: Phaser.Input.Keyboard.Key;
+  left?: Phaser.Input.Keyboard.Key;
+  right?: Phaser.Input.Keyboard.Key;
+  w?: Phaser.Input.Keyboard.Key;
+  s?: Phaser.Input.Keyboard.Key;
+  a?: Phaser.Input.Keyboard.Key;
+  d?: Phaser.Input.Keyboard.Key;
+}
+
+export class IsoCameraInput {
+  private readonly scene: Phaser.Scene;
+  private readonly callbacks: CameraInputCallbacks;
+  private dragOrigin: { x: number; y: number; lastX: number; lastY: number } | null = null;
+  private isDragging = false;
+  private lastPinchDist: number | null = null;
+  private panKeys: PanKeys = {};
+
+  constructor(scene: Phaser.Scene, callbacks: CameraInputCallbacks) {
+    this.scene = scene;
+    this.callbacks = callbacks;
+
+    scene.input.addPointer(1);
+    scene.input.on('pointerdown', this.handlePointerDown, this);
+    scene.input.on('pointermove', this.handlePointerMove, this);
+    scene.input.on('pointerup', this.handlePointerUp, this);
+    scene.input.on('wheel', this.handleWheel, this);
+
+    const kb = scene.input.keyboard;
+    if (kb) {
+      kb.on('keydown-ESC', this.handleEscape, this);
+      kb.on('keydown-Q', this.handleRotateLeft, this);
+      kb.on('keydown-E', this.handleRotateRight, this);
+      kb.on('keydown-R', this.handleTiltUp, this);
+      kb.on('keydown-F', this.handleTiltDown, this);
+      kb.on('keydown-ZERO', this.handleReset, this);
+      kb.on('keydown-HOME', this.handleReset, this);
+      this.panKeys = {
+        up: kb.addKey(Phaser.Input.Keyboard.KeyCodes.UP),
+        down: kb.addKey(Phaser.Input.Keyboard.KeyCodes.DOWN),
+        left: kb.addKey(Phaser.Input.Keyboard.KeyCodes.LEFT),
+        right: kb.addKey(Phaser.Input.Keyboard.KeyCodes.RIGHT),
+        w: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+        s: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+        a: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+        d: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+      };
+    }
+  }
+
+  public update(dtSec: number): void {
+    let vx = 0;
+    let vy = 0;
+    if (this.panKeys.left?.isDown || this.panKeys.a?.isDown) vx += 1;
+    if (this.panKeys.right?.isDown || this.panKeys.d?.isDown) vx -= 1;
+    if (this.panKeys.up?.isDown || this.panKeys.w?.isDown) vy += 1;
+    if (this.panKeys.down?.isDown || this.panKeys.s?.isDown) vy -= 1;
+    if (vx === 0 && vy === 0) return;
+
+    const mag = Math.hypot(vx, vy);
+    const step = CAMERA_LIMITS.panSpeedPxPerSec * dtSec;
+    this.callbacks.onPan((vx / mag) * step, (vy / mag) * step);
+  }
+
+  public destroy(): void {
+    this.scene.input.off('pointerdown', this.handlePointerDown, this);
+    this.scene.input.off('pointermove', this.handlePointerMove, this);
+    this.scene.input.off('pointerup', this.handlePointerUp, this);
+    this.scene.input.off('wheel', this.handleWheel, this);
+    const kb = this.scene.input.keyboard;
+    if (kb) {
+      kb.off('keydown-ESC', this.handleEscape, this);
+      kb.off('keydown-Q', this.handleRotateLeft, this);
+      kb.off('keydown-E', this.handleRotateRight, this);
+      kb.off('keydown-R', this.handleTiltUp, this);
+      kb.off('keydown-F', this.handleTiltDown, this);
+      kb.off('keydown-ZERO', this.handleReset, this);
+      kb.off('keydown-HOME', this.handleReset, this);
+    }
+  }
+
+  private handleEscape(): void { this.callbacks.onEscape(); }
+  private handleRotateLeft(): void { this.callbacks.onRotate(-1); }
+  private handleRotateRight(): void { this.callbacks.onRotate(1); }
+  private handleTiltUp(): void { this.callbacks.onTilt(CAMERA_LIMITS.tiltStep); }
+  private handleTiltDown(): void { this.callbacks.onTilt(-CAMERA_LIMITS.tiltStep); }
+  private handleReset(): void { this.callbacks.onReset(); }
+
+  private handleWheel(
+    _p: Phaser.Input.Pointer,
+    _objs: Phaser.GameObjects.GameObject[],
+    _dx: number,
+    dy: number,
+  ): void {
+    this.callbacks.onZoom(dy > 0 ? -0.15 : 0.15);
+  }
+
+  private getActivePointers(): Phaser.Input.Pointer[] {
+    return this.scene.input.manager.pointers.filter((p) => p.isDown);
+  }
+
+  private handlePointerDown(pointer: Phaser.Input.Pointer): void {
+    const active = this.getActivePointers();
+    if (active.length >= 2) {
+      this.isDragging = true;
+      this.dragOrigin = null;
+      this.lastPinchDist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      return;
+    }
+    this.dragOrigin = { x: pointer.x, y: pointer.y, lastX: pointer.x, lastY: pointer.y };
+    this.isDragging = false;
+    this.lastPinchDist = null;
+  }
+
+  private handlePointerMove(pointer: Phaser.Input.Pointer): void {
+    const active = this.getActivePointers();
+    if (active.length >= 2) {
+      const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      if (this.lastPinchDist !== null && this.lastPinchDist > 0) {
+        this.callbacks.onZoom((dist - this.lastPinchDist) * 0.004);
+      }
+      this.lastPinchDist = dist;
+      this.isDragging = true;
+      return;
+    }
+
+    if (!pointer.isDown || !this.dragOrigin) return;
+    if (Math.hypot(pointer.x - this.dragOrigin.x, pointer.y - this.dragOrigin.y) > CAMERA_LIMITS.dragThresholdPx) {
+      this.isDragging = true;
+    }
+    if (this.isDragging) {
+      this.callbacks.onPan(pointer.x - this.dragOrigin.lastX, pointer.y - this.dragOrigin.lastY);
+      this.dragOrigin.lastX = pointer.x;
+      this.dragOrigin.lastY = pointer.y;
+    }
+  }
+
+  private handlePointerUp(pointer: Phaser.Input.Pointer): void {
+    const wasDragging = this.isDragging;
+    this.lastPinchDist = null;
+    if (this.getActivePointers().length === 0) {
+      this.dragOrigin = null;
+      this.isDragging = false;
+    }
+    if (!wasDragging) {
+      this.callbacks.onTap(pointer.x, pointer.y);
+    }
+  }
+}

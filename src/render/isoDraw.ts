@@ -153,12 +153,12 @@ export function drawFloorTile(
   }
 }
 
-export function drawPartsCage(g: Phaser.GameObjects.Graphics, sx: number, sy: number, hw: number, hh: number, scale: number): void {
-  const h = TILE_W * scale * RENDER_CONFIG.partsCageHeightRatio;
+export function drawPartsCage(g: Phaser.GameObjects.Graphics, sx: number, sy: number, layout: IsoLayout): void {
+  const h = TILE_W * layout.scale * RENDER_CONFIG.partsCageHeightRatio * layout.verticalScale;
   const k = RENDER_CONFIG.partsCageInset;
-  drawIsoBox(g, sx, sy, hw * k, hh * k, h, RENDER_CONFIG.tileColors.parts_cage);
+  drawIsoBox(g, sx, sy, layout.halfW * k, layout.halfH * k, h, RENDER_CONFIG.tileColors.parts_cage);
   g.fillStyle(0x78350f, 0.75);
-  diamondPath(g, sx, sy - h, hw * k * 0.52, hh * k * 0.52);
+  diamondPath(g, sx, sy - h, layout.halfW * k * 0.52, layout.halfH * k * 0.52);
   g.fillPath();
 }
 
@@ -166,16 +166,14 @@ export function drawCabinet(
   g: Phaser.GameObjects.Graphics,
   machine: Machine,
   layout: IsoLayout,
-  hw: number,
-  hh: number,
   flashBright: boolean,
   isSelected: boolean,
 ): void {
-  const { originX, originY, scale } = layout;
-  const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, originX, originY, scale);
+  const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
+  const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const isFaulted = machine.state === 'FAULTED';
   const color = isFaulted && !flashBright ? RENDER_CONFIG.faultFlashDimColor : RENDER_CONFIG.machineColors[machine.state];
-  const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio;
+  const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
   const k = RENDER_CONFIG.cabinetInset;
 
   if (isSelected) {
@@ -219,10 +217,10 @@ export function drawTechBody(
   layout: IsoLayout,
   flashBright: boolean,
 ): { sx: number; labelY: number } {
-  const { originX, originY, scale } = layout;
-  const { sx, sy } = gridToIso(tech.pos.x, tech.pos.y, originX, originY, scale);
+  const { scale, verticalScale } = layout;
+  const { sx, sy } = gridToIso(tech.pos.x, tech.pos.y, layout);
   const r = Math.max(4, TILE_W * scale * RENDER_CONFIG.techRadiusRatio);
-  const bodyH = Math.max(10, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.6);
+  const bodyH = Math.max(8, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.6 * verticalScale);
   const roleColor = RENDER_CONFIG.roleColors[tech.role];
   const stateColor = RENDER_CONFIG.techColors[tech.state];
   const tipBoosted = tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0;
@@ -251,10 +249,10 @@ export function drawPatronBody(
   patron: Patron,
   layout: IsoLayout,
 ): void {
-  const { originX, originY, scale } = layout;
-  const { sx, sy } = gridToIso(patron.x, patron.y, originX, originY, scale);
+  const { scale, verticalScale } = layout;
+  const { sx, sy } = gridToIso(patron.x, patron.y, layout);
   const r = Math.max(3, TILE_W * scale * RENDER_CONFIG.patronRadiusRatio);
-  const bodyH = Math.max(7, r * 1.45);
+  const bodyH = Math.max(6, r * 1.45 * verticalScale);
   const color = RENDER_CONFIG.patronColors[patron.state];
 
   g.fillStyle(0x020617, 0.36);

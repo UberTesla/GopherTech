@@ -308,6 +308,32 @@
   border-color: #f59e0b;
 }
 
+.hud-storage-btn {
+  border-color: #a855f7;
+}
+
+.hud-camera-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 4px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(6px);
+}
+
+.hud-cam-btn {
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 4px 7px;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
 @media (pointer: coarse) {
   .hud-btn {
     min-inline-size: 2.75rem;

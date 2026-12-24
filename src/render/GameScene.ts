@@ -3,16 +3,10 @@ import { FAULTS_BY_ID } from '../sim/faults';
 import type { FaultDef, GridPos, Machine, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
 import { createDefaultWorld, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
-import { TILE_H, TILE_W, computeIsoOrigin, gridToIso, isoToGrid } from './iso';
-import type { IsoLayout } from './iso';
-import {
-  RENDER_CONFIG,
-  drawCabinet,
-  drawFloorTile,
-  drawPartsCage,
-  drawPatronBody,
-  drawTechBody,
-} from './isoDraw';
+import { IsoCameraInput } from './cameraInput';
+import { CAMERA_LIMITS, DEFAULT_CAMERA, TILE_W, computeIsoLayout, getIsoDepth, gridToIso, isoToGrid } from './iso';
+import type { IsoCameraState, IsoLayout, IsoRotation } from './iso';
+import { RENDER_CONFIG, drawCabinet, drawFloorTile, drawPartsCage, drawPatronBody, drawTechBody } from './isoDraw';
 
 export { RENDER_CONFIG } from './isoDraw';
 
@@ -33,16 +27,12 @@ export interface GameSceneOptions {
 }
 
 type Renderable =
-  | { kind: 'parts_cage'; depth: number; x: number; y: number }
-  | { kind: 'cabinet'; depth: number; x: number; machine: Machine }
-  | { kind: 'patron'; depth: number; x: number; patron: Patron }
-  | { kind: 'tech'; depth: number; x: number; tech: SlotTech };
+  | { kind: 'parts_cage'; depth: number; rx: number; x: number; y: number }
+  | { kind: 'cabinet'; depth: number; rx: number; machine: Machine }
+  | { kind: 'patron'; depth: number; rx: number; patron: Patron }
+  | { kind: 'tech'; depth: number; rx: number; tech: SlotTech };
 
-interface FloatingPopup {
-  text: Phaser.GameObjects.Text;
-  elapsedMs: number;
-  startY: number;
-}
+interface FloatingPopup { text: Phaser.GameObjects.Text; elapsedMs: number; startY: number; }
 
 export class GameScene extends Phaser.Scene {
   public static readonly SCENE_KEY = 'GameScene';
@@ -55,9 +45,11 @@ export class GameScene extends Phaser.Scene {
   private isPlacementActive = false;
   private gridGraphics!: Phaser.GameObjects.Graphics;
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
+  private cameraInput?: IsoCameraInput;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
   private activePopups: FloatingPopup[] = [];
-  private layout: IsoLayout = { originX: 0, originY: 0, scale: 1 };
+  private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
+  private layout: IsoLayout;
   private statsAccumulatorMs = 0;
   private flashElapsedMs = 0;
 
@@ -67,6 +59,7 @@ export class GameScene extends Phaser.Scene {
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
     this.onSelectMachine = options.onSelectMachine;
+    this.layout = computeIsoLayout(this.simState.grid.width, this.simState.grid.height, 800, 600, this.cameraState);
   }
 
   public getSimState(): SimState { return this.simState; }
@@ -94,8 +87,32 @@ export class GameScene extends Phaser.Scene {
     if (this.gridGraphics && this.dynamicGraphics) this.renderWorld();
   }
 
+  public zoomBy(delta: number): void {
+    this.cameraState.zoom = Math.max(CAMERA_LIMITS.minZoom, Math.min(CAMERA_LIMITS.maxZoom, this.cameraState.zoom + delta));
+    this.updateLayout(this.scale.width, this.scale.height);
+    this.renderWorld();
+  }
+
+  public rotateBy(step: -1 | 1): void {
+    this.cameraState.rotation = (((this.cameraState.rotation + step) % 4) + 4) % 4 as IsoRotation;
+    this.updateLayout(this.scale.width, this.scale.height);
+    this.renderWorld();
+  }
+
+  public tiltBy(delta: number): void {
+    this.cameraState.tilt = Math.max(CAMERA_LIMITS.minTilt, Math.min(CAMERA_LIMITS.maxTilt, this.cameraState.tilt + delta));
+    this.updateLayout(this.scale.width, this.scale.height);
+    this.renderWorld();
+  }
+
+  public resetCamera(): void {
+    this.cameraState = { ...DEFAULT_CAMERA };
+    this.updateLayout(this.scale.width, this.scale.height);
+    this.renderWorld();
+  }
+
   public screenToGrid(screenX: number, screenY: number): GridPos | null {
-    const pos = isoToGrid(screenX, screenY, this.layout.originX, this.layout.originY, this.layout.scale);
+    const pos = isoToGrid(screenX, screenY, this.layout);
     const { width, height } = this.simState.grid;
     return pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height ? pos : null;
   }
@@ -105,15 +122,35 @@ export class GameScene extends Phaser.Scene {
     this.dynamicGraphics = this.add.graphics();
     this.updateLayout(this.scale.width, this.scale.height);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-    this.input.on('pointerdown', this.handlePointerDown, this);
-    this.input.keyboard?.on('keydown-ESC', this.handleEscapeKey, this);
+
+    this.cameraInput = new IsoCameraInput(this, {
+      onTap: (sx, sy) => this.handleTap(sx, sy),
+      onEscape: () => {
+        if (this.selectedMachineId !== null || this.isPlacementActive) {
+          this.clearSelection();
+          this.onTileClick?.({ x: -1, y: -1 });
+        }
+      },
+      onPan: (dx, dy) => {
+        this.cameraState.panX += dx;
+        this.cameraState.panY += dy;
+        this.updateLayout(this.scale.width, this.scale.height);
+      },
+      onZoom: (delta) => this.zoomBy(delta),
+      onRotate: (step) => this.rotateBy(step),
+      onTilt: (delta) => this.tiltBy(delta),
+      onReset: () => this.resetCamera(),
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
     this.renderWorld();
     this.emitStatsSnapshot();
   }
 
   public update(_time: number, delta: number): void {
-    tickWorld(this.simState, delta / 1000);
+    const dtSec = delta / 1000;
+    this.cameraInput?.update(dtSec);
+    tickWorld(this.simState, dtSec);
     this.flashElapsedMs += delta;
     this.drainEvents();
     this.updatePopups(delta);
@@ -131,41 +168,35 @@ export class GameScene extends Phaser.Scene {
     this.renderWorld();
   }
 
-  private handleEscapeKey(): void {
-    if (this.selectedMachineId !== null) this.clearSelection();
-  }
-
   private pickCabinetAtScreen(screenX: number, screenY: number): Machine | null {
-    const { originX, originY, scale } = this.layout;
-    const hw = (TILE_W * scale) / 2;
-    const hh = (TILE_H * scale) / 2;
-    const cabH = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio;
-    const ordered = [...this.simState.machines].sort((a, b) => b.pos.x + b.pos.y - (a.pos.x + a.pos.y));
+    const { scale, halfW, halfH, verticalScale } = this.layout;
+    const cabH = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
+    const ordered = [...this.simState.machines].sort(
+      (a, b) => getIsoDepth(b.pos.x, b.pos.y, this.layout).depth - getIsoDepth(a.pos.x, a.pos.y, this.layout).depth,
+    );
     for (const machine of ordered) {
-      const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, originX, originY, scale);
-      if (Math.abs(screenX - sx) <= hw * 0.82 && screenY >= sy - cabH - hh * 0.82 && screenY <= sy + hh * 0.82) {
+      const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, this.layout);
+      if (Math.abs(screenX - sx) <= halfW * 0.82 && screenY >= sy - cabH - halfH * 0.82 && screenY <= sy + halfH * 0.82) {
         return machine;
       }
     }
     return null;
   }
 
-  private handlePointerDown(pointer: Phaser.Input.Pointer): void {
+  private handleTap(screenX: number, screenY: number): void {
     if (this.isPlacementActive) {
-      const gridPos = this.screenToGrid(pointer.x, pointer.y);
+      const gridPos = this.screenToGrid(screenX, screenY);
       if (gridPos !== null) this.onTileClick?.(gridPos);
       return;
     }
-
-    const hitCabinet = this.pickCabinetAtScreen(pointer.x, pointer.y);
+    const hitCabinet = this.pickCabinetAtScreen(screenX, screenY);
     if (hitCabinet !== null) {
       this.selectedMachineId = hitCabinet.id;
       this.emitSelectedMachine();
       this.renderWorld();
       return;
     }
-
-    const gridPos = this.screenToGrid(pointer.x, pointer.y);
+    const gridPos = this.screenToGrid(screenX, screenY);
     if (gridPos === null) {
       if (this.selectedMachineId !== null) this.clearSelection();
       return;
@@ -183,8 +214,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleShutdown(): void {
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-    this.input.off('pointerdown', this.handlePointerDown, this);
-    this.input.keyboard?.off('keydown-ESC', this.handleEscapeKey, this);
+    this.cameraInput?.destroy();
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
     for (const popup of this.activePopups) popup.text.destroy();
@@ -192,74 +222,47 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateLayout(width: number, height: number): void {
-    this.layout = computeIsoOrigin(this.simState.grid.width, this.simState.grid.height, width, height);
+    this.layout = computeIsoLayout(this.simState.grid.width, this.simState.grid.height, width, height, this.cameraState);
   }
 
   private drainEvents(): void {
     if (this.simState.events.length === 0) return;
-    const drained = this.simState.events.splice(0);
-    for (const ev of drained) this.spawnEventPopup(ev);
+    for (const ev of this.simState.events.splice(0)) this.spawnEventPopup(ev);
   }
 
   private spawnEventPopup(ev: SimEvent): void {
-    const { originX, originY, scale } = this.layout;
-    const { sx, sy } = gridToIso(ev.x, ev.y, originX, originY, scale);
-    const startY = sy - TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio - 10 * scale;
-    const fontSize = Math.max(10, Math.min(14, Math.floor(12 * scale)));
+    const { sx, sy } = gridToIso(ev.x, ev.y, this.layout);
+    const startY = sy - TILE_W * this.layout.scale * RENDER_CONFIG.cabinetHeightRatio * this.layout.verticalScale - 10 * this.layout.scale;
+    const fontSize = Math.max(10, Math.min(14, Math.floor(12 * this.layout.scale)));
     const text = this.add.text(sx, startY, ev.text, {
-      fontFamily: 'system-ui, sans-serif',
-      fontSize: `${fontSize}px`,
-      fontStyle: 'bold',
-      color: RENDER_CONFIG.eventColors[ev.kind],
-      stroke: '#020617',
-      strokeThickness: 3,
-    });
-    text.setOrigin(0.5, 1);
-    text.setDepth(1000);
+      fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
+      color: RENDER_CONFIG.eventColors[ev.kind], stroke: '#020617', strokeThickness: 3,
+    }).setOrigin(0.5, 1).setDepth(1000);
     this.activePopups.push({ text, elapsedMs: 0, startY });
   }
 
   private updatePopups(delta: number): void {
     if (this.activePopups.length === 0) return;
-    const kept: FloatingPopup[] = [];
-    for (const popup of this.activePopups) {
-      popup.elapsedMs += delta;
-      const t = popup.elapsedMs / RENDER_CONFIG.popupDurationMs;
-      if (t >= 1) {
-        popup.text.destroy();
-      } else {
-        popup.text.setY(popup.startY - RENDER_CONFIG.popupRisePx * t);
-        popup.text.setAlpha(1 - t);
-        kept.push(popup);
-      }
-    }
-    this.activePopups = kept;
+    this.activePopups = this.activePopups.filter((p) => {
+      p.elapsedMs += delta;
+      const t = p.elapsedMs / RENDER_CONFIG.popupDurationMs;
+      if (t >= 1) { p.text.destroy(); return false; }
+      p.text.setY(p.startY - RENDER_CONFIG.popupRisePx * t).setAlpha(1 - t);
+      return true;
+    });
   }
 
   private renderWorld(): void {
-    this.renderGrid();
-    this.renderEntities();
-  }
-
-  private renderGrid(): void {
-    const { originX, originY, scale } = this.layout;
-    const hw = (TILE_W * scale) / 2;
-    const hh = (TILE_H * scale) / 2;
-    const g = this.gridGraphics;
-    g.clear();
-
+    const { halfW, halfH, scale } = this.layout;
+    const gGrid = this.gridGraphics;
+    gGrid.clear();
     for (let y = 0; y < this.simState.grid.height; y += 1) {
       for (let x = 0; x < this.simState.grid.width; x += 1) {
-        const { sx, sy } = gridToIso(x, y, originX, originY, scale);
-        drawFloorTile(g, this.simState.grid.tiles[y][x].type, x, y, sx, sy, hw, hh);
+        const { sx, sy } = gridToIso(x, y, this.layout);
+        drawFloorTile(gGrid, this.simState.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH);
       }
     }
-  }
 
-  private renderEntities(): void {
-    const { originX, originY, scale } = this.layout;
-    const hw = (TILE_W * scale) / 2;
-    const hh = (TILE_H * scale) / 2;
     const g = this.dynamicGraphics;
     const flashBright = Math.floor(this.flashElapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
     g.clear();
@@ -268,51 +271,52 @@ export class GameScene extends Phaser.Scene {
     for (let y = 0; y < this.simState.grid.height; y += 1) {
       for (let x = 0; x < this.simState.grid.width; x += 1) {
         if (this.simState.grid.tiles[y][x].type === 'parts_cage') {
-          items.push({ kind: 'parts_cage', depth: x + y, x, y });
+          const d = getIsoDepth(x, y, this.layout);
+          items.push({ kind: 'parts_cage', depth: d.depth, rx: d.rx, x, y });
         }
       }
     }
-    for (const machine of this.simState.machines) {
-      items.push({ kind: 'cabinet', depth: machine.pos.x + machine.pos.y, x: machine.pos.x, machine });
+    for (const m of this.simState.machines) {
+      const d = getIsoDepth(m.pos.x, m.pos.y, this.layout);
+      items.push({ kind: 'cabinet', depth: d.depth, rx: d.rx, machine: m });
     }
-    for (const patron of this.simState.patrons) {
-      items.push({ kind: 'patron', depth: patron.x + patron.y + 0.04, x: patron.x, patron });
+    for (const p of this.simState.patrons) {
+      const d = getIsoDepth(p.x, p.y, this.layout);
+      items.push({ kind: 'patron', depth: d.depth + 0.04, rx: d.rx, patron: p });
     }
-    for (const tech of this.simState.techs) {
-      items.push({ kind: 'tech', depth: tech.pos.x + tech.pos.y + 0.06, x: tech.pos.x, tech });
+    for (const t of this.simState.techs) {
+      const d = getIsoDepth(t.pos.x, t.pos.y, this.layout);
+      items.push({ kind: 'tech', depth: d.depth + 0.06, rx: d.rx, tech: t });
     }
-    items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.x - b.x));
+    items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.rx - b.rx));
 
     const activeTechIds = new Set<string>();
     const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
-
     for (const item of items) {
       if (item.kind === 'parts_cage') {
-        const { sx, sy } = gridToIso(item.x, item.y, originX, originY, scale);
-        drawPartsCage(g, sx, sy, hw, hh, scale);
+        const { sx, sy } = gridToIso(item.x, item.y, this.layout);
+        drawPartsCage(g, sx, sy, this.layout);
       } else if (item.kind === 'cabinet') {
-        drawCabinet(g, item.machine, this.layout, hw, hh, flashBright, item.machine.id === this.selectedMachineId);
+        drawCabinet(g, item.machine, this.layout, flashBright, item.machine.id === this.selectedMachineId);
       } else if (item.kind === 'patron') {
         drawPatronBody(g, item.patron, this.layout);
       } else {
         activeTechIds.add(item.tech.id);
         const { sx, labelY } = drawTechBody(g, item.tech, this.layout, flashBright);
         const initial = item.tech.name.charAt(0).toUpperCase();
-        const roleLabelColor = RENDER_CONFIG.roleLabelColors[item.tech.role];
+        const color = RENDER_CONFIG.roleLabelColors[item.tech.role];
         let label = this.techLabels.get(item.tech.id);
         if (!label) {
           label = this.add.text(sx, labelY, initial, {
             fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
-            color: roleLabelColor, backgroundColor: 'rgba(15, 23, 42, 0.85)', padding: { x: 3, y: 1 },
-          });
-          label.setOrigin(0.5, 1);
+            color, backgroundColor: 'rgba(15, 23, 42, 0.85)', padding: { x: 3, y: 1 },
+          }).setOrigin(0.5, 1);
           this.techLabels.set(item.tech.id, label);
         } else {
-          label.setText(initial); label.setFontSize(`${fontSize}px`); label.setColor(roleLabelColor); label.setPosition(sx, labelY);
+          label.setText(initial).setFontSize(`${fontSize}px`).setColor(color).setPosition(sx, labelY);
         }
       }
     }
-
     for (const [id, label] of this.techLabels.entries()) {
       if (!activeTechIds.has(id)) { label.destroy(); this.techLabels.delete(id); }
     }

@@ -4,6 +4,7 @@ import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
+export { deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
 
@@ -13,6 +14,7 @@ export interface WorldStatsSnapshot {
   readonly openTickets: number;
   readonly activeMachines: number;
   readonly faultedMachines: number;
+  readonly storedMachines: number;
   readonly techCount: number;
 }
 
@@ -141,7 +143,7 @@ export function createDefaultWorld(): SimState {
 
   const state: SimState = {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
-    grid, machines, techs, patrons: [], tickets: [], events: [], partsInventory,
+    grid, machines, storedMachines: [], techs, patrons: [], tickets: [], events: [], partsInventory,
   };
 
   worldCounters.set(state, {
@@ -393,11 +395,7 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
   }
 
   return {
-    cash: state.cash,
-    reputation: state.reputation,
-    openTickets,
-    activeMachines,
-    faultedMachines,
-    techCount: state.techs.length,
+    cash: state.cash, reputation: state.reputation, openTickets,
+    activeMachines, faultedMachines, storedMachines: state.storedMachines.length, techCount: state.techs.length,
   };
 }
