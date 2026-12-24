@@ -1,5 +1,6 @@
 import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { getRebootTime } from '../sim/faults';
 import { MACHINE_TUNING } from '../sim/machine';
 import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
@@ -420,12 +421,27 @@ export function createCabinetInspector(
         ? `REPEAT ISSUE: ${mx.flaggedFaultId}`
         : 'REPEAT ISSUE FLAGGED';
     }
+    const isIdentified =
+      Boolean(machine.faultIdentified) ||
+      Boolean(machine.diagnosticSession?.rootCauseConfirmed) ||
+      machine.state === 'AWAITING_PART' ||
+      machine.state === 'AWAITING_INSPECTOR' ||
+      machine.state === 'REPAIRING' ||
+      (machine.state === 'OUT_OF_SERVICE' &&
+        (machine.oosReason === 'NO_PARTS' || machine.oosReason === 'AWAITING_BOARD'));
+
     faultBox.hidden = !showFault;
     if (showFault && fault !== null) {
-      const meta = FAULT_META[fault.id];
-      faultNameEl.textContent = meta.label;
-      faultCodeEl.textContent = `${fault.id} · SEV ${fault.severity}`;
-      faultSymptomEl.textContent = meta.symptom;
+      if (isIdentified) {
+        const meta = FAULT_META[fault.id];
+        faultNameEl.textContent = meta.label;
+        faultCodeEl.textContent = `${fault.id} · SEV ${fault.severity}`;
+        faultSymptomEl.textContent = meta.symptom;
+      } else {
+        faultNameEl.textContent = 'Unidentified Tilt';
+        faultCodeEl.textContent = `SYMPTOM · SEV ${fault.severity}`;
+        faultSymptomEl.textContent = getDiagnosticScript(fault.id).symptom;
+      }
       if (ticket?.needsEscalation) {
         faultTicketEl.textContent = 'STUMPED';
         faultTicketEl.dataset.tone = 'escalation';
@@ -457,6 +473,7 @@ export function createCabinetInspector(
     // Swaptronics donor picker
     const reqPart = fault?.requiredPart ?? null;
     const showSwap =
+      isIdentified &&
       reqPart !== null &&
       (machine.state === 'AWAITING_PART' ||
         ((machine.state === 'FAULTED' ||

@@ -189,7 +189,11 @@ export function tickTech(
       const fault = FAULTS_BY_ID[ticket.faultId];
 
       if (machine.state === 'FAULTED') {
-        const nextM = startDiagnosis(machine, tech.id);
+        const knowsTilt = isFaultMastered(tech, fault.id);
+        const nextM = {
+          ...startDiagnosis(machine, tech.id),
+          ...(knowsTilt ? { faultIdentified: true } : {}),
+        };
         state.machines[machineIndex] = nextM;
         const missedSignOff = shouldFlagMissedSignOff(tech, rng);
         appendMealEntry(nextM, {
@@ -203,7 +207,12 @@ export function tickTech(
         tech.state = 'DIAGNOSING';
         setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill));
       } else if (machine.state === 'DIAGNOSING' && ticket.assignedTechId === tech.id) {
-        const nextM = { ...machine, assignedTechId: tech.id };
+        const knowsTilt = isFaultMastered(tech, fault.id);
+        const nextM = {
+          ...machine,
+          assignedTechId: tech.id,
+          ...(knowsTilt ? { faultIdentified: true } : {}),
+        };
         state.machines[machineIndex] = nextM;
         ticket.needsEscalation = false;
         ticket.escalated = true;
@@ -277,14 +286,15 @@ export function tickTech(
         emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STUMPED!', 'warn');
         return tech;
       }
-      if (fault.requiresGamingBoard && !machine.inspectorCleared) {
+      const identified = { ...machine, faultIdentified: true };
+      if (fault.requiresGamingBoard && !identified.inspectorCleared) {
         if (state.inspector.status === 'ON_SITE') {
           if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
-            state.machines[machineIndex] = setAwaitingPart(machine);
+            state.machines[machineIndex] = setAwaitingPart(identified);
             tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
             tech.state = 'WALKING_TO_PARTS';
           } else {
-            const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
+            const ready = fault.requiredPart !== null ? setAwaitingPart(identified) : identified;
             const nextM = startRepair({ ...ready, inspectorCleared: true }, tech.id);
             state.machines[machineIndex] = nextM;
             appendMealEntry(nextM, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'SEAL_BREAK', faultId: fault.id });
@@ -293,7 +303,7 @@ export function tickTech(
             setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
           }
         } else {
-          state.machines[machineIndex] = setAwaitingInspector(machine);
+          state.machines[machineIndex] = setAwaitingInspector(identified);
           ticket.status = 'OPEN';
           ticket.assignedTechId = null;
           emitFloorEvent(state, machine.pos.x, machine.pos.y, 'NEED BOARD', 'warn');
@@ -301,15 +311,16 @@ export function tickTech(
         }
       } else if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         if (state.partsInventory[fault.requiredPart].good <= 0) {
+          state.machines[machineIndex] = identified;
           setMachineOos(state, machine.id, 'NO_PARTS', tech);
           resetTechToIdle(tech);
         } else {
-          state.machines[machineIndex] = setAwaitingPart(machine);
+          state.machines[machineIndex] = setAwaitingPart(identified);
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
           tech.state = 'WALKING_TO_PARTS';
         }
       } else {
-        const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
+        const ready = fault.requiredPart !== null ? setAwaitingPart(identified) : identified;
         state.machines[machineIndex] = startRepair(ready, tech.id);
         tech.state = 'REPAIRING';
         setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
@@ -499,8 +510,9 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
     activeTech = trainee;
   }
 
-  if (fault.requiresGamingBoard && !machine.inspectorCleared && state.inspector.status !== 'ON_SITE') {
-    state.machines[machineIndex] = setAwaitingInspector(machine);
+  const identifiedMachine = { ...machine, faultIdentified: true };
+  if (fault.requiresGamingBoard && !identifiedMachine.inspectorCleared && state.inspector.status !== 'ON_SITE') {
+    state.machines[machineIndex] = setAwaitingInspector(identifiedMachine);
     ticket.status = 'OPEN';
     ticket.assignedTechId = null;
     emitFloorEvent(state, machine.pos.x, machine.pos.y, 'NEED BOARD', 'warn');
@@ -509,7 +521,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
   }
 
   if (fault.requiredPart !== null && activeTech?.carriedPart !== fault.requiredPart) {
-    state.machines[machineIndex] = setAwaitingPart(machine);
+    state.machines[machineIndex] = setAwaitingPart(identifiedMachine);
     if (activeTech) {
       activeTech.path = findNearestTilePath(state.grid, activeTech.pos, 'parts_cage', true) ?? [];
       activeTech.state = 'WALKING_TO_PARTS';
@@ -518,7 +530,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
     return true;
   }
 
-  const base = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
+  const base = fault.requiredPart !== null ? setAwaitingPart(identifiedMachine) : identifiedMachine;
   const ready = fault.requiresGamingBoard ? { ...base, inspectorCleared: true } : base;
   state.machines[machineIndex] = startRepair(ready, activeTech?.id ?? 'manual');
   if (activeTech) {

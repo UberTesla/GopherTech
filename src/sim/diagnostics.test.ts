@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { DIAGNOSTIC_CATALOG } from './diagnosticCatalog';
 import { DIAGNOSTIC_TUNING, completeDiagnosticRepair, runDiagnosticAction, startDiagnosticSession } from './diagnostics';
 import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
-import { triggerFault } from './machine';
+import { tickMachine, triggerFault } from './machine';
 import { SAVE_KEY, SAVE_VERSION, loadWorld, saveWorld } from './storage';
 import type { SaveStorage } from './storage';
+import { tickTech } from './tech';
 import { createDefaultWorld } from './world';
 
 function createMemoryStorage(): SaveStorage {
@@ -211,5 +212,57 @@ describe('interactive diagnostic workbench', () => {
     expect(blindRepair.xpGranted).toBeLessThan(confirmedRepair.xpGranted);
     expect(greenB.knownFaults.BUTTON_STUCK).toBe(DIAGNOSTIC_TUNING.blindRepairXp);
     expect(blindState.machines[idxB].diagnosticSession).toBeUndefined();
+  });
+
+  it('keeps faultIdentified false until a knowledgeable tech arrives or root cause is confirmed, then clears on reboot', () => {
+    const state = createDefaultWorld();
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    green.knownFaults.BUTTON_STUCK = 0;
+
+    const idx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[idx] = triggerFault(state.machines[idx], 'BUTTON_STUCK');
+    expect(state.machines[idx].faultIdentified).toBe(false);
+
+    const ticket = {
+      id: 'ticket-ident-1',
+      machineId: 'cab-1',
+      faultId: 'BUTTON_STUCK' as const,
+      severity: FAULTS_BY_ID.BUTTON_STUCK.severity,
+      status: 'ASSIGNED' as const,
+      assignedTechId: green.id,
+      createdAtSec: 0,
+    };
+    state.tickets.push(ticket);
+
+    // Unmastered green_tech arriving keeps faultIdentified false
+    green.state = 'WALKING_TO_CABINET';
+    green.assignedTicketId = ticket.id;
+    green.path = [];
+    tickTech(green, 0.1, state, () => 0.99);
+    expect(state.machines[idx].state).toBe('DIAGNOSING');
+    expect(state.machines[idx].faultIdentified).toBe(false);
+
+    // Lead tech arriving knows the tilt and identifies it immediately
+    ticket.assignedTechId = lead.id;
+    lead.state = 'WALKING_TO_CABINET';
+    lead.assignedTicketId = ticket.id;
+    lead.path = [];
+    tickTech(lead, 0.1, state, () => 0.99);
+    expect(state.machines[idx].faultIdentified).toBe(true);
+
+    // Confirming root cause via workbench also sets faultIdentified = true
+    state.machines[idx] = { ...state.machines[idx], state: 'FAULTED', faultIdentified: false };
+    startDiagnosticSession(state, 'cab-1', green.id);
+    const rootAction = DIAGNOSTIC_CATALOG.BUTTON_STUCK.actions.find((a) => a.revealsRootCause)!;
+    runDiagnosticAction(state, 'cab-1', rootAction.id);
+    expect(state.machines[idx].faultIdentified).toBe(true);
+
+    // Reboot completion clears faultIdentified
+    completeDiagnosticRepair(state, 'cab-1');
+    expect(state.machines[idx].state).toBe('REBOOTING');
+    const rebooted = tickMachine(state.machines[idx], 20, () => 0.99).machine;
+    expect(rebooted.state).toBe('IDLE');
+    expect(rebooted.faultIdentified).toBeUndefined();
   });
 });

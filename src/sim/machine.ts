@@ -83,6 +83,7 @@ export function triggerFault(machine: Machine, fault: FaultDef | FaultId): Machi
     faultRollElapsedSec: 0,
     frustrationSec: 0,
     rebootRemainingSec: 0,
+    faultIdentified: false,
     metrics: {
       ...(machine.metrics ?? createDefaultMetrics(machine.totalRevenue)),
       faultCount: (machine.metrics?.faultCount ?? 0) + 1,
@@ -206,6 +207,7 @@ export function togglePower(machine: Machine): Machine {
       missingPart: undefined,
       oosReason: undefined,
       diagnosticSession: undefined,
+      faultIdentified: undefined,
     };
   }
 
@@ -223,6 +225,7 @@ export function togglePower(machine: Machine): Machine {
       missingPart: undefined,
       oosReason: undefined,
       diagnosticSession: undefined,
+      faultIdentified: undefined,
     };
   }
 
@@ -360,6 +363,7 @@ export function tickMachine(
             missingPart: undefined,
             oosReason: undefined,
             diagnosticSession: undefined,
+            faultIdentified: undefined,
           },
           revenueEarned: 0,
           faultTriggered: null,

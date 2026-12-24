@@ -178,6 +178,7 @@ export interface Machine {
   missingPart?: PartType;
   oosReason?: OosReason;
   diagnosticSession?: DiagnosticSession;
+  faultIdentified?: boolean;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }

@@ -213,6 +213,7 @@ export function runDiagnosticAction(
 
   if (action.revealsRootCause) {
     session.rootCauseConfirmed = true;
+    state.machines[idx] = { ...machine, faultIdentified: true };
   }
 
   const entry: DiagnosticActionLogEntry = {
