@@ -119,6 +119,12 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
+  onSave: () => gameScene.manualSave(),
+  onReset: () => {
+    clearActivePlacement();
+    gameScene.resetFloor();
+    hud.setSpeedDisplay(gameScene.getSimState().speed);
+  },
   onCloseInspector: () => {
     gameScene.clearSelection();
   },

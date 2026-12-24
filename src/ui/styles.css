@@ -69,6 +69,31 @@
   justify-content: flex-end;
 }
 
+.hud-save-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-util-btn {
+  min-inline-size: 2.2rem;
+  min-block-size: 2.25rem;
+  padding: 5px 9px;
+  font-size: 0.78rem;
+  background: var(--hud-bg);
+}
+
+.hud-util-btn[data-saved='true'] {
+  border-color: var(--hud-ok);
+  color: var(--hud-ok);
+}
+
+.hud-reset-btn[data-confirm='true'] {
+  border-color: var(--hud-danger);
+  background: var(--hud-danger-bg);
+  color: #fee2e2;
+}
+
 .hud-top-bar {
   display: flex;
   align-items: center;

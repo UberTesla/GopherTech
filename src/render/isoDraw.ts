@@ -7,6 +7,7 @@ export const RENDER_CONFIG = {
   backgroundHex: '#0f172a',
   faultFlashPeriodMs: 500,
   statsEmitIntervalMs: 250,
+  autoSaveIntervalMs: 15000,
   popupDurationMs: 1000,
   popupRisePx: 34,
   partsCageHeightRatio: 0.5,

@@ -25,6 +25,8 @@ export interface HudCallbacks {
   onRecyclePart?: (partType: PartType, qty: number) => boolean;
   onSwapFromDonor?: (targetMachineId: string, donorMachineId: string) => boolean;
   onRestoreDonor?: (machineId: string) => boolean;
+  onSave?: () => boolean;
+  onReset?: () => void;
   onCloseInspector?: () => void;
   camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
@@ -53,6 +55,8 @@ const HUD_CONFIG = {
   ],
   techNames: ['Casey', 'Riley', 'Jordan', 'Taylor', 'Quinn', 'Sam', 'Drew', 'Jamie'] as readonly string[],
   statusClearDelayMs: 3500,
+  saveFlashDurationMs: 1600,
+  resetConfirmWindowMs: 3500,
 } as const;
 
 const currencyFormatter = new Intl.NumberFormat('en-US', {
@@ -113,6 +117,9 @@ export function initHud(
   let currentPlacementMode: PlacementMode = null;
   let hireCounter = 0;
   let statusTimer: number | undefined;
+  let saveFlashTimer: number | undefined;
+  let resetConfirmTimer: number | undefined;
+  let resetArmed = false;
 
   const overlay = createEl('div', 'hud-overlay');
 
@@ -167,8 +174,55 @@ export function initHud(
       }
     },
   });
+  const saveControls = createEl('div', 'hud-save-controls');
+  const saveBtn = createEl('button', 'hud-btn hud-util-btn', 'Save');
+  saveBtn.type = 'button';
+  saveBtn.addEventListener('click', () => {
+    const ok = callbacks.onSave?.() ?? false;
+    if (ok) {
+      if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
+      saveBtn.textContent = 'Saved';
+      saveBtn.dataset.saved = 'true';
+      announce('Game saved');
+      saveFlashTimer = window.setTimeout(() => {
+        saveBtn.textContent = 'Save';
+        saveBtn.dataset.saved = 'false';
+        saveFlashTimer = undefined;
+      }, HUD_CONFIG.saveFlashDurationMs);
+    } else {
+      announce('Save failed (storage unavailable)');
+    }
+  });
+
+  const resetBtn = createEl('button', 'hud-btn hud-util-btn hud-reset-btn', 'Reset');
+  resetBtn.type = 'button';
+  const disarmReset = (): void => {
+    resetArmed = false;
+    resetBtn.textContent = 'Reset';
+    resetBtn.dataset.confirm = 'false';
+    if (resetConfirmTimer !== undefined) {
+      window.clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = undefined;
+    }
+  };
+  resetBtn.addEventListener('click', () => {
+    if (!resetArmed) {
+      resetArmed = true;
+      resetBtn.textContent = 'Confirm?';
+      resetBtn.dataset.confirm = 'true';
+      announce('Tap Confirm? again to reset floor');
+      resetConfirmTimer = window.setTimeout(disarmReset, HUD_CONFIG.resetConfirmWindowMs);
+      return;
+    }
+    disarmReset();
+    diagnosticModal.close();
+    callbacks.onReset?.();
+    announce('Floor reset to default');
+  });
+  saveControls.append(saveBtn, resetBtn);
+
   const ticketQueue = createTicketQueue();
-  topActions.append(partsPanel.element, ticketQueue.element);
+  topActions.append(partsPanel.element, ticketQueue.element, saveControls);
   topRow.append(topBar, topActions);
 
   let storedCount = 0;
@@ -396,6 +450,14 @@ export function initHud(
     if (statusTimer !== undefined) {
       window.clearTimeout(statusTimer);
       statusTimer = undefined;
+    }
+    if (saveFlashTimer !== undefined) {
+      window.clearTimeout(saveFlashTimer);
+      saveFlashTimer = undefined;
+    }
+    if (resetConfirmTimer !== undefined) {
+      window.clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = undefined;
     }
     diagnosticModal.close();
     diagnosticModal.element.remove();

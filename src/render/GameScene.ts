@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { FAULTS_BY_ID } from '../sim/faults';
+import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
 import { createDefaultWorld, getEligibleDonorMachines, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
@@ -42,7 +43,7 @@ interface FloatingPopup { text: Phaser.GameObjects.Text; elapsedMs: number; star
 export class GameScene extends Phaser.Scene {
   public static readonly SCENE_KEY = 'GameScene';
 
-  private readonly simState: SimState;
+  private simState: SimState;
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
   private onSelectMachine?: SelectMachineHandler;
@@ -58,11 +59,16 @@ export class GameScene extends Phaser.Scene {
   private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
   private layout: IsoLayout;
   private statsAccumulatorMs = 0;
+  private autoSaveAccumulatorMs = 0;
   private flashElapsedMs = 0;
+  private readonly handleBeforeUnload = (): void => { saveWorld(this.simState); };
+  private readonly handleVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') saveWorld(this.simState);
+  };
 
   constructor(options: GameSceneOptions = {}) {
     super({ key: GameScene.SCENE_KEY });
-    this.simState = createDefaultWorld();
+    this.simState = loadWorld() ?? createDefaultWorld();
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
     this.onSelectMachine = options.onSelectMachine;
@@ -72,6 +78,36 @@ export class GameScene extends Phaser.Scene {
   public getSimState(): SimState { return this.simState; }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
+
+  public manualSave(): boolean {
+    const saved = saveWorld(this.simState);
+    if (saved) {
+      const cx = Math.floor(this.simState.grid.width / 2);
+      const cy = Math.floor(this.simState.grid.height / 2);
+      this.simState.events.push({
+        id: `save-${Date.now()}`,
+        x: cx,
+        y: cy,
+        text: 'SAVED',
+        kind: 'repair',
+      });
+      this.drainEvents();
+    }
+    return saved;
+  }
+
+  public resetFloor(): void {
+    clearSave();
+    this.simState = createDefaultWorld();
+    this.selectedMachineId = null;
+    this.statsAccumulatorMs = 0;
+    this.autoSaveAccumulatorMs = 0;
+    this.destroyPooledVisuals();
+    this.updateLayout(this.scale.width, this.scale.height);
+    this.renderWorld();
+    this.emitSelectedMachine();
+    this.emitStatsSnapshot();
+  }
 
   public setStatsUpdateHandler(handler?: StatsUpdateHandler): void {
     this.onStatsUpdate = handler;
@@ -150,6 +186,8 @@ export class GameScene extends Phaser.Scene {
     });
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
+    window.addEventListener('beforeunload', this.handleBeforeUnload);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.renderWorld();
     this.emitStatsSnapshot();
   }
@@ -162,6 +200,14 @@ export class GameScene extends Phaser.Scene {
     this.drainEvents();
     this.updatePopups(delta);
     this.renderWorld();
+
+    if (this.simState.speed > 0) {
+      this.autoSaveAccumulatorMs += delta;
+      if (this.autoSaveAccumulatorMs >= RENDER_CONFIG.autoSaveIntervalMs) {
+        this.autoSaveAccumulatorMs %= RENDER_CONFIG.autoSaveIntervalMs;
+        saveWorld(this.simState);
+      }
+    }
 
     this.statsAccumulatorMs += delta;
     if (this.statsAccumulatorMs >= RENDER_CONFIG.statsEmitIntervalMs) {
@@ -219,9 +265,7 @@ export class GameScene extends Phaser.Scene {
     this.onTileClick?.(gridPos);
   }
 
-  private handleShutdown(): void {
-    this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
-    this.cameraInput?.destroy();
+  private destroyPooledVisuals(): void {
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
     for (const label of this.cabinetBadges.values()) label.destroy();
@@ -230,6 +274,14 @@ export class GameScene extends Phaser.Scene {
     this.inspectorLabel = undefined;
     for (const popup of this.activePopups) popup.text.destroy();
     this.activePopups = [];
+  }
+
+  private handleShutdown(): void {
+    this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+    window.removeEventListener('beforeunload', this.handleBeforeUnload);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.cameraInput?.destroy();
+    this.destroyPooledVisuals();
   }
 
   private updateLayout(width: number, height: number): void {
