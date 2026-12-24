@@ -1,0 +1,248 @@
+import type Phaser from 'phaser';
+import type { Machine, MachineState, Patron, PatronState, SimEventKind, SlotTech, TechState, TileType } from '../sim/types';
+import { TILE_W, gridToIso } from './iso';
+import type { IsoLayout } from './iso';
+
+export const RENDER_CONFIG = {
+  backgroundHex: '#0f172a',
+  faultFlashPeriodMs: 500,
+  statsEmitIntervalMs: 250,
+  popupDurationMs: 1000,
+  popupRisePx: 34,
+  partsCageHeightRatio: 0.5,
+  partsCageInset: 0.84,
+  cabinetHeightRatio: 1.05,
+  cabinetInset: 0.78,
+  techHeightRatio: 0.65,
+  techRadiusRatio: 0.19,
+  patronRadiusRatio: 0.145,
+  tileColors: {
+    floor: 0x1e293b,
+    floorAlt: 0x243146,
+    border: 0x334155,
+    break_room: 0x1e4d5c,
+    break_room_rug: 0x286778,
+    parts_cage: 0xb45309,
+    entrance: 0x3b4a2b,
+    entranceAccent: 0xfbbf24,
+    entranceBorder: 0x4ade80,
+  },
+  machineColors: {
+    IDLE: 0x64748b, IN_USE: 0x22c55e, FAULTED: 0xef4444, DIAGNOSING: 0xfacc15,
+    AWAITING_PART: 0xf97316, REPAIRING: 0xeab308, REBOOTING: 0x38bdf8, POWERED_OFF: 0x334155,
+  } as Readonly<Record<MachineState, number>>,
+  beaconColors: {
+    IDLE: 0x94a3b8, IN_USE: 0x4ade80, FAULTED: 0xff3b30, DIAGNOSING: 0xfde047,
+    AWAITING_PART: 0xfb923c, REPAIRING: 0xfacc15, REBOOTING: 0x38bdf8, POWERED_OFF: 0x1e293b,
+  } as Readonly<Record<MachineState, number>>,
+  techColors: {
+    IDLE: 0xf8fafc, WALKING_TO_CABINET: 0x84cc16, DIAGNOSING: 0xfacc15,
+    WALKING_TO_PARTS: 0xf59e0b, REPAIRING: 0xfde047, RESTING: 0x7dd3fc,
+  } as Readonly<Record<TechState, number>>,
+  patronColors: {
+    WALKING_TO_CABINET: 0xd946ef,
+    PLAYING: 0xfef3c7,
+    LEAVING: 0xf87171,
+  } as Readonly<Record<PatronState, number>>,
+  eventColors: {
+    cash: '#4ade80',
+    repair: '#38bdf8',
+    warn: '#fbbf24',
+    error: '#f87171',
+  } as Readonly<Record<SimEventKind, string>>,
+  faultFlashDimColor: 0x7f1d1d,
+  selectionAccentColor: 0x38bdf8,
+  selectionStrokeColor: 0xe0f2fe,
+  techStrokeColor: 0x0f172a,
+  techLabelColor: '#f8fafc',
+} as const;
+
+export function shadeHex(color: number, factor: number): number {
+  const c = (v: number): number => Math.max(0, Math.min(255, Math.round(v)));
+  return (c(((color >> 16) & 0xff) * factor) << 16)
+    | (c(((color >> 8) & 0xff) * factor) << 8)
+    | c((color & 0xff) * factor);
+}
+
+export function diamondPath(g: Phaser.GameObjects.Graphics, cx: number, cy: number, hw: number, hh: number): void {
+  g.beginPath();
+  g.moveTo(cx, cy - hh);
+  g.lineTo(cx + hw, cy);
+  g.lineTo(cx, cy + hh);
+  g.lineTo(cx - hw, cy);
+  g.closePath();
+}
+
+export function drawIsoBox(
+  g: Phaser.GameObjects.Graphics,
+  cx: number,
+  cy: number,
+  hw: number,
+  hh: number,
+  h: number,
+  color: number,
+): void {
+  const stroke = shadeHex(color, 0.35);
+  g.fillStyle(shadeHex(color, 0.82), 1);
+  g.beginPath();
+  g.moveTo(cx - hw, cy); g.lineTo(cx, cy + hh); g.lineTo(cx, cy + hh - h); g.lineTo(cx - hw, cy - h);
+  g.closePath(); g.fillPath(); g.lineStyle(1, stroke, 0.75); g.strokePath();
+
+  g.fillStyle(shadeHex(color, 0.58), 1);
+  g.beginPath();
+  g.moveTo(cx, cy + hh); g.lineTo(cx + hw, cy); g.lineTo(cx + hw, cy - h); g.lineTo(cx, cy + hh - h);
+  g.closePath(); g.fillPath(); g.strokePath();
+
+  g.fillStyle(shadeHex(color, 1.15), 1);
+  diamondPath(g, cx, cy - h, hw, hh);
+  g.fillPath(); g.strokePath();
+}
+
+export function drawFloorTile(
+  g: Phaser.GameObjects.Graphics,
+  type: TileType,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+  hw: number,
+  hh: number,
+): void {
+  const colors = RENDER_CONFIG.tileColors;
+  const fill = type === 'break_room'
+    ? colors.break_room
+    : type === 'entrance'
+      ? colors.entrance
+      : (x + y) % 2 === 0 ? colors.floor : colors.floorAlt;
+
+  g.fillStyle(fill, 1);
+  g.lineStyle(1, type === 'entrance' ? colors.entranceBorder : colors.border, type === 'entrance' ? 0.95 : 0.85);
+  diamondPath(g, sx, sy, hw, hh);
+  g.fillPath();
+  g.strokePath();
+
+  if (type === 'break_room') {
+    g.fillStyle(colors.break_room_rug, 0.9);
+    g.lineStyle(1, 0x38bdf8, 0.45);
+    diamondPath(g, sx, sy, hw * 0.72, hh * 0.72);
+    g.fillPath();
+    g.strokePath();
+  } else if (type === 'entrance') {
+    g.fillStyle(colors.entranceAccent, 0.3);
+    g.lineStyle(1.5, colors.entranceAccent, 0.95);
+    diamondPath(g, sx, sy, hw * 0.68, hh * 0.68);
+    g.fillPath();
+    g.strokePath();
+    // Subtle entry chevron pointing into the casino floor
+    g.lineStyle(2, colors.entranceBorder, 1);
+    g.beginPath();
+    g.moveTo(sx - hw * 0.22, sy + hh * 0.14);
+    g.lineTo(sx, sy - hh * 0.18);
+    g.lineTo(sx + hw * 0.22, sy + hh * 0.14);
+    g.strokePath();
+  }
+}
+
+export function drawPartsCage(g: Phaser.GameObjects.Graphics, sx: number, sy: number, hw: number, hh: number, scale: number): void {
+  const h = TILE_W * scale * RENDER_CONFIG.partsCageHeightRatio;
+  const k = RENDER_CONFIG.partsCageInset;
+  drawIsoBox(g, sx, sy, hw * k, hh * k, h, RENDER_CONFIG.tileColors.parts_cage);
+  g.fillStyle(0x78350f, 0.75);
+  diamondPath(g, sx, sy - h, hw * k * 0.52, hh * k * 0.52);
+  g.fillPath();
+}
+
+export function drawCabinet(
+  g: Phaser.GameObjects.Graphics,
+  machine: Machine,
+  layout: IsoLayout,
+  hw: number,
+  hh: number,
+  flashBright: boolean,
+  isSelected: boolean,
+): void {
+  const { originX, originY, scale } = layout;
+  const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, originX, originY, scale);
+  const isFaulted = machine.state === 'FAULTED';
+  const color = isFaulted && !flashBright ? RENDER_CONFIG.faultFlashDimColor : RENDER_CONFIG.machineColors[machine.state];
+  const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio;
+  const k = RENDER_CONFIG.cabinetInset;
+
+  if (isSelected) {
+    g.lineStyle(3, RENDER_CONFIG.selectionAccentColor, 1);
+    diamondPath(g, sx, sy, hw * 0.98, hh * 0.98);
+    g.strokePath();
+    g.lineStyle(1, RENDER_CONFIG.selectionStrokeColor, 1);
+    diamondPath(g, sx, sy, hw * 1.04, hh * 1.04);
+    g.strokePath();
+  }
+  drawIsoBox(g, sx, sy, hw * k, hh * k, h, color);
+
+  // Front screen inset
+  g.fillStyle(machine.state === 'POWERED_OFF' ? 0x0f172a : shadeHex(color, 1.35), 0.72);
+  g.beginPath();
+  g.moveTo(sx + hw * k * 0.16, sy + hh * k * 0.84 - h * 0.68);
+  g.lineTo(sx + hw * k * 0.84, sy + hh * k * 0.16 - h * 0.68);
+  g.lineTo(sx + hw * k * 0.84, sy + hh * k * 0.16 - h * 0.34);
+  g.lineTo(sx + hw * k * 0.16, sy + hh * k * 0.84 - h * 0.34);
+  g.closePath();
+  g.fillPath();
+
+  // Light tower beacon
+  const by = sy - h - Math.max(2, 4 * scale);
+  const br = Math.max(2.5, 4.5 * scale);
+  const lit = machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright);
+  const bColor = lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b;
+  if (lit && machine.state !== 'IDLE') {
+    g.fillStyle(bColor, isFaulted ? 0.42 : 0.28);
+    g.fillCircle(sx, by, br * 1.9);
+  }
+  g.fillStyle(bColor, 1);
+  g.lineStyle(1, 0x0f172a, 0.9);
+  g.fillCircle(sx, by, br);
+  g.strokeCircle(sx, by, br);
+}
+
+export function drawTechBody(
+  g: Phaser.GameObjects.Graphics,
+  tech: SlotTech,
+  layout: IsoLayout,
+): { sx: number; labelY: number } {
+  const { originX, originY, scale } = layout;
+  const { sx, sy } = gridToIso(tech.pos.x, tech.pos.y, originX, originY, scale);
+  const r = Math.max(4, TILE_W * scale * RENDER_CONFIG.techRadiusRatio);
+  const bodyH = Math.max(10, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.6);
+  const color = RENDER_CONFIG.techColors[tech.state];
+
+  g.fillStyle(0x020617, 0.42); g.fillEllipse(sx, sy + 2 * scale, r * 2.1, r * 1.1);
+  g.fillStyle(shadeHex(color, 0.78), 1); g.fillRect(sx - r, sy - bodyH, r * 2, bodyH); g.fillEllipse(sx, sy, r * 2, r * 0.95);
+  g.fillStyle(shadeHex(color, 1.1), 1); g.lineStyle(1.5, RENDER_CONFIG.techStrokeColor, 1);
+  g.fillEllipse(sx, sy - bodyH, r * 2, r * 0.95); g.strokeEllipse(sx, sy - bodyH, r * 2, r * 0.95);
+
+  return { sx, labelY: sy - bodyH - r * 0.65 };
+}
+
+export function drawPatronBody(
+  g: Phaser.GameObjects.Graphics,
+  patron: Patron,
+  layout: IsoLayout,
+): void {
+  const { originX, originY, scale } = layout;
+  const { sx, sy } = gridToIso(patron.x, patron.y, originX, originY, scale);
+  const r = Math.max(3, TILE_W * scale * RENDER_CONFIG.patronRadiusRatio);
+  const bodyH = Math.max(7, r * 1.45);
+  const color = RENDER_CONFIG.patronColors[patron.state];
+
+  g.fillStyle(0x020617, 0.36);
+  g.fillEllipse(sx, sy + 1.5 * scale, r * 1.9, r);
+
+  // Compact rounded pawn silhouette distinct from taller cylindrical techs
+  g.fillStyle(shadeHex(color, 0.76), 1);
+  g.lineStyle(1, 0x0f172a, 0.9);
+  g.fillEllipse(sx, sy - bodyH * 0.42, r * 1.65, bodyH);
+  g.strokeEllipse(sx, sy - bodyH * 0.42, r * 1.65, bodyH);
+
+  g.fillStyle(shadeHex(color, 1.12), 1);
+  g.fillCircle(sx, sy - bodyH - r * 0.12, r * 0.58);
+  g.strokeCircle(sx, sy - bodyH - r * 0.12, r * 0.58);
+}

@@ -1,7 +1,8 @@
-import type { Grid, GridPos, GridTile, Machine, PartType, SimSpeed, SimState, SlotTech } from './types';
+import type { Grid, GridPos, GridTile, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech } from './types';
 import { FAULTS_BY_ID } from './faults';
-import { assignPatron, createMachine, tickMachine, togglePower } from './machine';
+import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile } from './pathfinding';
+import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { createTech, tickTech } from './tech';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
@@ -20,6 +21,7 @@ export const WORLD_TUNING = {
   startingCash: 10000, startingReputation: 100, minReputation: 0, maxReputation: 100,
   maxRawDtSec: 0.25, patronSpawnIntervalSec: 3, wageIntervalSec: 60, wageSimHoursPerPayroll: 1,
   patronAbandonedRepPenalty: 5, repairBonusCash: 25, repairReputationBonus: 1, techHireCost: 500,
+  cashPopupThreshold: 15, maxQueuedEvents: 40,
 } as const;
 
 export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
@@ -31,6 +33,8 @@ interface WorldCounters {
   ticket: number;
   machine: number;
   tech: number;
+  event: number;
+  cashAccByMachine: Map<string, number>;
 }
 
 const worldCounters = new WeakMap<SimState, WorldCounters>();
@@ -43,10 +47,21 @@ function getCounters(state: SimState): WorldCounters {
       ticket: state.tickets.length,
       machine: state.machines.length,
       tech: state.techs.length,
+      event: state.events.length,
+      cashAccByMachine: new Map(),
     };
     worldCounters.set(state, counters);
   }
   return counters;
+}
+
+function pushEvent(state: SimState, x: number, y: number, text: string, kind: SimEventKind): void {
+  const counters = getCounters(state);
+  counters.event += 1;
+  state.events.push({ id: `ev-${counters.event}`, x, y, text, kind });
+  if (state.events.length > WORLD_TUNING.maxQueuedEvents) {
+    state.events.splice(0, state.events.length - WORLD_TUNING.maxQueuedEvents);
+  }
 }
 
 const clampReputation = (value: number): number =>
@@ -116,12 +131,17 @@ export function createDefaultWorld(): SimState {
     PRINTER_PAPER: 0, BILL_VALIDATOR: 0, BUTTON_PACK: 0, TOUCHSCREEN: 0, POWER_SUPPLY: 0,
   };
 
+  // Casino floor entrance doorway on the bottom edge
+  grid.tiles[11][7] = { x: 7, y: 11, type: 'entrance', walkable: true, entityId: null };
+
   const state: SimState = {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
-    grid, machines, techs, tickets: [], partsInventory,
+    grid, machines, techs, patrons: [], tickets: [], events: [], partsInventory,
   };
 
-  worldCounters.set(state, { patron: 0, ticket: 0, machine: machines.length, tech: techs.length });
+  worldCounters.set(state, {
+    patron: 0, ticket: 0, machine: machines.length, tech: techs.length, event: 0, cashAccByMachine: new Map(),
+  });
   return state;
 }
 
@@ -139,28 +159,35 @@ export function tickWorld(
   state.elapsedSec += dtSec;
   const counters = getCounters(state);
 
-  // Patron spawning on periodic intervals onto random IDLE cabinets
+  // Spawn patrons at the entrance doorway to walk toward open IDLE cabinets
   const spawnTicks =
     Math.floor(state.elapsedSec / WORLD_TUNING.patronSpawnIntervalSec) -
     Math.floor(prevElapsed / WORLD_TUNING.patronSpawnIntervalSec);
   for (let s = 0; s < spawnTicks; s += 1) {
-    const idleIndices: number[] = [];
-    for (let i = 0; i < state.machines.length; i += 1) {
-      if (state.machines[i].state === 'IDLE') idleIndices.push(i);
-    }
-    if (idleIndices.length === 0) break;
-
-    const pick = Math.min(idleIndices.length - 1, Math.floor(Math.max(0, rng()) * idleIndices.length));
-    const machineIndex = idleIndices[pick];
+    const nextId = `patron-${counters.patron + 1}`;
+    const spawned = spawnPatronToIdleMachine(state, nextId, rng);
+    if (!spawned) break;
     counters.patron += 1;
-    state.machines[machineIndex] = assignPatron(state.machines[machineIndex], `patron-${counters.patron}`);
   }
+
+  // Move patrons along paths, seat on arrival, leave when sessions end or cabinets fault out
+  tickPatrons(state, dtSec);
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
     const result = tickMachine(state.machines[i], dtSec, rng);
     state.machines[i] = result.machine;
-    if (result.revenueEarned > 0) state.cash += result.revenueEarned;
+    if (result.revenueEarned > 0) {
+      state.cash += result.revenueEarned;
+      const acc = (counters.cashAccByMachine.get(result.machine.id) ?? 0) + result.revenueEarned;
+      if (acc >= WORLD_TUNING.cashPopupThreshold) {
+        const remaining = acc % WORLD_TUNING.cashPopupThreshold;
+        counters.cashAccByMachine.set(result.machine.id, remaining);
+        pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${WORLD_TUNING.cashPopupThreshold}`, 'cash');
+      } else {
+        counters.cashAccByMachine.set(result.machine.id, acc);
+      }
+    }
 
     if (result.machine.state === 'FAULTED' && result.machine.activeFaultId !== null) {
       const hasActiveTicket = state.tickets.some(
@@ -182,18 +209,29 @@ export function tickWorld(
 
     if (result.patronAbandoned) {
       state.reputation = clampReputation(state.reputation - WORLD_TUNING.patronAbandonedRepPenalty);
+      pushEvent(state, result.machine.pos.x, result.machine.pos.y, 'LEFT ANGRY', 'error');
     }
   }
 
-  // Advance techs and reward newly resolved tickets
+  // Advance techs, emit part pickup & repair popups, and reward newly resolved tickets
   const unresolvedBefore = new Set(
     state.tickets.filter((t) => t.status !== 'RESOLVED').map((t) => t.id),
   );
-  for (const tech of state.techs) tickTech(tech, dtSec, state);
+  const prevParts = new Map(state.techs.map((t) => [t.id, t.carriedPart]));
+  for (const tech of state.techs) {
+    tickTech(tech, dtSec, state);
+    if (prevParts.get(tech.id) === null && tech.carriedPart !== null) {
+      pushEvent(state, tech.pos.x, tech.pos.y, '+PART', 'warn');
+    }
+  }
   for (const ticket of state.tickets) {
     if (ticket.status === 'RESOLVED' && unresolvedBefore.has(ticket.id)) {
       state.cash += WORLD_TUNING.repairBonusCash;
       state.reputation = clampReputation(state.reputation + WORLD_TUNING.repairReputationBonus);
+      const machine = state.machines.find((m) => m.id === ticket.machineId);
+      if (machine) {
+        pushEvent(state, machine.pos.x, machine.pos.y, 'FIXED', 'repair');
+      }
     }
   }
 

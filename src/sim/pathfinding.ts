@@ -2,7 +2,7 @@ import type { Grid, GridPos, TileType } from './types';
 
 export type Coord = GridPos;
 
-const WALKABLE_TILE_TYPES: readonly TileType[] = ['floor', 'break_room'];
+const WALKABLE_TILE_TYPES: readonly TileType[] = ['floor', 'break_room', 'entrance'];
 
 const CARDINAL_DIRS: readonly Coord[] = [
   { x: 0, y: -1 },

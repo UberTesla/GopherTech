@@ -3,7 +3,7 @@ export interface GridPos {
   y: number;
 }
 
-export type TileType = 'floor' | 'cabinet' | 'parts_cage' | 'break_room';
+export type TileType = 'floor' | 'cabinet' | 'parts_cage' | 'break_room' | 'entrance';
 
 export interface GridTile {
   x: number;
@@ -110,6 +110,29 @@ export interface SlotTech {
   wagePerHour: number;
 }
 
+export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';
+
+export interface Patron {
+  id: string;
+  x: number;
+  y: number;
+  state: PatronState;
+  targetMachineId: string | null;
+  path: GridPos[];
+  patience: number;
+  sessionRemainingSec: number;
+}
+
+export type SimEventKind = 'cash' | 'repair' | 'warn' | 'error';
+
+export interface SimEvent {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  kind: SimEventKind;
+}
+
 export type SimSpeed = 0 | 1 | 2 | 3;
 
 export interface SimState {
@@ -120,6 +143,8 @@ export interface SimState {
   grid: Grid;
   machines: Machine[];
   techs: SlotTech[];
+  patrons: Patron[];
   tickets: Ticket[];
+  events: SimEvent[];
   partsInventory: Record<PartType, number>;
 }
