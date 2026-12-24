@@ -8,6 +8,25 @@ dialog.hud-diag-modal {
   max-block-size: min(88vh, 660px);
   box-shadow: 0 20px 50px rgba(2, 6, 23, 0.75);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--hud-font-size, 14px);
+}
+
+@media (max-width: 599px) {
+  dialog.hud-diag-modal {
+    margin: auto 0 0 0;
+    inline-size: 100%;
+    max-inline-size: 100vw;
+    max-block-size: 60dvh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: 0;
+  }
+
+  .hud-diag-footer {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-inline:
+      calc(12px + env(safe-area-inset-left, 0px))
+      calc(12px + env(safe-area-inset-right, 0px));
+  }
 }
 
 dialog.hud-diag-modal[open] {
@@ -157,8 +176,10 @@ dialog.hud-diag-modal::backdrop {
   cursor: pointer;
 }
 
-.hud-diag-action-btn:hover:not(:disabled) {
-  border-color: #c084fc;
+@media (hover: hover) and (pointer: fine) {
+  .hud-diag-action-btn:hover:not(:disabled) {
+    border-color: #c084fc;
+  }
 }
 
 .hud-diag-action-btn:disabled {

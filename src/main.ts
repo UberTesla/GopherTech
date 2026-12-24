@@ -44,7 +44,7 @@ const root = document.getElementById('app');
 if (root) {
   root.textContent = '';
   root.style.width = '100vw';
-  root.style.height = '100vh';
+  root.style.height = '100dvh';
   root.style.overflow = 'hidden';
   root.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 }
@@ -272,6 +272,10 @@ gameScene.setSelectMachineHandler((inspection) => {
   hud.updateInspector(inspection);
 });
 
+gameScene.setHoverHandler((hover) => {
+  hud.setCanvasHover(hover);
+});
+
 gameScene.setTileClickHandler((pos) => {
   if (pos.x < 0 || pos.y < 0) {
     clearActivePlacement();
@@ -330,6 +334,14 @@ export const game = new Phaser.Game({
   },
   scene: [gameScene],
 });
+
+const syncViewportSize = (): void => {
+  const w = Math.round(window.visualViewport?.width ?? window.innerWidth);
+  const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+  if (w > 0 && h > 0) game.scale.resize(w, h);
+};
+window.addEventListener('orientationchange', () => window.setTimeout(syncViewportSize, 80));
+window.visualViewport?.addEventListener('resize', syncViewportSize);
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

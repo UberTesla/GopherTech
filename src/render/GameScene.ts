@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
+import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, SimState, StaffRole, TechState, Ticket } from '../sim/types';
@@ -77,6 +78,13 @@ export interface MachineInspectionSnapshot {
   readonly dispatchableStaff: readonly { id: string; name: string; role: StaffRole; state: TechState }[];
 }
 
+export interface CanvasHoverSnapshot {
+  readonly title: string;
+  readonly detail: string;
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
 export type StatsUpdateHandler = (
   snapshot: WorldStatsSnapshot,
   staff: readonly StaffSnapshot[],
@@ -84,6 +92,14 @@ export type StatsUpdateHandler = (
 ) => void;
 export type TileClickHandler = (pos: GridPos) => void;
 export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
+export type HoverChangeHandler = (hover: CanvasHoverSnapshot | null) => void;
+
+const HOVER_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
+  attendant: 'Attendant',
+  green_tech: 'Green Tech',
+  lead_tech: 'Lead Tech',
+  bench_tech: 'Bench Tech',
+};
 
 export interface GameSceneOptions {
   onStatsUpdate?: StatsUpdateHandler;
@@ -98,7 +114,9 @@ export class GameScene extends Phaser.Scene {
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
   private onSelectMachine?: SelectMachineHandler;
+  private onHoverChange?: HoverChangeHandler;
   private selectedMachineId: string | null = null;
+  private hoveredTile: GridPos | null = null;
   private focusedTechId: string | null = null;
   private focusedTechTimerMs = 0;
   private isPlacementActive = false;
@@ -106,6 +124,7 @@ export class GameScene extends Phaser.Scene {
   private cameraInput?: IsoCameraInput;
   private cameraTween?: Phaser.Tweens.Tween;
   private hasManualCameraControl = false;
+  private lastViewportLandscape = typeof window !== 'undefined' ? window.innerWidth >= window.innerHeight : true;
   private projection: ProjectionMode = loadSavedProjection();
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
@@ -242,6 +261,9 @@ export class GameScene extends Phaser.Scene {
     this.onSelectMachine = handler;
     if (handler) this.emitSelectedMachine();
   }
+  public setHoverHandler(handler?: HoverChangeHandler): void {
+    this.onHoverChange = handler;
+  }
   public setProjectionChangeHandler(handler?: (mode: ProjectionMode) => void): void {
     this.onProjectionChange = handler;
   }
@@ -364,6 +386,8 @@ export class GameScene extends Phaser.Scene {
       onRotate: (step) => this.rotateBy(step),
       onToggleProjection: () => this.toggleProjection(),
       onReset: () => this.resetCamera(),
+      onHover: (sx, sy, cx, cy) => this.handleHover(sx, sy, cx, cy),
+      onHoverLeave: () => this.clearHover(),
     });
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
@@ -437,9 +461,120 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleResize(): void {
-    if (!this.hasManualCameraControl) this.recenterCamera(false);
+    const isLandscape = this.scale.width >= this.scale.height;
+    const flipped = isLandscape !== this.lastViewportLandscape;
+    this.lastViewportLandscape = isLandscape;
+    if (flipped || !this.hasManualCameraControl) this.recenterCamera(false);
     else this.clampCameraScroll();
     this.renderFrame();
+  }
+
+  private clearHover(): void {
+    if (this.hoveredTile !== null) {
+      this.hoveredTile = null;
+      this.renderFrame();
+    }
+    this.onHoverChange?.(null);
+  }
+
+  private handleHover(screenX: number, screenY: number, clientX: number, clientY: number): void {
+    const worldPt = this.screenToWorld(screenX, screenY);
+    const { halfW } = this.layout;
+    const { width, height } = this.simState.grid;
+    const rawTile = isoToGrid(worldPt.x, worldPt.y, this.layout);
+    const validTile =
+      rawTile.x >= 0 && rawTile.x < width && rawTile.y >= 0 && rawTile.y < height ? rawTile : null;
+
+    // 1. Gaming Inspector
+    const insp = this.simState.inspector;
+    if (insp.status === 'ON_SITE' && insp.x !== undefined && insp.y !== undefined) {
+      const pt = gridToIso(insp.x, insp.y, this.layout);
+      if (Math.hypot(worldPt.x - pt.sx, worldPt.y - pt.sy) <= halfW * 0.6) {
+        this.hoveredTile = { x: Math.round(insp.x), y: Math.round(insp.y) };
+        this.onHoverChange?.({
+          title: 'Gaming Inspector',
+          detail: `ON-SITE · ${Math.ceil(insp.onSiteRemainingSec)}s left`,
+          clientX,
+          clientY,
+        });
+        return;
+      }
+    }
+
+    // 2. Tech
+    let hitTech = null as (typeof this.simState.techs)[number] | null;
+    let bestTechDist = halfW * 0.55;
+    for (const tech of this.simState.techs) {
+      const pt = gridToIso(tech.pos.x, tech.pos.y, this.layout);
+      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10));
+      if (d <= bestTechDist) {
+        bestTechDist = d;
+        hitTech = tech;
+      }
+    }
+    if (hitTech) {
+      this.hoveredTile = { x: Math.round(hitTech.pos.x), y: Math.round(hitTech.pos.y) };
+      this.onHoverChange?.({
+        title: `${hitTech.name} (${HOVER_ROLE_LABELS[hitTech.role]})`,
+        detail: `${hitTech.state.replaceAll('_', ' ')} · ${Math.round(hitTech.stamina)}% stamina`,
+        clientX,
+        clientY,
+      });
+      return;
+    }
+
+    // 3. Guest (Patron)
+    let hitPatron = null as (typeof this.simState.patrons)[number] | null;
+    let bestPatronDist = halfW * 0.45;
+    for (const patron of this.simState.patrons) {
+      const pt = gridToIso(patron.x, patron.y, this.layout);
+      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 6));
+      if (d <= bestPatronDist) {
+        bestPatronDist = d;
+        hitPatron = patron;
+      }
+    }
+    if (hitPatron) {
+      this.hoveredTile = { x: Math.round(hitPatron.x), y: Math.round(hitPatron.y) };
+      const stateLabel = hitPatron.state.replaceAll('_', ' ');
+      this.onHoverChange?.({
+        title: 'Guest',
+        detail: hitPatron.targetMachineId
+          ? `${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
+          : stateLabel,
+        clientX,
+        clientY,
+      });
+      return;
+    }
+
+    // 4. Cabinet (respects symptom-first tilt masking)
+    const cab = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+    if (cab) {
+      this.hoveredTile = { x: cab.pos.x, y: cab.pos.y };
+      let detail = `Wear ${Math.round(cab.wear)}%`;
+      if (cab.activeFaultId !== null) {
+        const isIdentified =
+          Boolean(cab.faultIdentified) ||
+          Boolean(cab.diagnosticSession?.rootCauseConfirmed) ||
+          cab.state === 'AWAITING_PART' ||
+          cab.state === 'AWAITING_INSPECTOR' ||
+          cab.state === 'REPAIRING';
+        detail = isIdentified
+          ? `${cab.activeFaultId.replaceAll('_', ' ')} · Wear ${Math.round(cab.wear)}%`
+          : `Unidentified Tilt — ${getDiagnosticScript(cab.activeFaultId).symptom}`;
+      }
+      this.onHoverChange?.({
+        title: `${cab.id.toUpperCase()} · ${cab.state.replaceAll('_', ' ')}`,
+        detail,
+        clientX,
+        clientY,
+      });
+      return;
+    }
+
+    this.hoveredTile = validTile;
+    this.onHoverChange?.(null);
   }
 
   private pickCabinetAtWorld(worldX: number, worldY: number): Machine | null {
@@ -514,6 +649,7 @@ export class GameScene extends Phaser.Scene {
       layout: this.layout,
       viewMode: this.viewMode,
       selectedMachineId: this.selectedMachineId,
+      hoveredTile: this.hoveredTile,
       focusedTechId: this.focusedTechId,
       elapsedMs: this.flashElapsedMs,
     });

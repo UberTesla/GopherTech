@@ -13,6 +13,8 @@ export interface CameraInputCallbacks {
   onRotate: (step: -1 | 1) => void;
   onToggleProjection?: () => void;
   onReset: () => void;
+  onHover?: (screenX: number, screenY: number, clientX: number, clientY: number) => void;
+  onHoverLeave?: () => void;
 }
 
 interface PanKeys {
@@ -37,6 +39,10 @@ export class IsoCameraInput {
   private twistAccumRad = 0;
   private blockCanvasUntilMs = 0;
   private panKeys: PanKeys = {};
+
+  private readonly handleCanvasPointerLeave = (): void => {
+    this.callbacks.onHoverLeave?.();
+  };
 
   private readonly handleWindowInputCapture = (event: Event): void => {
     const overlayOpen = this.hasOpenOverlay();
@@ -74,6 +80,7 @@ export class IsoCameraInput {
     window.addEventListener('touchstart', this.handleWindowInputCapture, { capture: true });
     window.addEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
     window.addEventListener('click', this.handleWindowInputCapture, { capture: true });
+    scene.game.canvas.addEventListener('pointerleave', this.handleCanvasPointerLeave);
 
     const kb = scene.input.keyboard;
     if (kb) {
@@ -121,6 +128,7 @@ export class IsoCameraInput {
     window.removeEventListener('touchstart', this.handleWindowInputCapture, { capture: true });
     window.removeEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
     window.removeEventListener('click', this.handleWindowInputCapture, { capture: true });
+    this.scene.game.canvas.removeEventListener('pointerleave', this.handleCanvasPointerLeave);
     const kb = this.scene.input.keyboard;
     if (kb) {
       kb.off('keydown-ESC', this.handleEscape, this);
@@ -193,9 +201,13 @@ export class IsoCameraInput {
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
-    if (this.isCanvasInputBlocked()) return;
+    if (this.isCanvasInputBlocked()) {
+      this.callbacks.onHoverLeave?.();
+      return;
+    }
     const active = this.getActivePointers();
     if (active.length >= 2) {
+      this.callbacks.onHoverLeave?.();
       const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
       const angle = Math.atan2(active[1].y - active[0].y, active[1].x - active[0].x);
       const midX = (active[0].x + active[1].x) / 2;
@@ -223,9 +235,25 @@ export class IsoCameraInput {
       return;
     }
 
-    if (!pointer.isDown || !this.dragOrigin || !this.isCanvasElement(pointer.downElement)) return;
+    if (!pointer.isDown || !this.dragOrigin || !this.isCanvasElement(pointer.downElement)) {
+      if (!pointer.isDown && !this.isDragging) {
+        const isMouse =
+          pointer.event instanceof PointerEvent
+            ? pointer.event.pointerType === 'mouse'
+            : !pointer.wasTouch;
+        if (isMouse && this.isCanvasElement(pointer.event?.target)) {
+          const clientX = pointer.event instanceof MouseEvent ? pointer.event.clientX : pointer.x;
+          const clientY = pointer.event instanceof MouseEvent ? pointer.event.clientY : pointer.y;
+          this.callbacks.onHover?.(pointer.x, pointer.y, clientX, clientY);
+        } else {
+          this.callbacks.onHoverLeave?.();
+        }
+      }
+      return;
+    }
     if (Math.hypot(pointer.x - this.dragOrigin.x, pointer.y - this.dragOrigin.y) > CAMERA_LIMITS.dragThresholdPx) {
       this.isDragging = true;
+      this.callbacks.onHoverLeave?.();
     }
     if (this.isDragging) {
       this.callbacks.onPan(pointer.x - this.dragOrigin.lastX, pointer.y - this.dragOrigin.lastY);

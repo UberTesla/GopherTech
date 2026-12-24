@@ -17,6 +17,8 @@ import { createPartsPanel } from './partsPanel';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
+import { createTooltipController } from './tooltip';
+import type { CanvasHoverInfo } from './tooltip';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
 
@@ -76,6 +78,7 @@ export interface HudController {
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
   setPlacementMode: (mode: PlacementMode, message?: string) => void;
+  setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
   destroy: () => void;
 }
@@ -94,10 +97,18 @@ function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, className?: str
   return el;
 }
 
-function createStatItem(label: string, initialValue: string): { root: HTMLDivElement; valueEl: HTMLSpanElement } {
+function createStatItem(
+  label: string,
+  icon: string,
+  initialValue: string,
+  tooltip: string,
+): { root: HTMLDivElement; valueEl: HTMLSpanElement } {
   const root = createEl('div', 'hud-stat');
+  root.dataset.tooltip = tooltip;
+  const iconEl = createEl('span', 'hud-stat-icon', icon);
+  iconEl.setAttribute('aria-hidden', 'true');
   const valueEl = createEl('span', 'hud-stat-value', initialValue);
-  root.append(createEl('span', 'hud-stat-label', label), valueEl);
+  root.append(iconEl, createEl('span', 'hud-stat-label', label), valueEl);
   return { root, valueEl };
 }
 
@@ -109,16 +120,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
+  const tooltip = createTooltipController(mountTarget);
 
   // Top Bar: compact floor status strip + single-row unified control bar
   const topRow = createEl('div', 'hud-top-row');
   const topBar = createEl('header', 'hud-top-bar');
   topBar.setAttribute('aria-label', 'Floor status');
 
-  const cashStat = createStatItem('Cash', currencyFmt.format(WORLD_TUNING.startingCash));
-  const repStat = createStatItem('Rep', String(WORLD_TUNING.startingReputation));
-  const activeStat = createStatItem('Active', '0');
-  const faultedStat = createStatItem('Faulted', '0');
+  const cashStat = createStatItem('Cash', '$', currencyFmt.format(WORLD_TUNING.startingCash), 'Available casino cash');
+  const repStat = createStatItem('Rep', '★', String(WORLD_TUNING.startingReputation), 'Floor reputation (0–100)');
+  const activeStat = createStatItem('Active', '●', '0', 'Cabinets currently in use by guests');
+  const faultedStat = createStatItem('Faulted', '!', '0', 'Faulted or stalled cabinets needing attention');
   const statsWrap = createEl('div', 'hud-stats');
   statsWrap.append(cashStat.root, repStat.root, activeStat.root, faultedStat.root);
 
@@ -389,6 +401,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     controlStrip.destroy();
     staffPanel.destroy();
     drawers.destroy();
+    tooltip.destroy();
     diagnosticModal.close();
     diagnosticModal.element.remove();
     overlay.remove();
@@ -404,6 +417,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,
     setPlacementMode,
+    setCanvasHover: (info) => {
+      if (info) tooltip.showCanvasHover(info);
+      else tooltip.hideCanvasHover();
+    },
     announce,
     destroy,
   };

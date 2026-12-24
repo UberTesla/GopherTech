@@ -60,7 +60,7 @@ function makeBtn(text: string, ariaLabel: string, onClick: () => void): HTMLButt
   btn.className = 'hud-btn hud-strip-btn';
   btn.textContent = text;
   btn.setAttribute('aria-label', ariaLabel);
-  btn.title = ariaLabel;
+  btn.dataset.tooltip = ariaLabel;
   btn.addEventListener('pointerdown', (e) => e.stopPropagation());
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -183,7 +183,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     audioBtn.textContent = sfxMuted ? '🔇' : '🔊';
     const label = sfxMuted ? 'Unmute audio SFX' : 'Mute audio SFX';
     audioBtn.setAttribute('aria-label', label);
-    audioBtn.title = label;
+    audioBtn.dataset.tooltip = label;
     audioBtn.setAttribute('aria-pressed', String(!sfxMuted));
     callbacks.onToggleAudio?.(sfxMuted);
   });
@@ -209,6 +209,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     resetArmed = false;
     resetBtn.textContent = '↺';
     resetBtn.setAttribute('aria-label', 'Reset floor');
+    resetBtn.dataset.tooltip = 'Reset floor';
     resetBtn.dataset.confirm = 'false';
     if (resetConfirmTimer !== undefined) {
       window.clearTimeout(resetConfirmTimer);
@@ -220,6 +221,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
       resetArmed = true;
       resetBtn.textContent = 'Confirm?';
       resetBtn.setAttribute('aria-label', 'Tap again to confirm floor reset');
+      resetBtn.dataset.tooltip = 'Tap again to confirm floor reset';
       resetBtn.dataset.confirm = 'true';
       callbacks.onAnnounce('Tap Confirm? again to wipe floor');
       resetConfirmTimer = window.setTimeout(disarmReset, RESET_CONFIRM_MS);
@@ -254,7 +256,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     viewBtn.dataset.mode = mode;
     const label = `View mode: ${VIEW_FULL[mode]} (tap to cycle)`;
     viewBtn.setAttribute('aria-label', label);
-    viewBtn.title = label;
+    viewBtn.dataset.tooltip = label;
   }
 
   function setProjectionDisplay(mode: ProjectionMode): void {
@@ -264,7 +266,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     projBtn.setAttribute('aria-pressed', String(mode === 'topdown'));
     const label = `Projection: ${mode === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`;
     projBtn.setAttribute('aria-label', label);
-    projBtn.title = label;
+    projBtn.dataset.tooltip = label;
   }
 
   function destroy(): void {

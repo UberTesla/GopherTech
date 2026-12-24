@@ -156,6 +156,9 @@ export function createPartsPanel(
         ? `${stock.good} good`
         : `${stock.good} good · ${stock.broken} core`;
       ref.recycleBtn.setAttribute('aria-disabled', String(isPaper || stock.broken <= 0));
+      if (isPaper) ref.recycleBtn.dataset.tooltip = 'Thermal paper is consumable and cannot be recycled';
+      else if (stock.broken <= 0) ref.recycleBtn.dataset.tooltip = 'No broken cores in Parts Cage to sell';
+      else delete ref.recycleBtn.dataset.tooltip;
     }
 
     toggle.dataset.alert = String(outCount > 0);

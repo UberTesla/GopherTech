@@ -111,7 +111,7 @@
   outline-offset: 2px;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .hud-analytics-row:hover {
     border-color: var(--hud-accent);
   }

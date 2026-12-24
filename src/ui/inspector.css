@@ -570,9 +570,47 @@
   cursor: not-allowed;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .hud-btn[aria-disabled='true']:hover {
     border-color: var(--hud-border);
+  }
+}
+
+@media (max-width: 599px) {
+  .hud-inspector {
+    inline-size: 100%;
+    max-block-size: 42dvh;
+    overflow-y: auto;
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1024px) {
+  .hud-inspector {
+    position: fixed;
+    inset:
+      auto
+      auto
+      calc(52px + env(safe-area-inset-bottom, 0px))
+      calc(8px + env(safe-area-inset-left, 0px));
+    inline-size: clamp(256px, 35vw, 316px);
+    max-block-size: calc(100dvh - 110px);
+    overflow-y: auto;
+    z-index: 20;
+  }
+}
+
+@media (min-width: 1025px) {
+  .hud-inspector {
+    position: fixed;
+    inset:
+      calc(62px + env(safe-area-inset-top, 0px))
+      auto
+      auto
+      calc(14px + env(safe-area-inset-left, 0px));
+    inline-size: clamp(300px, 23vw, 356px);
+    max-block-size: calc(100dvh - 134px);
+    overflow-y: auto;
+    z-index: 20;
   }
 }
 

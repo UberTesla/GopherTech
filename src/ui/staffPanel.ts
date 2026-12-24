@@ -3,6 +3,7 @@ import { FAULT_CATALOG } from '../sim/faults';
 import { TECH_TUNING } from '../sim/tech';
 import type { FaultId, StaffRole, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
+import { FAULT_META } from './inspector';
 import { createTimerRing } from './timerRing';
 import type { TimerRingController } from './timerRing';
 
@@ -269,6 +270,7 @@ export function createStaffPanel(
           pill.dataset.level = 'unlearned';
           pill.textContent = `${SHORT_FAULT_NAMES[f.id]} 0%`;
         }
+        pill.dataset.tooltip = `${FAULT_META[f.id].label}: ${val}% mastery${val >= 100 ? ' (autonomous)' : ' (needs 100% for autonomous repair)'}`;
       }
 
       ref.summaryEl.textContent = member.role === 'lead_tech'
@@ -291,6 +293,8 @@ export function createStaffPanel(
       ref.restBtn.textContent = isResting ? 'Recall' : 'Rest';
       ref.restBtn.setAttribute('aria-disabled', 'false');
       ref.fireBtn.setAttribute('aria-disabled', String(!canFireAny));
+      if (canFireAny) delete ref.fireBtn.dataset.tooltip;
+      else ref.fireBtn.dataset.tooltip = 'Cannot dismiss the last staff member on the floor';
       if (!canFireAny && ref.fireArmed) disarmFire(ref);
     }
 

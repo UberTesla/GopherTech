@@ -2,10 +2,10 @@ import type Phaser from 'phaser';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getRebootTime } from '../sim/faults';
 import { PARTS_TUNING } from '../sim/parts';
-import type { Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
+import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
-import { RENDER_CONFIG, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
+import { RENDER_CONFIG, diamondPath, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
 import type { ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
 import { drawWorldTimerRing } from './timerRingDraw';
@@ -27,6 +27,7 @@ export interface WorldRenderOptions {
   readonly layout: IsoLayout;
   readonly viewMode: ViewMode;
   readonly selectedMachineId: string | null;
+  readonly hoveredTile?: GridPos | null;
   readonly focusedTechId: string | null;
   readonly elapsedMs: number;
 }
@@ -67,7 +68,7 @@ export class WorldRenderer {
   }
 
   public render(state: SimState, opts: WorldRenderOptions): void {
-    const { layout, viewMode, selectedMachineId, focusedTechId, elapsedMs } = opts;
+    const { layout, viewMode, selectedMachineId, hoveredTile, focusedTechId, elapsedMs } = opts;
     const { halfW, halfH, scale } = layout;
 
     const gGrid = this.gridGraphics;
@@ -77,6 +78,25 @@ export class WorldRenderer {
       for (let x = 0; x < state.grid.width; x += 1) {
         const { sx, sy } = gridToIso(x, y, layout);
         drawFloorTile(gGrid, state.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH, isTopDown);
+      }
+    }
+    if (
+      hoveredTile &&
+      hoveredTile.x >= 0 &&
+      hoveredTile.x < state.grid.width &&
+      hoveredTile.y >= 0 &&
+      hoveredTile.y < state.grid.height
+    ) {
+      const { sx, sy } = gridToIso(hoveredTile.x, hoveredTile.y, layout);
+      gGrid.fillStyle(0x38bdf8, 0.14);
+      gGrid.lineStyle(1.8, 0x38bdf8, 0.72);
+      if (isTopDown) {
+        gGrid.fillRect(sx - halfW * 0.94, sy - halfH * 0.94, halfW * 1.88, halfH * 1.88);
+        gGrid.strokeRect(sx - halfW * 0.94, sy - halfH * 0.94, halfW * 1.88, halfH * 1.88);
+      } else {
+        diamondPath(gGrid, sx, sy, halfW * 0.94, halfH * 0.94);
+        gGrid.fillPath();
+        gGrid.strokePath();
       }
     }
 

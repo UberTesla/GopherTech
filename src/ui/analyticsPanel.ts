@@ -151,9 +151,21 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       top.append(idEl, stateEl);
 
       const badges = createEl('div', 'hud-analytics-badges');
-      if (row.rootCauseFlagged) badges.append(createEl('span', 'hud-analytics-badge hud-badge-repeat', 'REPEAT'));
-      if (row.missedSignOffs > 0) badges.append(createEl('span', 'hud-analytics-badge hud-badge-meal', 'MEAL !'));
-      if (row.isDonor) badges.append(createEl('span', 'hud-analytics-badge hud-badge-donor', 'DONOR'));
+      if (row.rootCauseFlagged) {
+        const b = createEl('span', 'hud-analytics-badge hud-badge-repeat', 'REPEAT');
+        b.dataset.tooltip = 'Recurring fault flagged — next root-cause repair grants bonus XP & fault shield';
+        badges.append(b);
+      }
+      if (row.missedSignOffs > 0) {
+        const b = createEl('span', 'hud-analytics-badge hud-badge-meal', 'MEAL !');
+        b.dataset.tooltip = `${row.missedSignOffs} unsigned MEAL log entry(s) by tired Green Tech`;
+        badges.append(b);
+      }
+      if (row.isDonor) {
+        const b = createEl('span', 'hud-analytics-badge hud-badge-donor', 'DONOR');
+        b.dataset.tooltip = 'Part stripped for Swaptronics — restore from Parts Cage stock';
+        badges.append(b);
+      }
       if (badges.childElementCount > 0) top.append(badges);
 
       const metrics = createEl('div', 'hud-analytics-metrics');

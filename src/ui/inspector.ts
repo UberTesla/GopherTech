@@ -500,6 +500,8 @@ export function createCabinetInspector(
       canSwapDonor = eligibleDonorIds.length > 0 && ticket !== null;
       donorSelect.disabled = !canSwapDonor;
       swapBtn.setAttribute('aria-disabled', String(!canSwapDonor));
+      if (canSwapDonor) delete swapBtn.dataset.tooltip;
+      else swapBtn.dataset.tooltip = 'No idle/active donor cabinets available';
     } else {
       canSwapDonor = false;
     }
@@ -512,6 +514,8 @@ export function createCabinetInspector(
       donorNote.textContent = `Missing: ${PART_LABELS[machine.missingPart]} (${goodStock} in stock)`;
       canRestoreDonor = goodStock > 0;
       restoreBtn.setAttribute('aria-disabled', String(!canRestoreDonor));
+      if (canRestoreDonor) delete restoreBtn.dataset.tooltip;
+      else restoreBtn.dataset.tooltip = 'Order or refurbish replacement part first';
     } else {
       canRestoreDonor = false;
     }
@@ -583,6 +587,10 @@ export function createCabinetInspector(
       }
       standardBoardBtn.setAttribute('aria-disabled', String(!canScheduleStandard));
       emergencyBoardBtn.setAttribute('aria-disabled', String(!canScheduleEmergency));
+      if (canScheduleStandard) delete standardBoardBtn.dataset.tooltip;
+      else standardBoardBtn.dataset.tooltip = 'Gaming inspector is already scheduled';
+      if (canScheduleEmergency) delete emergencyBoardBtn.dataset.tooltip;
+      else emergencyBoardBtn.dataset.tooltip = 'Emergency Gaming inspector is already en route';
     } else {
       canScheduleStandard = false;
       canScheduleEmergency = false;
@@ -593,6 +601,12 @@ export function createCabinetInspector(
     canPrioritize = hasOpenUnclaimed && !ticket.priorityBoost;
     priorityBtn.textContent = ticket?.priorityBoost ? 'Priority Queued' : 'Priority Dispatch';
     priorityBtn.setAttribute('aria-disabled', String(!canPrioritize));
+    if (canPrioritize) delete priorityBtn.dataset.tooltip;
+    else {
+      priorityBtn.dataset.tooltip = ticket?.priorityBoost
+        ? 'Priority dispatch is already queued'
+        : 'Only available for unclaimed open tickets';
+    }
 
     const isOff = machine.state === 'POWERED_OFF';
     canMove = !machine.pendingRemoval && !machine.pendingInstall;
@@ -604,9 +618,15 @@ export function createCabinetInspector(
     canTogglePower = canRelocate;
     powerBtn.textContent = isOff ? 'Power On' : 'Power Off';
     powerBtn.setAttribute('aria-disabled', String(!canTogglePower));
+    if (canTogglePower) delete powerBtn.dataset.tooltip;
+    else powerBtn.dataset.tooltip = 'Cannot toggle power while faulted, assigned, or queued';
     moveBtn.setAttribute('aria-disabled', String(!canMove));
+    if (canMove) delete moveBtn.dataset.tooltip;
+    else moveBtn.dataset.tooltip = 'Finish queued install/removal before moving';
     storeBtn.textContent = machine.pendingRemoval ? 'Removal Queued' : 'To Storage';
     storeBtn.setAttribute('aria-disabled', String(!canRelocate));
+    if (canRelocate) delete storeBtn.dataset.tooltip;
+    else storeBtn.dataset.tooltip = 'Clear faults and tech assignments before storing';
   }
 
   return { element: panel, update };
