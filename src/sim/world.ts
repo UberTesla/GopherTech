@@ -4,7 +4,7 @@ import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
-export { completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
+export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
 
@@ -302,11 +302,12 @@ export function placeTile(
   if (type === 'cabinet') {
     const counters = getCounters(state);
     counters.machine += 1;
-    const machine = createMachine(`cab-${counters.machine}`, x, y);
+    const machine = { ...createMachine(`cab-${counters.machine}`, x, y), state: 'POWERED_OFF' as const, pendingInstall: true };
     state.machines.push(machine);
     tile.type = 'cabinet';
     tile.walkable = false;
     tile.entityId = machine.id;
+    pushEvent(state, x, y, 'INSTALL QUEUED', 'warn');
   } else if (type === 'parts_cage') {
     tile.type = 'parts_cage';
     tile.walkable = false;
@@ -345,7 +346,7 @@ export function toggleMachinePower(state: SimState, machineId: string): boolean 
   if (machineIndex === -1) return false;
 
   const machine = state.machines[machineIndex];
-  if (machine.pendingRemoval) return false;
+  if (machine.pendingRemoval || machine.pendingInstall) return false;
   const hasAssignedTech =
     machine.assignedTechId !== null ||
     state.tickets.some((t) => t.machineId === machineId && t.status === 'ASSIGNED');

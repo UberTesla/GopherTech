@@ -115,7 +115,7 @@ gameScene.setTileClickHandler((pos) => {
     if (moveMachine(state, id, pos.x, pos.y)) {
       clearActivePlacement();
       gameScene.notifyHud();
-      hud.announce(`Moved ${id.toUpperCase()}`);
+      hud.announce(`Queued move & install for ${id.toUpperCase()}`);
     } else {
       hud.announce('Cannot move there (occupied or blocked)');
     }
@@ -130,7 +130,7 @@ gameScene.setTileClickHandler((pos) => {
     }
     if (deployStoredMachine(state, stored.id, pos.x, pos.y)) {
       gameScene.notifyHud();
-      hud.announce(`Deployed ${stored.id.toUpperCase()}`);
+      hud.announce(`Queued install for ${stored.id.toUpperCase()}`);
       if (state.storedMachines.length === 0) clearActivePlacement();
     } else {
       hud.announce('Cannot deploy there (occupied or blocked)');
@@ -141,6 +141,7 @@ gameScene.setTileClickHandler((pos) => {
   if (placementMode === 'cabinet' || placementMode === 'parts_cage') {
     if (placeTile(state, pos.x, pos.y, placementMode)) {
       gameScene.notifyHud();
+      if (placementMode === 'cabinet') hud.announce('Queued new cabinet install');
     } else {
       hud.announce('Cannot place there (occupied or insufficient cash)');
     }

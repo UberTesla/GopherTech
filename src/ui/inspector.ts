@@ -214,8 +214,16 @@ export function createCabinetInspector(
     panel.hidden = false;
 
     idEl.textContent = machine.id.toUpperCase();
-    stateBadge.textContent = machine.pendingRemoval ? 'REMOVAL QUEUED' : machine.state.replaceAll('_', ' ');
-    stateBadge.dataset.state = machine.pendingRemoval ? 'REPAIRING' : machine.state;
+    stateBadge.textContent = machine.pendingRemoval
+      ? 'REMOVAL QUEUED'
+      : machine.pendingInstall
+        ? 'INSTALL QUEUED'
+        : machine.state.replaceAll('_', ' ');
+    stateBadge.dataset.state = machine.pendingRemoval
+      ? 'REPAIRING'
+      : machine.pendingInstall
+        ? 'REBOOTING'
+        : machine.state;
 
     const showFault = fault !== null && FAULT_VISIBLE_STATES.includes(machine.state);
     faultBox.hidden = !showFault;
@@ -265,6 +273,7 @@ export function createCabinetInspector(
     const isOff = machine.state === 'POWERED_OFF';
     canRelocate =
       !machine.pendingRemoval &&
+      !machine.pendingInstall &&
       (isOff || machine.state === 'IDLE' || machine.state === 'IN_USE') &&
       machine.assignedTechId === null &&
       ticket?.status !== 'ASSIGNED';

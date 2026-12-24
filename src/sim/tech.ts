@@ -1,7 +1,7 @@
 import type { Grid, GridPos, Machine, PartType, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime } from './faults';
 import { setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
-import { completeMachineRemoval } from './floorActions';
+import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval } from './floorActions';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 
 export const TECH_TUNING = {
@@ -11,7 +11,7 @@ export const TECH_TUNING = {
   lowStaminaThreshold: 20, restExitStamina: 90,
   walkStaminaDrainPerSec: 1.2, workStaminaDrainPerSec: 0.8, staminaRecoverPerSec: 12,
   tipBoostMultiplier: 1.8, tipBoostDurationSec: 8, tipQuickResolveSec: 18, tipRadarRangeTiles: 6,
-  baseRemovalSec: 4, timerEpsilonSec: 1e-9,
+  baseInstallSec: 5, baseRemovalSec: 4, timerEpsilonSec: 1e-9,
 } as const;
 
 export const ROLE_DEFAULTS: Readonly<
@@ -132,28 +132,7 @@ function findNearestTilePath(
 }
 
 function resetTechToIdle(tech: SlotTech): void {
-  tech.state = 'IDLE'; tech.assignedTicketId = null; tech.removalMachineId = null; tech.path = []; tech.actionRemainingSec = 0;
-}
-
-function claimNextRemoval(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant') return false;
-  const techTile = roundPos(tech.pos);
-  const candidates = state.machines
-    .filter((m) => m.pendingRemoval && m.assignedTechId === null)
-    .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
-  for (const m of candidates) {
-    const adj = findNearestWalkableAdjacent(state.grid, techTile, m.pos);
-    if (adj === null) continue;
-    const path = findPath(state.grid, techTile, adj);
-    if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
-    m.assignedTechId = tech.id;
-    tech.removalMachineId = m.id;
-    tech.path = path;
-    tech.actionRemainingSec = 0;
-    tech.state = 'WALKING_TO_CABINET';
-    return true;
-  }
-  return false;
+  tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; tech.actionRemainingSec = 0;
 }
 
 function findTicketAndMachine(
@@ -261,7 +240,7 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
         return tech;
       }
       if (!claimNextTicket(tech, state.tickets, state.machines, state.grid)) {
-        claimNextRemoval(tech, state);
+        claimNextFloorJob(tech, state);
       }
       return tech;
     }
@@ -273,11 +252,15 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       }
       if (tech.path.length > 0) return tech;
 
-      if (tech.removalMachineId) {
-        const machine = state.machines.find((m) => m.id === tech.removalMachineId && m.pendingRemoval);
+      if (tech.floorJob) {
+        const job = tech.floorJob;
+        const machine = state.machines.find(
+          (m) => m.id === job.machineId && (job.kind === 'install' ? m.pendingInstall : m.pendingRemoval),
+        );
         if (!machine) { resetTechToIdle(tech); return tech; }
+        const baseSec = job.kind === 'install' ? TECH_TUNING.baseInstallSec : TECH_TUNING.baseRemovalSec;
         tech.state = 'REPAIRING';
-        tech.actionRemainingSec = TECH_TUNING.baseRemovalSec * (1 - clampStat(tech.speed) / 200);
+        tech.actionRemainingSec = baseSec * (1 - clampStat(tech.speed) / 200);
         return tech;
       }
 
@@ -371,13 +354,17 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
     }
 
     case 'REPAIRING': {
-      if (tech.removalMachineId) {
-        const target = state.machines.find((m) => m.id === tech.removalMachineId && m.pendingRemoval);
+      if (tech.floorJob) {
+        const job = tech.floorJob;
+        const target = state.machines.find(
+          (m) => m.id === job.machineId && (job.kind === 'install' ? m.pendingInstall : m.pendingRemoval),
+        );
         if (!target) { resetTechToIdle(tech); return tech; }
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
         tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
-        completeMachineRemoval(state, tech.removalMachineId);
+        if (job.kind === 'install') completeMachineInstall(state, job.machineId);
+        else completeMachineRemoval(state, job.machineId);
         resetTechToIdle(tech);
         return tech;
       }

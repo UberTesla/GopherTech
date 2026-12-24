@@ -105,6 +105,10 @@ describe('world loop, economy, and actions', () => {
     expect(state.machines.length).toBe(initialMachines + 1);
     expect(state.grid.tiles[0][0].type).toBe('cabinet');
     expect(state.grid.tiles[0][0].walkable).toBe(false);
+    const placed = state.machines.find((m) => m.pos.x === 0 && m.pos.y === 0)!;
+    expect(placed.state).toBe('POWERED_OFF');
+    expect(placed.pendingInstall).toBe(true);
+    expect(toggleMachinePower(state, placed.id)).toBe(false);
   });
 
   it('hireTech deducts role-specific hiring fees and spawns on a walkable tile', () => {
@@ -126,17 +130,27 @@ describe('world loop, economy, and actions', () => {
     expect(isWalkableTile(state.grid, lead!.pos)).toBe(true);
   });
 
-  it('supports moving, storing, and redeploying cabinets safely', () => {
+  it('supports queued tech install/removal for moving, storing, and redeploying cabinets', () => {
     const state = createDefaultWorld();
-    const cashBefore = state.cash;
+    const rng = createSeededRng(12);
 
-    // Move starter cabinet cab-1 from (4,5) to (0,0)
+    // Move starter cabinet cab-1 from (4,5) to (0,0) -> queued for install
     expect(moveMachine(state, 'cab-1', 5, 5)).toBe(false); // occupied by cab-2
     expect(moveMachine(state, 'cab-1', 0, 0)).toBe(true);
     expect(state.grid.tiles[5][4].type).toBe('floor');
     expect(state.grid.tiles[0][0].type).toBe('cabinet');
     expect(state.grid.tiles[0][0].entityId).toBe('cab-1');
-    expect(state.machines.find((m) => m.id === 'cab-1')!.pos).toEqual({ x: 0, y: 0 });
+    const movedCab = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(movedCab.pos).toEqual({ x: 0, y: 0 });
+    expect(movedCab.state).toBe('POWERED_OFF');
+    expect(movedCab.pendingInstall).toBe(true);
+
+    // Wait for a tech to walk over and finish installing cab-1
+    for (let step = 0; step < 200; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
+    }
+    expect(state.machines.find((m) => m.id === 'cab-1')?.pendingInstall).toBeFalsy();
 
     // Faulted cabinets cannot be moved or stored
     const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
@@ -145,7 +159,6 @@ describe('world loop, economy, and actions', () => {
     expect(storeMachine(state, 'cab-2')).toBe(false);
 
     // Queue cab-1 for removal: goes out of service immediately, tech removes it later
-    const rng = createSeededRng(12);
     expect(storeMachine(state, 'cab-1')).toBe(true);
     const queued = state.machines.find((m) => m.id === 'cab-1');
     expect(queued).toBeDefined();
@@ -163,10 +176,18 @@ describe('world loop, economy, and actions', () => {
     expect(getStatsSnapshot(state).storedMachines).toBe(1);
     expect(state.machines.find((m) => m.id === 'cab-1')).toBeUndefined();
 
+    // Redeploy cab-1 for free at (2,0) -> queued for install, tech commissions it
+    const cashBeforeDeploy = state.cash;
     expect(deployStoredMachine(state, 'cab-1', 2, 0)).toBe(true);
-    expect(state.cash).toBe(cashBefore);
+    expect(state.cash).toBe(cashBeforeDeploy);
     expect(getStatsSnapshot(state).storedMachines).toBe(0);
     expect(state.grid.tiles[0][2].type).toBe('cabinet');
-    expect(state.machines.find((m) => m.id === 'cab-1')!.state).toBe('IDLE');
+    expect(state.machines.find((m) => m.id === 'cab-1')!.pendingInstall).toBe(true);
+
+    for (let step = 0; step < 200; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
+    }
+    expect(state.machines.find((m) => m.id === 'cab-1')!.pendingInstall).toBeFalsy();
   });
 });

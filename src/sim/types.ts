@@ -98,6 +98,14 @@ export interface Machine {
   rebootRemainingSec: number;
   totalRevenue: number;
   pendingRemoval?: boolean;
+  pendingInstall?: boolean;
+}
+
+export type FloorJobKind = 'install' | 'remove';
+
+export interface TechFloorJob {
+  machineId: string;
+  kind: FloorJobKind;
 }
 
 export interface SlotTech {
@@ -116,7 +124,7 @@ export interface SlotTech {
   actionRemainingSec: number;
   wagePerHour: number;
   tipBoostTimer?: number;
-  removalMachineId?: string | null;
+  floorJob?: TechFloorJob | null;
 }
 
 export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';
