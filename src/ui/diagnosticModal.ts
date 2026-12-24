@@ -47,6 +47,7 @@ export function createDiagnosticModal(
   // Fallback light-dismiss for browsers without <dialog closedby> support
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const isOutside = (e: PointerEvent): boolean => {
+      if (e.target !== dialog) return false;
       const r = dialog.getBoundingClientRect();
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };

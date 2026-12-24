@@ -466,9 +466,14 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
   });
 
   ticket.needsEscalation = false;
-  const activeTech = ticket.assignedTechId !== null
+  let activeTech = ticket.assignedTechId !== null
     ? state.techs.find((t) => t.id === ticket.assignedTechId) ?? null
     : null;
+  if (trainee && activeTech && activeTech.id !== trainee.id && activeTech.state === 'WALKING_TO_CABINET') {
+    resetTechToIdle(activeTech);
+    ticket.assignedTechId = trainee.id;
+    activeTech = trainee;
+  }
 
   if (fault.requiresGamingBoard && !machine.inspectorCleared && state.inspector.status !== 'ON_SITE') {
     state.machines[machineIndex] = setAwaitingInspector(machine);

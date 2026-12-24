@@ -244,7 +244,8 @@ export function createCabinetInspector(
   const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnose & Train');
   diagnoseBtn.type = 'button';
   diagnoseBtn.hidden = true;
-  diagnoseBtn.addEventListener('click', () => {
+  diagnoseBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
     if (lastData !== null && lastData.ticket?.needsEscalation) {
       callbacks.onStartManualDiagnosis(lastData);
     }

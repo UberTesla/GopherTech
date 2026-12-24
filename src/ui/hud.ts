@@ -111,6 +111,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onComplete: (machineId) => {
       if (callbacks.onCompleteManualDiagnosis?.(machineId)) {
         announce(`Diagnosis complete on ${machineId.toUpperCase()} — tech trained!`);
+      } else {
+        announce('Diagnosis already resolved or taken over by Lead Tech');
       }
     },
   });
