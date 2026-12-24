@@ -3,7 +3,7 @@ import { FAULT_CATALOG, FAULT_TIMING_CONFIG } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { getStaffInitials } from './meal';
 import { isConsumablePart } from './parts';
-import { ROLE_DEFAULTS, TECH_TUNING, clampStat } from './techHelpers';
+import { ROLE_DEFAULTS, clampStat } from './techHelpers';
 
 export const PROMOTION_TUNING = {
   attendantCallsForTech0: 3,

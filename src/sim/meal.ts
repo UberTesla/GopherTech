@@ -57,7 +57,7 @@ export function getMealInkClass(
 }
 
 export function getStaffInitials(
-  input: string | Pick<SlotTech, 'name' | 'firstName' | 'lastName' | 'role'>,
+  input: string | { name: string; firstName?: string; lastName?: string; role?: MealRole },
   role?: MealRole,
 ): string {
   if (typeof input !== 'string') {

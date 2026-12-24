@@ -30,7 +30,7 @@ import {
   pickUniqueStaffName,
 } from './progression';
 import type { PromotionEligibility } from './progression';
-import { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getMealInkClass, getStaffInitials } from './meal';
+import { getStaffInitials } from './meal';
 export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getMealInkClass, getStaffInitials } from './meal';
 export type { MealInkClass } from './meal';
 export {
