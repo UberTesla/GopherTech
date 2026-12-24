@@ -1,0 +1,342 @@
+import type { FaultDef, FaultId, Machine, MachineState } from './types';
+import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
+
+export const MACHINE_TUNING = {
+  revenuePerSec: 2.5,
+  wearPerSec: 0.2,
+  maxWear: 100,
+  faultRollIntervalSec: 10,
+  baseFaultChancePerRoll: 0.04,
+  maxWearFaultBonus: 0.16,
+  maxFrustrationSec: 45,
+  wearRecoveryOnRepair: 25,
+} as const;
+
+export interface MachineTickResult {
+  machine: Machine;
+  revenueEarned: number;
+  faultTriggered: FaultDef | null;
+  patronAbandoned: boolean;
+  rebootCompleted: boolean;
+}
+
+function assertState(
+  machine: Machine,
+  allowed: readonly MachineState[],
+  action: string,
+): void {
+  if (!allowed.includes(machine.state)) {
+    throw new Error(
+      `Machine "${machine.id}" cannot perform "${action}" from state "${machine.state}" (allowed: ${allowed.join(', ')})`,
+    );
+  }
+}
+
+function assertNonEmptyId(value: string, label: string, machineId: string): void {
+  if (value.trim().length === 0) {
+    throw new Error(`Machine "${machineId}" requires a non-empty ${label}`);
+  }
+}
+
+export function createMachine(id: string, x: number, y: number): Machine {
+  return {
+    id,
+    pos: { x, y },
+    state: 'IDLE',
+    activeFaultId: null,
+    patronId: null,
+    assignedTechId: null,
+    wear: 0,
+    faultRollElapsedSec: 0,
+    frustrationSec: 0,
+    rebootRemainingSec: 0,
+    totalRevenue: 0,
+  };
+}
+
+export function assignPatron(machine: Machine, patronId: string): Machine {
+  assertState(machine, ['IDLE'], 'assignPatron');
+  assertNonEmptyId(patronId, 'patronId', machine.id);
+
+  return {
+    ...machine,
+    state: 'IN_USE',
+    patronId,
+    faultRollElapsedSec: 0,
+    frustrationSec: 0,
+  };
+}
+
+export function triggerFault(machine: Machine, fault: FaultDef | FaultId): Machine {
+  assertState(machine, ['IN_USE', 'IDLE'], 'triggerFault');
+  const faultDef = typeof fault === 'string' ? FAULTS_BY_ID[fault] : fault;
+
+  return {
+    ...machine,
+    state: 'FAULTED',
+    activeFaultId: faultDef.id,
+    assignedTechId: null,
+    faultRollElapsedSec: 0,
+    frustrationSec: 0,
+    rebootRemainingSec: 0,
+  };
+}
+
+export function startDiagnosis(machine: Machine, techId: string): Machine {
+  assertState(machine, ['FAULTED'], 'startDiagnosis');
+  assertNonEmptyId(techId, 'techId', machine.id);
+
+  if (machine.activeFaultId === null) {
+    throw new Error(`Machine "${machine.id}" cannot startDiagnosis without an activeFaultId`);
+  }
+
+  return {
+    ...machine,
+    state: 'DIAGNOSING',
+    assignedTechId: techId,
+  };
+}
+
+export function setAwaitingPart(machine: Machine): Machine {
+  assertState(machine, ['DIAGNOSING'], 'setAwaitingPart');
+
+  if (machine.activeFaultId === null) {
+    throw new Error(`Machine "${machine.id}" cannot setAwaitingPart without an activeFaultId`);
+  }
+
+  const faultDef = FAULTS_BY_ID[machine.activeFaultId];
+  if (faultDef.requiredPart === null) {
+    throw new Error(
+      `Machine "${machine.id}" fault "${faultDef.id}" does not require a replacement part`,
+    );
+  }
+
+  return {
+    ...machine,
+    state: 'AWAITING_PART',
+  };
+}
+
+export function startRepair(machine: Machine, techId: string): Machine {
+  assertState(machine, ['DIAGNOSING', 'AWAITING_PART'], 'startRepair');
+  assertNonEmptyId(techId, 'techId', machine.id);
+
+  if (machine.activeFaultId === null) {
+    throw new Error(`Machine "${machine.id}" cannot startRepair without an activeFaultId`);
+  }
+
+  const faultDef = FAULTS_BY_ID[machine.activeFaultId];
+  if (machine.state === 'DIAGNOSING' && faultDef.requiredPart !== null) {
+    throw new Error(
+      `Machine "${machine.id}" fault "${faultDef.id}" requires part "${faultDef.requiredPart}" and must transition through AWAITING_PART before repair`,
+    );
+  }
+
+  return {
+    ...machine,
+    state: 'REPAIRING',
+    assignedTechId: techId,
+  };
+}
+
+export function startReboot(machine: Machine): Machine {
+  assertState(machine, ['REPAIRING'], 'startReboot');
+
+  if (machine.activeFaultId === null) {
+    throw new Error(`Machine "${machine.id}" cannot startReboot without an activeFaultId`);
+  }
+
+  const rebootRemainingSec = getRebootTime(FAULTS_BY_ID[machine.activeFaultId]);
+
+  return {
+    ...machine,
+    state: 'REBOOTING',
+    assignedTechId: null,
+    rebootRemainingSec,
+  };
+}
+
+export function togglePower(machine: Machine): Machine {
+  if (machine.state === 'POWERED_OFF') {
+    return {
+      ...machine,
+      state: 'IDLE',
+      patronId: null,
+      assignedTechId: null,
+      activeFaultId: null,
+      faultRollElapsedSec: 0,
+      frustrationSec: 0,
+      rebootRemainingSec: 0,
+    };
+  }
+
+  if (machine.state === 'IDLE' || machine.state === 'IN_USE') {
+    return {
+      ...machine,
+      state: 'POWERED_OFF',
+      patronId: null,
+      assignedTechId: null,
+      activeFaultId: null,
+      faultRollElapsedSec: 0,
+      frustrationSec: 0,
+      rebootRemainingSec: 0,
+    };
+  }
+
+  throw new Error(
+    `Machine "${machine.id}" cannot perform "togglePower" while in state "${machine.state}"`,
+  );
+}
+
+export function tickMachine(
+  machine: Machine,
+  dtSec: number,
+  rng: () => number = Math.random,
+): MachineTickResult {
+  if (dtSec <= 0) {
+    return {
+      machine,
+      revenueEarned: 0,
+      faultTriggered: null,
+      patronAbandoned: false,
+      rebootCompleted: false,
+    };
+  }
+
+  switch (machine.state) {
+    case 'IN_USE': {
+      const revenueEarned = MACHINE_TUNING.revenuePerSec * dtSec;
+      const wear = Math.min(MACHINE_TUNING.maxWear, machine.wear + MACHINE_TUNING.wearPerSec * dtSec);
+      let faultRollElapsedSec = machine.faultRollElapsedSec + dtSec;
+
+      let updatedMachine: Machine = {
+        ...machine,
+        wear,
+        faultRollElapsedSec,
+        totalRevenue: machine.totalRevenue + revenueEarned,
+      };
+
+      while (faultRollElapsedSec >= MACHINE_TUNING.faultRollIntervalSec) {
+        faultRollElapsedSec -= MACHINE_TUNING.faultRollIntervalSec;
+        const faultChance =
+          MACHINE_TUNING.baseFaultChancePerRoll +
+          (wear / MACHINE_TUNING.maxWear) * MACHINE_TUNING.maxWearFaultBonus;
+
+        if (rng() < faultChance) {
+          const fault = pickWeightedFault(rng);
+          updatedMachine = triggerFault(updatedMachine, fault);
+          return {
+            machine: updatedMachine,
+            revenueEarned,
+            faultTriggered: fault,
+            patronAbandoned: false,
+            rebootCompleted: false,
+          };
+        }
+      }
+
+      updatedMachine = {
+        ...updatedMachine,
+        faultRollElapsedSec,
+      };
+
+      return {
+        machine: updatedMachine,
+        revenueEarned,
+        faultTriggered: null,
+        patronAbandoned: false,
+        rebootCompleted: false,
+      };
+    }
+
+    case 'FAULTED': {
+      if (machine.patronId === null) {
+        return {
+          machine,
+          revenueEarned: 0,
+          faultTriggered: null,
+          patronAbandoned: false,
+          rebootCompleted: false,
+        };
+      }
+
+      const nextFrustration = machine.frustrationSec + dtSec;
+      if (nextFrustration >= MACHINE_TUNING.maxFrustrationSec) {
+        return {
+          machine: {
+            ...machine,
+            frustrationSec: MACHINE_TUNING.maxFrustrationSec,
+            patronId: null,
+          },
+          revenueEarned: 0,
+          faultTriggered: null,
+          patronAbandoned: true,
+          rebootCompleted: false,
+        };
+      }
+
+      return {
+        machine: {
+          ...machine,
+          frustrationSec: nextFrustration,
+        },
+        revenueEarned: 0,
+        faultTriggered: null,
+        patronAbandoned: false,
+        rebootCompleted: false,
+      };
+    }
+
+    case 'REBOOTING': {
+      const rebootRemainingSec = Math.max(0, machine.rebootRemainingSec - dtSec);
+      if (rebootRemainingSec === 0) {
+        return {
+          machine: {
+            ...machine,
+            state: 'IDLE',
+            wear: Math.max(0, machine.wear - MACHINE_TUNING.wearRecoveryOnRepair),
+            activeFaultId: null,
+            assignedTechId: null,
+            patronId: null,
+            frustrationSec: 0,
+            faultRollElapsedSec: 0,
+            rebootRemainingSec: 0,
+          },
+          revenueEarned: 0,
+          faultTriggered: null,
+          patronAbandoned: false,
+          rebootCompleted: true,
+        };
+      }
+
+      return {
+        machine: {
+          ...machine,
+          rebootRemainingSec,
+        },
+        revenueEarned: 0,
+        faultTriggered: null,
+        patronAbandoned: false,
+        rebootCompleted: false,
+      };
+    }
+
+    case 'IDLE':
+    case 'DIAGNOSING':
+    case 'AWAITING_PART':
+    case 'REPAIRING':
+    case 'POWERED_OFF':
+      return {
+        machine,
+        revenueEarned: 0,
+        faultTriggered: null,
+        patronAbandoned: false,
+        rebootCompleted: false,
+      };
+
+    default: {
+      const _exhaustive: never = machine.state;
+      throw new Error(`Unhandled machine state: ${String(_exhaustive)}`);
+    }
+  }
+}
