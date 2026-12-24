@@ -7,11 +7,15 @@ import {
   deployStoredMachine,
   hireTech,
   moveMachine,
+  orderPart,
   placeTile,
   prioritizeTicket,
+  recycleBrokenPart,
+  restoreDonorMachine,
   scheduleInspector,
   setSpeed,
   storeMachine,
+  swapPartFromDonor,
   toggleMachinePower,
 } from './sim/world';
 import { initHud } from './ui/hud';
@@ -95,6 +99,26 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
+  onOrderPart: (partType, qty, rush) => {
+    const order = orderPart(gameScene.getSimState(), partType, qty, rush);
+    if (order) gameScene.notifyHud();
+    return order !== null;
+  },
+  onRecyclePart: (partType, qty) => {
+    const ok = recycleBrokenPart(gameScene.getSimState(), partType, qty);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onSwapFromDonor: (targetId, donorId) => {
+    const ok = swapPartFromDonor(gameScene.getSimState(), targetId, donorId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onRestoreDonor: (machineId) => {
+    const ok = restoreDonorMachine(gameScene.getSimState(), machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
   onCloseInspector: () => {
     gameScene.clearSelection();
   },
@@ -107,7 +131,8 @@ export const hud = initHud({
 });
 
 gameScene.setStatsUpdateHandler((snapshot) => {
-  hud.updateHud(snapshot, gameScene.getSimState().tickets);
+  const state = gameScene.getSimState();
+  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders);
 });
 
 gameScene.setSelectMachineHandler((inspection) => {

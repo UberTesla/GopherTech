@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { FAULTS_BY_ID } from '../sim/faults';
-import type { FaultDef, GridPos, InspectorState, Machine, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
-import { createDefaultWorld, getStatsSnapshot, tickWorld } from '../sim/world';
+import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
+import { createDefaultWorld, getEligibleDonorMachines, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import { CAMERA_LIMITS, DEFAULT_CAMERA, TILE_W, computeIsoLayout, getIsoDepth, gridToIso, isoToGrid } from './iso';
@@ -16,6 +16,8 @@ export interface MachineInspectionSnapshot {
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
   readonly assignedTechName: string | null;
+  readonly partsInventory: Readonly<Record<PartType, PartStock>>;
+  readonly eligibleDonorIds: readonly string[];
 }
 
 export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
@@ -50,7 +52,7 @@ export class GameScene extends Phaser.Scene {
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private cameraInput?: IsoCameraInput;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
-  private readonly escalationLabels = new Map<string, Phaser.GameObjects.Text>();
+  private readonly cabinetBadges = new Map<string, Phaser.GameObjects.Text>();
   private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
   private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
@@ -222,8 +224,8 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput?.destroy();
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
-    for (const label of this.escalationLabels.values()) label.destroy();
-    this.escalationLabels.clear();
+    for (const label of this.cabinetBadges.values()) label.destroy();
+    this.cabinetBadges.clear();
     this.inspectorLabel?.destroy();
     this.inspectorLabel = undefined;
     for (const popup of this.activePopups) popup.text.destroy();
@@ -311,7 +313,7 @@ export class GameScene extends Phaser.Scene {
         .map((t) => t.machineId),
     );
     const activeTechIds = new Set<string>();
-    const activeEscalationIds = new Set<string>();
+    const activeBadgeIds = new Set<string>();
     let sawInspector = false;
     const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
     for (const item of items) {
@@ -324,18 +326,31 @@ export class GameScene extends Phaser.Scene {
           g, item.machine, this.layout, flashBright,
           item.machine.id === this.selectedMachineId, slowPulseAlpha, isEscalated,
         );
-        if (marker.escalationY !== null) {
-          activeEscalationIds.add(item.machine.id);
-          const qSize = Math.max(10, Math.min(15, Math.floor(13 * scale)));
-          let qLabel = this.escalationLabels.get(item.machine.id);
-          if (!qLabel) {
-            qLabel = this.add.text(marker.sx, marker.escalationY, '?', {
-              fontFamily: 'system-ui, sans-serif', fontSize: `${qSize}px`, fontStyle: 'bold',
-              color: '#fde68a',
-            }).setOrigin(0.5, 0.72).setDepth(50);
-            this.escalationLabels.set(item.machine.id, qLabel);
+        if (marker.badgeY !== null && marker.badgeText !== null) {
+          activeBadgeIds.add(item.machine.id);
+          const isDonorBadge = marker.badgeText === 'DONOR';
+          const bSize = isDonorBadge
+            ? Math.max(8, Math.min(11, Math.floor(9.5 * scale)))
+            : Math.max(10, Math.min(15, Math.floor(13 * scale)));
+          let badge = this.cabinetBadges.get(item.machine.id);
+          if (!badge) {
+            badge = this.add.text(marker.sx, marker.badgeY, marker.badgeText, {
+              fontFamily: 'system-ui, sans-serif', fontSize: `${bSize}px`, fontStyle: 'bold',
+              color: isDonorBadge ? '#fed7aa' : '#fde68a',
+            }).setOrigin(0.5, isDonorBadge ? 1 : 0.72).setDepth(50);
+            this.cabinetBadges.set(item.machine.id, badge);
           } else {
-            qLabel.setFontSize(`${qSize}px`).setPosition(marker.sx, marker.escalationY);
+            badge
+              .setText(marker.badgeText)
+              .setFontSize(`${bSize}px`)
+              .setColor(isDonorBadge ? '#fed7aa' : '#fde68a')
+              .setBackgroundColor(isDonorBadge ? 'rgba(124, 45, 18, 0.92)' : 'transparent')
+              .setPadding(isDonorBadge ? { x: 3, y: 1 } : { x: 0, y: 0 })
+              .setOrigin(0.5, isDonorBadge ? 1 : 0.72)
+              .setPosition(marker.sx, marker.badgeY);
+          }
+          if (isDonorBadge) {
+            badge.setBackgroundColor('rgba(124, 45, 18, 0.92)').setPadding({ x: 3, y: 1 });
           }
         }
       } else if (item.kind === 'patron') {
@@ -373,8 +388,8 @@ export class GameScene extends Phaser.Scene {
     for (const [id, label] of this.techLabels.entries()) {
       if (!activeTechIds.has(id)) { label.destroy(); this.techLabels.delete(id); }
     }
-    for (const [id, label] of this.escalationLabels.entries()) {
-      if (!activeEscalationIds.has(id)) { label.destroy(); this.escalationLabels.delete(id); }
+    for (const [id, label] of this.cabinetBadges.entries()) {
+      if (!activeBadgeIds.has(id)) { label.destroy(); this.cabinetBadges.delete(id); }
     }
     if (!sawInspector && this.inspectorLabel) {
       this.inspectorLabel.destroy();
@@ -390,7 +405,16 @@ export class GameScene extends Phaser.Scene {
     const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
     const techId = ticket?.escalatedByTechId ?? ticket?.assignedTechId ?? machine.assignedTechId;
     const assignedTechName = techId !== null ? this.simState.techs.find((t) => t.id === techId)?.name ?? null : null;
-    this.onSelectMachine({ machine, fault, ticket, inspector: this.simState.inspector, assignedTechName });
+    const eligibleDonorIds = getEligibleDonorMachines(this.simState, machine.id).map((m) => m.id);
+    this.onSelectMachine({
+      machine,
+      fault,
+      ticket,
+      inspector: this.simState.inspector,
+      assignedTechName,
+      partsInventory: this.simState.partsInventory,
+      eligibleDonorIds,
+    });
   }
 
   private emitStatsSnapshot(): void {

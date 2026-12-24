@@ -28,6 +28,7 @@ export type MachineState =
   | 'AWAITING_INSPECTOR'
   | 'REPAIRING'
   | 'REBOOTING'
+  | 'PARTS_DONOR'
   | 'POWERED_OFF';
 
 export type TechState =
@@ -57,7 +58,7 @@ export type FaultId =
   | 'PSU_FAULT'
   | 'RAM_CLEAR_TILT';
 
-export type StaffRole = 'attendant' | 'green_tech' | 'lead_tech';
+export type StaffRole = 'attendant' | 'green_tech' | 'lead_tech' | 'bench_tech';
 
 export type FaultSeverity = 1 | 2 | 3;
 
@@ -105,9 +106,10 @@ export interface Machine {
   pendingRemoval?: boolean;
   pendingInstall?: boolean;
   inspectorCleared?: boolean;
+  missingPart?: PartType;
 }
 
-export type FloorJobKind = 'install' | 'remove';
+export type FloorJobKind = 'install' | 'remove' | 'restore_donor';
 
 export interface TechFloorJob {
   machineId: string;
@@ -131,6 +133,7 @@ export interface SlotTech {
   wagePerHour: number;
   tipBoostTimer?: number;
   floorJob?: TechFloorJob | null;
+  refurbPart?: PartType | null;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 
@@ -170,6 +173,19 @@ export interface InspectorState {
   y?: number;
 }
 
+export interface PartStock {
+  good: number;
+  broken: number;
+}
+
+export interface PartOrder {
+  id: string;
+  partType: PartType;
+  qty: number;
+  etaSec: number;
+  rush: boolean;
+}
+
 export type SimSpeed = 0 | 1 | 2 | 3;
 
 export interface SimState {
@@ -184,6 +200,7 @@ export interface SimState {
   patrons: Patron[];
   tickets: Ticket[];
   events: SimEvent[];
-  partsInventory: Record<PartType, number>;
+  partsInventory: Record<PartType, PartStock>;
+  partOrders: PartOrder[];
   inspector: InspectorState;
 }

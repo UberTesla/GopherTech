@@ -2,9 +2,9 @@ import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './typ
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
 import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
+import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech } from './parts';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 import {
-  PART_COSTS,
   TECH_TUNING,
   advanceAlongPath,
   clampStat,
@@ -42,6 +42,7 @@ export function claimNextTicket(
   grid: Grid,
   inspectorOnSite = false,
 ): Ticket | null {
+  if (tech.role === 'bench_tech') return null;
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
   const isRoleEligible = (t: Ticket): boolean => {
@@ -106,8 +107,14 @@ export function claimNextTicket(
   return null;
 }
 
-export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTech {
+export function tickTech(
+  tech: SlotTech,
+  dtSec: number,
+  state: SimState,
+  rng: () => number = Math.random,
+): SlotTech {
   if (dtSec <= 0) return tech;
+  if (tech.role === 'bench_tech') return tickBenchTech(tech, dtSec, state);
   if ((tech.tipBoostTimer ?? 0) > 0) {
     tech.tipBoostTimer = Math.max(0, (tech.tipBoostTimer ?? 0) - dtSec);
   }
@@ -137,11 +144,12 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
 
       if (tech.floorJob) {
         const job = tech.floorJob;
-        const machine = state.machines.find(
-          (m) => m.id === job.machineId && (job.kind === 'install' ? m.pendingInstall : m.pendingRemoval),
+        const machine = state.machines.find((m) =>
+          m.id === job.machineId &&
+          (job.kind === 'install' ? m.pendingInstall : job.kind === 'remove' ? m.pendingRemoval : m.state === 'PARTS_DONOR'),
         );
         if (!machine) { resetTechToIdle(tech); return tech; }
-        const baseSec = job.kind === 'install' ? TECH_TUNING.baseInstallSec : TECH_TUNING.baseRemovalSec;
+        const baseSec = job.kind === 'remove' ? TECH_TUNING.baseRemovalSec : TECH_TUNING.baseInstallSec;
         tech.state = 'REPAIRING';
         tech.actionRemainingSec = baseSec * (1 - clampStat(tech.speed) / 200);
         return tech;
@@ -267,11 +275,11 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
       if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         const part = fault.requiredPart;
-        if (state.partsInventory[part] > 0) {
-          state.partsInventory[part] -= 1;
-        } else {
-          state.cash -= PART_COSTS[part];
+        if (state.partsInventory[part].good <= 0) {
+          // Hold at the Parts Cage until restocked, refurbished, or swapped from a donor
+          return tech;
         }
+        state.partsInventory[part].good -= 1;
         tech.carriedPart = part;
       }
 
@@ -286,15 +294,17 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
     case 'REPAIRING': {
       if (tech.floorJob) {
         const job = tech.floorJob;
-        const target = state.machines.find(
-          (m) => m.id === job.machineId && (job.kind === 'install' ? m.pendingInstall : m.pendingRemoval),
+        const target = state.machines.find((m) =>
+          m.id === job.machineId &&
+          (job.kind === 'install' ? m.pendingInstall : job.kind === 'remove' ? m.pendingRemoval : m.state === 'PARTS_DONOR'),
         );
         if (!target) { resetTechToIdle(tech); return tech; }
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
         tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
         if (job.kind === 'install') completeMachineInstall(state, job.machineId);
-        else completeMachineRemoval(state, job.machineId);
+        else if (job.kind === 'remove') completeMachineRemoval(state, job.machineId);
+        else restoreDonorMachine(state, job.machineId);
         resetTechToIdle(tech);
         return tech;
       }
@@ -310,8 +320,26 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       tech.actionRemainingSec = 0;
 
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
-      if (fault.requiredPart !== null && tech.carriedPart === fault.requiredPart) {
-        tech.carriedPart = null;
+      if (fault.requiredPart !== null) {
+        const part = fault.requiredPart;
+        const mastery = tech.knownFaults[fault.id] ?? 0;
+        const breakChance =
+          tech.role !== 'lead_tech' && mastery < TECH_TUNING.maxMastery
+            ? ((TECH_TUNING.maxMastery - mastery) / TECH_TUNING.maxMastery) * PARTS_TUNING.tuitionMaxBreakChance
+            : 0;
+        if (breakChance > 0 && rng() < breakChance) {
+          tech.carriedPart = null;
+          if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
+          grantFaultMastery(tech, fault.id, PARTS_TUNING.tuitionXpBoost);
+          emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TUITION TAX!', 'error');
+          state.machines[ctx.machineIndex] = { ...ctx.machine, state: 'AWAITING_PART' };
+          tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
+          tech.state = 'WALKING_TO_PARTS';
+          tech.actionRemainingSec = 0;
+          return tech;
+        }
+        if (tech.carriedPart === part) tech.carriedPart = null;
+        if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
       }
       if (fault.requiresGamingBoard) {
         emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'RE-SEALED', 'repair');

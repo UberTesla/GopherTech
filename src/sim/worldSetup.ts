@@ -1,6 +1,7 @@
-import type { Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, PartType, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
+import { createDefaultPartsInventory } from './parts';
 import { isWalkableTile } from './pathfinding';
 import { createTech } from './tech';
 
@@ -28,7 +29,7 @@ export const WORLD_TUNING = {
 } as const;
 
 export const HIRE_COSTS: Readonly<Record<StaffRole, number>> = {
-  attendant: 300, green_tech: 500, lead_tech: 1200,
+  attendant: 300, green_tech: 500, lead_tech: 1200, bench_tech: 650,
 };
 
 export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
@@ -135,9 +136,7 @@ export function createDefaultWorld(): SimState {
     createTech('tech-3', 'Morgan', 10, 4, 'lead_tech'),
   ];
 
-  const partsInventory: Record<PartType, number> = {
-    PRINTER_PAPER: 0, BILL_VALIDATOR: 0, BUTTON_PACK: 0, TOUCHSCREEN: 0, POWER_SUPPLY: 0,
-  };
+  const partsInventory = createDefaultPartsInventory();
 
   // Casino floor entrance doorway on the bottom edge
   grid.tiles[11][7] = { x: 7, y: 11, type: 'entrance', walkable: true, entityId: null };
@@ -145,7 +144,7 @@ export function createDefaultWorld(): SimState {
   const state: SimState = {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
     grid, machines, storedMachines: [], techs, patrons: [], tickets: [], events: [], partsInventory,
-    inspector: createDefaultInspector(),
+    partOrders: [], inspector: createDefaultInspector(),
   };
 
   worldCounters.set(state, {

@@ -3,6 +3,7 @@ import { tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, manhattanDistance } from './pathfinding';
+import { tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
 import {
@@ -21,6 +22,18 @@ export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export { completeManualDiagnosis } from './tech';
+export {
+  PARTS_TUNING,
+  PART_TYPES,
+  getEligibleDonorMachines,
+  getPartOrderCost,
+  getPartRefurbCost,
+  getPartSalvageValue,
+  orderPart,
+  recycleBrokenPart,
+  restoreDonorMachine,
+  swapPartFromDonor,
+} from './parts';
 
 export function tickWorld(
   state: SimState,
@@ -51,6 +64,8 @@ export function tickWorld(
   tickPatrons(state, dtSec);
   // Advance Gaming Board inspector scheduling and on-site visit window
   tickInspector(state, dtSec);
+  // Advance pending Parts Cage replenishment orders
+  tickPartOrders(state, dtSec);
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
@@ -110,7 +125,7 @@ export function tickWorld(
   );
   const prevParts = new Map(state.techs.map((t) => [t.id, t.carriedPart]));
   for (const tech of state.techs) {
-    tickTech(tech, dtSec, state);
+    tickTech(tech, dtSec, state, rng);
     if (prevParts.get(tech.id) === null && tech.carriedPart !== null) {
       pushEvent(state, tech.pos.x, tech.pos.y, '+PART', 'warn');
     }

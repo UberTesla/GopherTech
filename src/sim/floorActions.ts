@@ -142,10 +142,18 @@ export function deployStoredMachine(
 }
 
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant') return false;
+  if (tech.role === 'attendant' || tech.role === 'bench_tech') return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
-    .filter((m) => (m.pendingRemoval || m.pendingInstall) && m.assignedTechId === null)
+    .filter((m) => {
+      if (m.assignedTechId !== null) return false;
+      if (m.pendingRemoval || m.pendingInstall) return true;
+      return (
+        m.state === 'PARTS_DONOR' &&
+        m.missingPart !== undefined &&
+        state.partsInventory[m.missingPart].good > 0
+      );
+    })
     .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
 
   for (const m of candidates) {
@@ -155,7 +163,8 @@ export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
     if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
 
     m.assignedTechId = tech.id;
-    tech.floorJob = { machineId: m.id, kind: m.pendingRemoval ? 'remove' : 'install' };
+    const kind = m.pendingRemoval ? 'remove' : m.pendingInstall ? 'install' : 'restore_donor';
+    tech.floorJob = { machineId: m.id, kind };
     tech.path = path;
     tech.actionRemainingSec = 0;
     tech.state = 'WALKING_TO_CABINET';

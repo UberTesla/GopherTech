@@ -196,6 +196,7 @@ export function togglePower(machine: Machine): Machine {
       frustrationSec: 0,
       rebootRemainingSec: 0,
       inspectorCleared: false,
+      missingPart: undefined,
     };
   }
 
@@ -210,6 +211,7 @@ export function togglePower(machine: Machine): Machine {
       frustrationSec: 0,
       rebootRemainingSec: 0,
       inspectorCleared: false,
+      missingPart: undefined,
     };
   }
 
@@ -332,6 +334,7 @@ export function tickMachine(
             faultRollElapsedSec: 0,
             rebootRemainingSec: 0,
             inspectorCleared: false,
+            missingPart: undefined,
           },
           revenueEarned: 0,
           faultTriggered: null,
@@ -357,6 +360,7 @@ export function tickMachine(
     case 'AWAITING_PART':
     case 'AWAITING_INSPECTOR':
     case 'REPAIRING':
+    case 'PARTS_DONOR':
     case 'POWERED_OFF':
       return {
         machine,

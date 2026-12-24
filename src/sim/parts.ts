@@ -1,0 +1,352 @@
+import type { Grid, GridPos, Machine, PartOrder, PartStock, PartType, SimState, SlotTech } from './types';
+import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
+import { emitFloorEvent } from './floorActions';
+import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
+import { findNearestWalkableAdjacent } from './pathfinding';
+import { findEntranceTile } from './patron';
+import {
+  PART_COSTS,
+  TECH_TUNING,
+  advanceAlongPath,
+  clampStat,
+  drainStamina,
+  findNearestTilePath,
+  isAdjacentToPartsCage,
+  isOnBreakRoom,
+} from './techHelpers';
+
+export const PARTS_TUNING = {
+  standardEtaSec: 75,
+  rushEtaSec: 18,
+  rushCostMultiplier: 1.75,
+  salvageRefundRatio: 0.25,
+  refurbFeeRatio: 0.15,
+  baseRefurbSec: 12,
+  tuitionMaxBreakChance: 0.35,
+  tuitionXpBoost: 40,
+  timerEpsilonSec: 1e-9,
+} as const;
+
+export const PART_TYPES: readonly PartType[] = [
+  'PRINTER_PAPER',
+  'BUTTON_PACK',
+  'BILL_VALIDATOR',
+  'TOUCHSCREEN',
+  'POWER_SUPPLY',
+];
+
+export const STARTER_PARTS_STOCK: Readonly<Record<PartType, PartStock>> = {
+  PRINTER_PAPER: { good: 10, broken: 0 },
+  BILL_VALIDATOR: { good: 3, broken: 0 },
+  BUTTON_PACK: { good: 4, broken: 0 },
+  TOUCHSCREEN: { good: 2, broken: 0 },
+  POWER_SUPPLY: { good: 2, broken: 0 },
+};
+
+let orderCounter = 0;
+
+export const isConsumablePart = (partType: PartType): boolean => partType === 'PRINTER_PAPER';
+
+export function createDefaultPartsInventory(): Record<PartType, PartStock> {
+  return {
+    PRINTER_PAPER: { ...STARTER_PARTS_STOCK.PRINTER_PAPER },
+    BILL_VALIDATOR: { ...STARTER_PARTS_STOCK.BILL_VALIDATOR },
+    BUTTON_PACK: { ...STARTER_PARTS_STOCK.BUTTON_PACK },
+    TOUCHSCREEN: { ...STARTER_PARTS_STOCK.TOUCHSCREEN },
+    POWER_SUPPLY: { ...STARTER_PARTS_STOCK.POWER_SUPPLY },
+  };
+}
+
+export function getPartOrderCost(partType: PartType, qty: number, rush: boolean): number {
+  const unit = rush
+    ? Math.round(PART_COSTS[partType] * PARTS_TUNING.rushCostMultiplier)
+    : PART_COSTS[partType];
+  return unit * qty;
+}
+
+export function getPartSalvageValue(partType: PartType): number {
+  return Math.max(1, Math.round(PART_COSTS[partType] * PARTS_TUNING.salvageRefundRatio));
+}
+
+export function getPartRefurbCost(partType: PartType): number {
+  return Math.max(1, Math.round(PART_COSTS[partType] * PARTS_TUNING.refurbFeeRatio));
+}
+
+export function findPartsCageTile(grid: Grid): GridPos {
+  for (let y = 0; y < grid.height; y += 1) {
+    for (let x = 0; x < grid.width; x += 1) {
+      if (grid.tiles[y]?.[x]?.type === 'parts_cage') return { x, y };
+    }
+  }
+  return findEntranceTile(grid);
+}
+
+export function orderPart(
+  state: SimState,
+  partType: PartType,
+  qty = 1,
+  rush = false,
+): PartOrder | null {
+  if (!Number.isInteger(qty) || qty < 1) return null;
+  const cost = getPartOrderCost(partType, qty, rush);
+  if (state.cash < cost) return null;
+
+  state.cash -= cost;
+  orderCounter += 1;
+  const order: PartOrder = {
+    id: `order-${orderCounter}-${Math.round(state.elapsedSec * 10)}`,
+    partType,
+    qty,
+    etaSec: rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec,
+    rush,
+  };
+  state.partOrders.push(order);
+
+  const cage = findPartsCageTile(state.grid);
+  emitFloorEvent(state, cage.x, cage.y, rush ? 'RUSH ORDER' : 'PART ORDERED', 'warn');
+  return order;
+}
+
+export function tickPartOrders(state: SimState, dtSec: number): void {
+  if (dtSec <= 0 || state.partOrders.length === 0) return;
+  const cage = findPartsCageTile(state.grid);
+  const remaining: PartOrder[] = [];
+
+  for (const order of state.partOrders) {
+    order.etaSec = Math.max(0, order.etaSec - dtSec);
+    if (order.etaSec <= PARTS_TUNING.timerEpsilonSec) {
+      state.partsInventory[order.partType].good += order.qty;
+      emitFloorEvent(state, cage.x, cage.y, 'PARTS ARRIVED', 'repair');
+    } else {
+      remaining.push(order);
+    }
+  }
+  state.partOrders = remaining;
+}
+
+export function recycleBrokenPart(state: SimState, partType: PartType, qty = 1): boolean {
+  if (!Number.isInteger(qty) || qty < 1 || isConsumablePart(partType)) return false;
+  const stock = state.partsInventory[partType];
+  if (stock.broken < qty) return false;
+
+  stock.broken -= qty;
+  const credit = getPartSalvageValue(partType) * qty;
+  state.cash += credit;
+  const cage = findPartsCageTile(state.grid);
+  emitFloorEvent(state, cage.x, cage.y, `RECYCLED +$${credit}`, 'cash');
+  return true;
+}
+
+function findNextRefurbCandidate(state: SimState): PartType | null {
+  for (const part of PART_TYPES) {
+    if (isConsumablePart(part)) continue;
+    if (state.partsInventory[part].broken > 0 && state.cash >= getPartRefurbCost(part)) {
+      return part;
+    }
+  }
+  return null;
+}
+
+function startBenchRefurb(tech: SlotTech, state: SimState, part: PartType): boolean {
+  const fee = getPartRefurbCost(part);
+  if (state.partsInventory[part].broken <= 0 || state.cash < fee) return false;
+  state.cash -= fee;
+  state.partsInventory[part].broken -= 1;
+  tech.refurbPart = part;
+  tech.state = 'REPAIRING';
+  tech.path = [];
+  tech.actionRemainingSec = PARTS_TUNING.baseRefurbSec * (1 - clampStat(tech.skill) / 200);
+  return true;
+}
+
+export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): SlotTech {
+  if (dtSec <= 0) return tech;
+
+  switch (tech.state) {
+    case 'IDLE': {
+      if (tech.stamina < TECH_TUNING.lowStaminaThreshold) {
+        const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
+        if (path !== null) {
+          tech.path = path;
+          tech.state = 'RESTING';
+        }
+        return tech;
+      }
+      const part = findNextRefurbCandidate(state);
+      if (part === null) return tech;
+      if (isAdjacentToPartsCage(state.grid, tech.pos)) {
+        startBenchRefurb(tech, state, part);
+      } else {
+        const path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true);
+        if (path !== null) {
+          tech.refurbPart = part;
+          tech.path = path;
+          tech.state = 'WALKING_TO_PARTS';
+        }
+      }
+      return tech;
+    }
+
+    case 'WALKING_TO_PARTS': {
+      if (tech.path.length > 0) {
+        drainStamina(tech, TECH_TUNING.walkStaminaDrainPerSec, dtSec);
+        advanceAlongPath(tech, dtSec);
+      }
+      if (tech.path.length > 0) return tech;
+      if (!isAdjacentToPartsCage(state.grid, tech.pos)) {
+        tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
+        return tech;
+      }
+      const part = tech.refurbPart ?? findNextRefurbCandidate(state);
+      if (!part || !startBenchRefurb(tech, state, part)) {
+        tech.refurbPart = null;
+        tech.state = 'IDLE';
+      }
+      return tech;
+    }
+
+    case 'REPAIRING': {
+      const part = tech.refurbPart;
+      if (!part) {
+        tech.state = 'IDLE';
+        tech.actionRemainingSec = 0;
+        return tech;
+      }
+      drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
+      tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
+      if (tech.actionRemainingSec > PARTS_TUNING.timerEpsilonSec) return tech;
+
+      state.partsInventory[part].good += 1;
+      emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REFURBISHED!', 'repair');
+      tech.refurbPart = null;
+      tech.actionRemainingSec = 0;
+      tech.state = 'IDLE';
+      return tech;
+    }
+
+    case 'RESTING': {
+      if (tech.path.length > 0) {
+        advanceAlongPath(tech, dtSec);
+        return tech;
+      }
+      if (isOnBreakRoom(state.grid, tech.pos)) {
+        tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + TECH_TUNING.staminaRecoverPerSec * dtSec);
+        if (tech.stamina >= TECH_TUNING.restExitStamina) tech.state = 'IDLE';
+      } else {
+        tech.path = findNearestTilePath(state.grid, tech.pos, 'break_room', false) ?? [];
+      }
+      return tech;
+    }
+
+    case 'WALKING_TO_CABINET':
+    case 'DIAGNOSING': {
+      tech.state = 'IDLE';
+      tech.path = [];
+      return tech;
+    }
+  }
+}
+
+export function getEligibleDonorMachines(state: SimState, targetMachineId: string): Machine[] {
+  return state.machines.filter(
+    (m) =>
+      m.id !== targetMachineId &&
+      (m.state === 'IDLE' || m.state === 'IN_USE') &&
+      !m.pendingRemoval &&
+      !m.pendingInstall &&
+      m.assignedTechId === null,
+  );
+}
+
+export function swapPartFromDonor(
+  state: SimState,
+  targetMachineId: string,
+  donorMachineId: string,
+): boolean {
+  if (targetMachineId === donorMachineId) return false;
+  const targetIdx = state.machines.findIndex((m) => m.id === targetMachineId);
+  const donorIdx = state.machines.findIndex((m) => m.id === donorMachineId);
+  if (targetIdx === -1 || donorIdx === -1) return false;
+
+  const target = state.machines[targetIdx];
+  const donor = state.machines[donorIdx];
+  if (target.activeFaultId === null) return false;
+  if (target.state !== 'FAULTED' && target.state !== 'DIAGNOSING' && target.state !== 'AWAITING_PART') {
+    return false;
+  }
+
+  const fault = FAULTS_BY_ID[target.activeFaultId];
+  if (fault.requiredPart === null) return false;
+  if (fault.requiresGamingBoard && !target.inspectorCleared) return false;
+
+  const isDonorEligible =
+    (donor.state === 'IDLE' || donor.state === 'IN_USE') &&
+    !donor.pendingRemoval &&
+    !donor.pendingInstall &&
+    donor.assignedTechId === null;
+  if (!isDonorEligible) return false;
+
+  const ticket = state.tickets.find((t) => t.machineId === target.id && t.status !== 'RESOLVED');
+  if (!ticket) return false;
+
+  const tech =
+    (ticket.assignedTechId !== null
+      ? state.techs.find((t) => t.id === ticket.assignedTechId && t.role !== 'bench_tech')
+      : undefined) ??
+    state.techs.find((t) => t.role !== 'bench_tech' && t.state === 'IDLE' && t.assignedTicketId === null);
+  if (!tech) return false;
+
+  // Strip part from donor cabinet
+  state.machines[donorIdx] = {
+    ...donor,
+    state: 'PARTS_DONOR',
+    missingPart: fault.requiredPart,
+    patronId: null,
+    assignedTechId: null,
+    faultRollElapsedSec: 0,
+    frustrationSec: 0,
+  };
+
+  // Advance target cleanly to REPAIRING
+  let ready: Machine = target;
+  if (ready.state === 'FAULTED') ready = startDiagnosis(ready, tech.id);
+  if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
+  state.machines[targetIdx] = startRepair(ready, tech.id);
+
+  ticket.status = 'ASSIGNED';
+  ticket.assignedTechId = tech.id;
+  ticket.needsEscalation = false;
+
+  const adj = findNearestWalkableAdjacent(state.grid, tech.pos, target.pos);
+  if (adj) tech.pos = { x: adj.x, y: adj.y };
+  tech.assignedTicketId = ticket.id;
+  tech.floorJob = null;
+  tech.carriedPart = null;
+  tech.path = [];
+  tech.state = 'REPAIRING';
+  tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+
+  emitFloorEvent(state, target.pos.x, target.pos.y, 'SWAPTRONICS!', 'warn');
+  return true;
+}
+
+export function restoreDonorMachine(state: SimState, machineId: string): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId && m.state === 'PARTS_DONOR');
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  const part = machine.missingPart;
+  if (!part || state.partsInventory[part].good <= 0) return false;
+
+  state.partsInventory[part].good -= 1;
+  state.machines[idx] = {
+    ...machine,
+    state: 'IDLE',
+    missingPart: undefined,
+    patronId: null,
+    assignedTechId: null,
+    faultRollElapsedSec: 0,
+    frustrationSec: 0,
+  };
+  emitFloorEvent(state, machine.pos.x, machine.pos.y, 'RESTORED', 'repair');
+  return true;
+}

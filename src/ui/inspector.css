@@ -189,6 +189,56 @@
   font-weight: 700;
 }
 
+.hud-inspector-state[data-state='PARTS_DONOR'] {
+  border-color: #f97316;
+  background: #431407;
+  color: #fed7aa;
+}
+
+.hud-inspector-swap,
+.hud-inspector-donor {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid #f97316;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.hud-swap-label,
+.hud-donor-note {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #fed7aa;
+}
+
+.hud-swap-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.hud-donor-select {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: 4px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.hud-swap-btn,
+.hud-restore-btn {
+  border-color: #f97316;
+  color: #ffedd5;
+}
+
 .hud-inspector-meters {
   display: flex;
   flex-direction: column;

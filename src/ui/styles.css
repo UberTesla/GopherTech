@@ -53,10 +53,20 @@
 }
 
 .hud-top-bar,
+.hud-top-actions,
 .hud-ticket-area,
 .hud-bottom-bar,
 .hud-status {
   pointer-events: auto;
+}
+
+.hud-top-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .hud-top-bar {
@@ -325,6 +335,10 @@
 
 .hud-hire-btn[data-role='lead_tech'] {
   border-color: #f59e0b;
+}
+
+.hud-hire-btn[data-role='bench_tech'] {
+  border-color: #06b6d4;
 }
 
 .hud-storage-btn {

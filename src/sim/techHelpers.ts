@@ -12,18 +12,20 @@ export const TECH_TUNING = {
   baseInstallSec: 5, baseRemovalSec: 4, timerEpsilonSec: 1e-9,
 } as const;
 
-export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<FaultId, number>>>> = {
-  attendant: { TITO_PAPER_OUT: 100, TITO_JAM: 100, BILL_VAL_JAM: 100 },
-  green_tech: { DOOR_OPEN_TILT: 100, TITO_JAM: 100, BUTTON_STUCK: 20, TOUCH_DRIFT: 15 },
-  lead_tech: {},
-};
-
 export const ROLE_DEFAULTS: Readonly<
   Record<StaffRole, { skill: number; speed: number; stamina: number; patience: number; wagePerHour: number }>
 > = {
   attendant: { skill: 40, speed: 82, stamina: 100, patience: 70, wagePerHour: 15 },
   green_tech: { skill: 42, speed: 55, stamina: 100, patience: 50, wagePerHour: 24 },
   lead_tech: { skill: 88, speed: 65, stamina: 100, patience: 75, wagePerHour: 45 },
+  bench_tech: { skill: 72, speed: 50, stamina: 100, patience: 65, wagePerHour: 28 },
+};
+
+export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<FaultId, number>>>> = {
+  attendant: { TITO_PAPER_OUT: 100, TITO_JAM: 100, BILL_VAL_JAM: 100 },
+  green_tech: { DOOR_OPEN_TILT: 100, TITO_JAM: 100, BUTTON_STUCK: 20, TOUCH_DRIFT: 15 },
+  lead_tech: {},
+  bench_tech: {},
 };
 
 export const PART_COSTS: Readonly<Record<PartType, number>> = {
@@ -159,6 +161,7 @@ export function createTech(
     assignedTicketId: null, carriedPart: null, path: [], actionRemainingSec: 0,
     wagePerHour: stats.wagePerHour ?? defaults.wagePerHour,
     tipBoostTimer: 0,
+    refurbPart: null,
     knownFaults: { ...DEFAULT_KNOWN_FAULTS[role], ...(stats.knownFaults ?? {}) },
   };
 }

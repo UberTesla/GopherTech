@@ -3,17 +3,25 @@ import {
   BUILD_COSTS,
   COMPLIANCE_TUNING,
   HIRE_COSTS,
+  PARTS_TUNING,
   completeManualDiagnosis,
   createDefaultWorld,
   deployStoredMachine,
+  getPartOrderCost,
+  getPartRefurbCost,
+  getPartSalvageValue,
   getStatsSnapshot,
   hireTech,
   isFaultMastered,
   moveMachine,
+  orderPart,
   placeTile,
+  recycleBrokenPart,
+  restoreDonorMachine,
   scheduleInspector,
   setSpeed,
   storeMachine,
+  swapPartFromDonor,
   tickWorld,
   toggleMachinePower,
 } from './world';
@@ -327,5 +335,133 @@ describe('world loop, economy, and actions', () => {
     expect(state.tickets.find((t) => t.machineId === 'cab-1')?.status).toBe('RESOLVED');
     expect(sawTrained).toBe(true);
     expect(green.knownFaults.BUTTON_STUCK).toBe(Math.min(100, initialXp + 50));
+  });
+
+  it('supports two-bin parts stock, standard/rush orders, and Core Bin recycling', () => {
+    const state = createDefaultWorld();
+    const rng = () => 0.99;
+
+    expect(state.partsInventory.PRINTER_PAPER).toEqual({ good: 10, broken: 0 });
+    expect(state.partsInventory.BILL_VALIDATOR).toEqual({ good: 3, broken: 0 });
+    expect(state.partsInventory.BUTTON_PACK).toEqual({ good: 4, broken: 0 });
+    expect(state.partsInventory.TOUCHSCREEN).toEqual({ good: 2, broken: 0 });
+    expect(state.partsInventory.POWER_SUPPLY).toEqual({ good: 2, broken: 0 });
+
+    const cash0 = state.cash;
+    const rushOrder = orderPart(state, 'POWER_SUPPLY', 1, true);
+    expect(rushOrder).not.toBeNull();
+    expect(state.cash).toBe(cash0 - getPartOrderCost('POWER_SUPPLY', 1, true));
+    expect(state.partOrders.length).toBe(1);
+
+    let sawArrived = false;
+    for (let step = 0; step < Math.ceil((PARTS_TUNING.rushEtaSec + 2) * 10); step += 1) {
+      tickWorld(state, 0.1, rng);
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'PARTS ARRIVED') sawArrived = true;
+      }
+      if (state.partOrders.length === 0) break;
+    }
+    expect(sawArrived).toBe(true);
+    expect(state.partsInventory.POWER_SUPPLY.good).toBe(3);
+
+    // Core Bin recycling credits salvage value and rejects paper/empty stock
+    state.partsInventory.BUTTON_PACK.broken = 2;
+    const cashBeforeRecycle = state.cash;
+    expect(recycleBrokenPart(state, 'PRINTER_PAPER', 1)).toBe(false);
+    expect(recycleBrokenPart(state, 'BUTTON_PACK', 1)).toBe(true);
+    expect(state.partsInventory.BUTTON_PACK.broken).toBe(1);
+    expect(state.cash).toBe(cashBeforeRecycle + getPartSalvageValue('BUTTON_PACK'));
+    expect(state.events.some((ev) => ev.text.startsWith('RECYCLED'))).toBe(true);
+  });
+
+  it('routes replaced hardware into Core Bin and lets a bench_tech refurbish it', () => {
+    const state = createDefaultWorld();
+    const rng = () => 0.99;
+
+    const bench = hireTech(state, 'Pat', 'bench_tech');
+    expect(bench).not.toBeNull();
+    expect(bench!.role).toBe('bench_tech');
+
+    // Place broken PSU in Core Bin and let bench_tech walk to Parts Cage and refurbish it
+    state.partsInventory.POWER_SUPPLY = { good: 0, broken: 1 };
+    const cashBeforeRefurb = state.cash;
+    let sawRefurbished = false;
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, rng);
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'REFURBISHED!') sawRefurbished = true;
+      }
+      if (state.partsInventory.POWER_SUPPLY.good === 1) break;
+    }
+
+    expect(sawRefurbished).toBe(true);
+    expect(state.partsInventory.POWER_SUPPLY).toEqual({ good: 1, broken: 0 });
+    const revenueDuringRefurb = state.machines.reduce((sum, m) => sum + m.totalRevenue, 0);
+    expect(state.cash - revenueDuringRefurb).toBeCloseTo(cashBeforeRefurb - getPartRefurbCost('POWER_SUPPLY'), 5);
+  });
+
+  it('triggers rookie breakage (Tuition Tax) during repair and boosts mastery XP', () => {
+    const state = createDefaultWorld();
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    green.knownFaults.BUTTON_STUCK = 100; // skip escalation stall so we test repair directly
+    state.techs = [green];
+    state.partsInventory.BUTTON_PACK = { good: 2, broken: 0 };
+
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'BUTTON_STUCK');
+    // Set mastery to 40 (below 100) right after diagnosis starts, using RNG=0.01 to trigger breakage
+    let lowMasteryApplied = false;
+    let sawTuitionTax = false;
+    const forceBreakRng = () => 0.01;
+    const safeRng = () => 0.99;
+
+    for (let step = 0; step < 500; step += 1) {
+      const m = state.machines.find((cm) => cm.id === 'cab-1')!;
+      if (!lowMasteryApplied && m.state === 'REPAIRING') {
+        green.knownFaults.BUTTON_STUCK = 40;
+        lowMasteryApplied = true;
+      }
+      tickWorld(state, 0.1, lowMasteryApplied && !sawTuitionTax ? forceBreakRng : safeRng);
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'TUITION TAX!') sawTuitionTax = true;
+      }
+      if (sawTuitionTax) break;
+    }
+
+    expect(sawTuitionTax).toBe(true);
+    expect(green.knownFaults.BUTTON_STUCK).toBe(40 + PARTS_TUNING.tuitionXpBoost);
+    expect(state.partsInventory.BUTTON_PACK.broken).toBeGreaterThanOrEqual(1);
+    expect(state.machines.find((m) => m.id === 'cab-1')?.state).toBe('AWAITING_PART');
+    expect(green.state).toBe('WALKING_TO_PARTS');
+  });
+
+  it('supports Swaptronics donor cannibalization and restoring donor from stock', () => {
+    const state = createDefaultWorld();
+    const rng = () => 0.99;
+    state.partsInventory.BUTTON_PACK = { good: 0, broken: 0 };
+
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'BUTTON_STUCK');
+    // Create open ticket via one tick
+    tickWorld(state, 0.1, rng);
+
+    expect(swapPartFromDonor(state, 'cab-1', 'cab-1')).toBe(false);
+    expect(swapPartFromDonor(state, 'cab-1', 'cab-2')).toBe(true);
+
+    const target = state.machines.find((m) => m.id === 'cab-1')!;
+    const donor = state.machines.find((m) => m.id === 'cab-2')!;
+    expect(target.state).toBe('REPAIRING');
+    expect(donor.state).toBe('PARTS_DONOR');
+    expect(donor.missingPart).toBe('BUTTON_PACK');
+    expect(state.events.some((ev) => ev.text === 'SWAPTRONICS!')).toBe(true);
+
+    // Cannot restore donor while stock is 0; succeeds once stock arrives
+    expect(restoreDonorMachine(state, 'cab-2')).toBe(false);
+    state.partsInventory.BUTTON_PACK.good = 1;
+    expect(restoreDonorMachine(state, 'cab-2')).toBe(true);
+    const restored = state.machines.find((m) => m.id === 'cab-2')!;
+    expect(restored.state).toBe('IDLE');
+    expect(restored.missingPart).toBeUndefined();
+    expect(state.partsInventory.BUTTON_PACK.good).toBe(0);
   });
 });

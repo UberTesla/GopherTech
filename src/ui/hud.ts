@@ -1,4 +1,4 @@
-import type { InspectorVisitType, SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { createCameraControls } from './cameraControls';
@@ -6,6 +6,7 @@ import type { CameraCallbacks } from './cameraControls';
 import { createDiagnosticModal } from './diagnosticModal';
 import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
+import { createPartsPanel } from './partsPanel';
 import { createTicketQueue } from './ticketQueue';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
@@ -20,13 +21,22 @@ export interface HudCallbacks {
   onStoreMachine?: (machineId: string) => boolean;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
+  onOrderPart?: (partType: PartType, qty: number, rush: boolean) => boolean;
+  onRecyclePart?: (partType: PartType, qty: number) => boolean;
+  onSwapFromDonor?: (targetMachineId: string, donorMachineId: string) => boolean;
+  onRestoreDonor?: (machineId: string) => boolean;
   onCloseInspector?: () => void;
   camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
 }
 
 export interface HudController {
-  updateHud: (snapshot: WorldStatsSnapshot, tickets: readonly Ticket[]) => void;
+  updateHud: (
+    snapshot: WorldStatsSnapshot,
+    tickets: readonly Ticket[],
+    partsInventory?: Readonly<Record<PartType, PartStock>>,
+    partOrders?: readonly PartOrder[],
+  ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
   setPlacementMode: (mode: PlacementMode, message?: string) => void;
@@ -141,9 +151,25 @@ export function initHud(
   installRovingTabindexFallback(speedToolbar);
   topBar.append(statsWrap, boardChip, speedToolbar);
 
-  // Collapsible ticket queue panel
+  // Collapsible Parts Cage + Ticket Queue panels
+  const topActions = createEl('div', 'hud-top-actions');
+  const partsPanel = createPartsPanel({
+    onOrderPart: (partType, qty, rush) => {
+      if (callbacks.onOrderPart?.(partType, qty, rush)) {
+        announce(rush ? 'Rush parts order submitted' : 'Standard parts order submitted');
+      } else {
+        announce('Insufficient cash to order part');
+      }
+    },
+    onRecyclePart: (partType, qty) => {
+      if (callbacks.onRecyclePart?.(partType, qty)) {
+        announce('Recycled broken core for salvage credit');
+      }
+    },
+  });
   const ticketQueue = createTicketQueue();
-  topRow.append(topBar, ticketQueue.element);
+  topActions.append(partsPanel.element, ticketQueue.element);
+  topRow.append(topBar, topActions);
 
   let storedCount = 0;
 
@@ -179,6 +205,7 @@ export function initHud(
     { role: 'attendant', label: '+ Attendant' },
     { role: 'green_tech', label: '+ Green Tech' },
     { role: 'lead_tech', label: '+ Lead Tech' },
+    { role: 'bench_tech', label: '+ Bench Tech' },
   ];
   const hireButtons = hireRoles.map(({ role, label }) => {
     const btn = createEl(
@@ -264,6 +291,20 @@ export function initHud(
     onStartManualDiagnosis: (data) => {
       diagnosticModal.open(data);
     },
+    onSwapFromDonor: (targetId, donorId) => {
+      if (callbacks.onSwapFromDonor?.(targetId, donorId)) {
+        announce(`Swaptronics: pulled part from ${donorId.toUpperCase()} for ${targetId.toUpperCase()}`);
+      } else {
+        announce('Swaptronics failed (no free tech or ineligible donor)');
+      }
+    },
+    onRestoreDonor: (machineId) => {
+      if (callbacks.onRestoreDonor?.(machineId)) {
+        announce(`Restored donor cabinet ${machineId.toUpperCase()}`);
+      } else {
+        announce('Cannot restore donor (missing stock)');
+      }
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -321,7 +362,12 @@ export function initHud(
     }
   }
 
-  function updateHud(snapshot: WorldStatsSnapshot, tickets: readonly Ticket[]): void {
+  function updateHud(
+    snapshot: WorldStatsSnapshot,
+    tickets: readonly Ticket[],
+    partsInventory?: Readonly<Record<PartType, PartStock>>,
+    partOrders?: readonly PartOrder[],
+  ): void {
     cashStat.valueEl.textContent = currencyFormatter.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
     activeStat.valueEl.textContent = String(snapshot.activeMachines);
@@ -342,6 +388,7 @@ export function initHud(
           : `Board: ON-SITE ${secs}s`;
     }
 
+    if (partsInventory) partsPanel.update(partsInventory, partOrders ?? []);
     ticketQueue.update(tickets);
   }
 

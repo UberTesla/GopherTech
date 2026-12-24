@@ -1,7 +1,8 @@
 import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, Ticket } from '../sim/types';
+import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, PartStock, PartType, Ticket } from '../sim/types';
+import { PART_LABELS } from './partsPanel';
 
 export interface CabinetInspectorData {
   readonly machine: Machine;
@@ -9,6 +10,8 @@ export interface CabinetInspectorData {
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
   readonly assignedTechName: string | null;
+  readonly partsInventory: Readonly<Record<PartType, PartStock>>;
+  readonly eligibleDonorIds: readonly string[];
 }
 
 export interface InspectorCallbacks {
@@ -18,6 +21,8 @@ export interface InspectorCallbacks {
   onStore: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
   onStartManualDiagnosis: (data: CabinetInspectorData) => void;
+  onSwapFromDonor: (targetMachineId: string, donorMachineId: string) => void;
+  onRestoreDonor: (machineId: string) => void;
   onClose: () => void;
 }
 
@@ -104,6 +109,9 @@ export function createCabinetInspector(
   let canRelocate = false;
   let canScheduleStandard = false;
   let canScheduleEmergency = false;
+  let canRestoreDonor = false;
+  let canSwapDonor = false;
+  let lastDonorSig = '';
 
   const panel = createEl('aside', 'hud-inspector');
   panel.setAttribute('aria-label', 'Cabinet inspector');
@@ -204,6 +212,36 @@ export function createCabinetInspector(
     }
   });
 
+  // Swaptronics donor picker (shown when cabinet needs a part)
+  const swapBox = createEl('div', 'hud-inspector-swap');
+  swapBox.hidden = true;
+  const swapLabel = createEl('label', 'hud-swap-label', 'Swap from donor:');
+  swapLabel.htmlFor = 'hud-donor-select';
+  const swapRow = createEl('div', 'hud-swap-row');
+  const donorSelect = document.createElement('select');
+  donorSelect.id = 'hud-donor-select';
+  donorSelect.className = 'hud-donor-select';
+  const swapBtn = createEl('button', 'hud-btn hud-inspector-btn hud-swap-btn', 'Swap from Donor');
+  swapBtn.type = 'button';
+  swapBtn.addEventListener('click', () => {
+    if (!canSwapDonor || currentMachineId === null || !donorSelect.value) return;
+    callbacks.onSwapFromDonor(currentMachineId, donorSelect.value);
+  });
+  swapRow.append(donorSelect, swapBtn);
+  swapBox.append(swapLabel, swapRow);
+
+  // Parts Donor backfill panel (shown when inspecting a PARTS_DONOR cabinet)
+  const donorBox = createEl('div', 'hud-inspector-donor');
+  donorBox.hidden = true;
+  const donorNote = createEl('p', 'hud-donor-note', '');
+  const restoreBtn = createEl('button', 'hud-btn hud-inspector-btn hud-restore-btn', 'Restore from Stock');
+  restoreBtn.type = 'button';
+  restoreBtn.addEventListener('click', () => {
+    if (!canRestoreDonor || currentMachineId === null) return;
+    callbacks.onRestoreDonor(currentMachineId);
+  });
+  donorBox.append(donorNote, restoreBtn);
+
   // Action buttons
   const actions = createEl('div', 'hud-inspector-actions');
   const priorityBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Priority Dispatch');
@@ -239,7 +277,7 @@ export function createCabinetInspector(
   });
 
   actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
-  panel.append(header, faultBox, diagnoseBtn, complianceBox, meters, actions);
+  panel.append(header, faultBox, diagnoseBtn, swapBox, donorBox, complianceBox, meters, actions);
 
   function update(data: CabinetInspectorData | null): void {
     if (data === null) {
@@ -250,12 +288,16 @@ export function createCabinetInspector(
       canRelocate = false;
       canScheduleStandard = false;
       canScheduleEmergency = false;
+      canRestoreDonor = false;
+      canSwapDonor = false;
       diagnoseBtn.hidden = true;
+      swapBox.hidden = true;
+      donorBox.hidden = true;
       panel.hidden = true;
       return;
     }
 
-    const { machine, fault, ticket, inspector } = data;
+    const { machine, fault, ticket, inspector, partsInventory, eligibleDonorIds } = data;
     lastData = data;
     currentMachineId = machine.id;
     panel.hidden = false;
@@ -300,6 +342,48 @@ export function createCabinetInspector(
     }
 
     diagnoseBtn.hidden = !(ticket?.needsEscalation && machine.state === 'DIAGNOSING' && fault !== null);
+
+    // Swaptronics donor picker
+    const reqPart = fault?.requiredPart ?? null;
+    const showSwap =
+      reqPart !== null &&
+      (machine.state === 'AWAITING_PART' ||
+        ((machine.state === 'FAULTED' || machine.state === 'DIAGNOSING') && partsInventory[reqPart].good === 0)) &&
+      !(fault?.requiresGamingBoard && !machine.inspectorCleared);
+    swapBox.hidden = !showSwap;
+    if (showSwap && reqPart !== null) {
+      swapLabel.textContent = `Swap ${PART_LABELS[reqPart]} from donor:`;
+      const sig = eligibleDonorIds.join(',');
+      if (sig !== lastDonorSig) {
+        lastDonorSig = sig;
+        const prev = donorSelect.value;
+        donorSelect.replaceChildren();
+        for (const id of eligibleDonorIds) {
+          const opt = document.createElement('option');
+          opt.value = id;
+          opt.textContent = id.toUpperCase();
+          donorSelect.append(opt);
+        }
+        if (eligibleDonorIds.includes(prev)) donorSelect.value = prev;
+      }
+      canSwapDonor = eligibleDonorIds.length > 0 && ticket !== null;
+      donorSelect.disabled = !canSwapDonor;
+      swapBtn.setAttribute('aria-disabled', String(!canSwapDonor));
+    } else {
+      canSwapDonor = false;
+    }
+
+    // Parts Donor backfill box
+    const isDonor = machine.state === 'PARTS_DONOR';
+    donorBox.hidden = !isDonor;
+    if (isDonor && machine.missingPart !== undefined) {
+      const goodStock = partsInventory[machine.missingPart].good;
+      donorNote.textContent = `Missing: ${PART_LABELS[machine.missingPart]} (${goodStock} in stock)`;
+      canRestoreDonor = goodStock > 0;
+      restoreBtn.setAttribute('aria-disabled', String(!canRestoreDonor));
+    } else {
+      canRestoreDonor = false;
+    }
 
     const wearPct = Math.max(0, Math.min(100, Math.round(machine.wear)));
     wearVal.textContent = `${wearPct}%`;
