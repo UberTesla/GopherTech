@@ -79,7 +79,6 @@ export const hud = initHud({
   onStoreMachine: (machineId) => {
     const stored = storeMachine(gameScene.getSimState(), machineId);
     if (stored) {
-      gameScene.clearSelection();
       gameScene.notifyHud();
     }
     return stored;

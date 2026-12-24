@@ -256,9 +256,9 @@ export function initHud(
     onMove: (machineId) => callbacks.onMoveMachine?.(machineId),
     onStore: (machineId) => {
       if (callbacks.onStoreMachine?.(machineId)) {
-        announce(`Stored ${machineId}`);
+        announce(`Queued ${machineId.toUpperCase()} for removal`);
       } else {
-        announce(`Cannot store ${machineId} right now`);
+        announce(`Cannot queue ${machineId.toUpperCase()} for removal right now`);
       }
     },
     onClose: () => callbacks.onCloseInspector?.(),

@@ -176,6 +176,12 @@ export function drawCabinet(
   const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
   const k = RENDER_CONFIG.cabinetInset;
 
+  if (machine.pendingRemoval) {
+    g.lineStyle(2.5, flashBright ? 0xf59e0b : 0x78350f, 1);
+    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96);
+    g.strokePath();
+  }
+
   if (isSelected) {
     g.lineStyle(3, RENDER_CONFIG.selectionAccentColor, 1);
     diamondPath(g, sx, sy, hw * 0.98, hh * 0.98);
@@ -199,9 +205,11 @@ export function drawCabinet(
   // Light tower beacon
   const by = sy - h - Math.max(2, 4 * scale);
   const br = Math.max(2.5, 4.5 * scale);
-  const lit = machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright);
-  const bColor = lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b;
-  if (lit && machine.state !== 'IDLE') {
+  const lit = Boolean(machine.pendingRemoval) || (machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright));
+  const bColor = machine.pendingRemoval
+    ? (flashBright ? 0xf59e0b : 0x78350f)
+    : (lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b);
+  if (lit && (machine.state !== 'IDLE' || machine.pendingRemoval)) {
     g.fillStyle(bColor, isFaulted ? 0.42 : 0.28);
     g.fillCircle(sx, by, br * 1.9);
   }

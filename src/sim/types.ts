@@ -97,6 +97,7 @@ export interface Machine {
   frustrationSec: number;
   rebootRemainingSec: number;
   totalRevenue: number;
+  pendingRemoval?: boolean;
 }
 
 export interface SlotTech {
@@ -115,6 +116,7 @@ export interface SlotTech {
   actionRemainingSec: number;
   wagePerHour: number;
   tipBoostTimer?: number;
+  removalMachineId?: string | null;
 }
 
 export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';

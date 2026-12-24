@@ -11,6 +11,7 @@ import {
   setSpeed,
   storeMachine,
   tickWorld,
+  toggleMachinePower,
 } from './world';
 import { triggerFault } from './machine';
 import { isWalkableTile } from './pathfinding';
@@ -143,10 +144,24 @@ describe('world loop, economy, and actions', () => {
     expect(moveMachine(state, 'cab-2', 1, 0)).toBe(false);
     expect(storeMachine(state, 'cab-2')).toBe(false);
 
-    // Store cab-1 and redeploy it for free at (2, 0)
+    // Queue cab-1 for removal: goes out of service immediately, tech removes it later
+    const rng = createSeededRng(12);
     expect(storeMachine(state, 'cab-1')).toBe(true);
+    const queued = state.machines.find((m) => m.id === 'cab-1');
+    expect(queued).toBeDefined();
+    expect(queued!.state).toBe('POWERED_OFF');
+    expect(queued!.pendingRemoval).toBe(true);
+    expect(getStatsSnapshot(state).storedMachines).toBe(0);
+    expect(toggleMachinePower(state, 'cab-1')).toBe(false);
+
+    for (let step = 0; step < 200; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (getStatsSnapshot(state).storedMachines === 1) break;
+    }
+
     expect(state.grid.tiles[0][0].type).toBe('floor');
     expect(getStatsSnapshot(state).storedMachines).toBe(1);
+    expect(state.machines.find((m) => m.id === 'cab-1')).toBeUndefined();
 
     expect(deployStoredMachine(state, 'cab-1', 2, 0)).toBe(true);
     expect(state.cash).toBe(cashBefore);

@@ -4,7 +4,7 @@ import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
-export { deployStoredMachine, moveMachine, storeMachine } from './floorActions';
+export { completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
 
@@ -345,6 +345,7 @@ export function toggleMachinePower(state: SimState, machineId: string): boolean 
   if (machineIndex === -1) return false;
 
   const machine = state.machines[machineIndex];
+  if (machine.pendingRemoval) return false;
   const hasAssignedTech =
     machine.assignedTechId !== null ||
     state.tickets.some((t) => t.machineId === machineId && t.status === 'ASSIGNED');
