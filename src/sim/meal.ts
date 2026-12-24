@@ -45,10 +45,34 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
   };
 }
 
-export function getStaffInitials(name: string, role?: MealRole): string {
+export type MealInkClass = 'meal-ink-tech' | 'meal-ink-attendant' | 'meal-ink-gaming';
+
+export function getMealInkClass(
+  entry: Pick<MealEntry, 'authorRole' | 'role' | 'initials'>,
+): MealInkClass {
+  const effectiveRole = entry.authorRole ?? entry.role;
+  if (effectiveRole === 'inspector' || entry.initials === 'GB') return 'meal-ink-gaming';
+  if (effectiveRole === 'attendant') return 'meal-ink-attendant';
+  return 'meal-ink-tech';
+}
+
+export function getStaffInitials(
+  input: string | Pick<SlotTech, 'name' | 'firstName' | 'lastName' | 'role'>,
+  role?: MealRole,
+): string {
+  if (typeof input !== 'string') {
+    if (input.role === 'inspector') return 'GB';
+    if (input.role === 'player') return 'OP';
+    const first = input.firstName?.trim().replace(/[^a-zA-Z0-9]/g, '') ?? '';
+    const last = input.lastName?.trim().replace(/[^a-zA-Z0-9]/g, '') ?? '';
+    if (first.length > 0 && last.length > 0) {
+      return `${first[0]}${last[0]}`.toUpperCase();
+    }
+    return getStaffInitials(input.name, input.role);
+  }
   if (role === 'inspector') return 'GB';
   if (role === 'player') return 'OP';
-  const cleaned = name.trim().replace(/[^a-zA-Z0-9\s]/g, '');
+  const cleaned = input.trim().replace(/[^a-zA-Z0-9\s]/g, '');
   if (cleaned.length === 0) return '??';
   const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
@@ -60,7 +84,10 @@ export function getStaffInitials(name: string, role?: MealRole): string {
 
 export function appendMealEntry(machine: Machine, entry: MealEntry): void {
   if (!Array.isArray(machine.mealLog)) machine.mealLog = [];
-  machine.mealLog.push(entry);
+  machine.mealLog.push({
+    ...entry,
+    authorRole: entry.authorRole ?? entry.role,
+  });
   if (machine.mealLog.length > MEAL_TUNING.maxLogEntries) {
     machine.mealLog.splice(0, machine.mealLog.length - MEAL_TUNING.maxLogEntries);
   }
@@ -94,14 +121,24 @@ export function checkAndFlagRepeatIssue(
   if (!hasPattern) return false;
 
   const mastery = Math.max(0, Math.min(100, tech.knownFaults[faultId] ?? 0));
-  const spotChance =
+  const tierBonus =
+    tech.role === 'green_tech'
+      ? tech.techTier === 'II'
+        ? 0.35
+        : tech.techTier === 'I'
+          ? 0.15
+          : 0
+      : 0;
+  const spotChance = Math.min(
+    0.95,
     tech.role === 'lead_tech'
       ? MEAL_TUNING.leadSpotChance
       : tech.role === 'green_tech'
-        ? MEAL_TUNING.greenBaseSpotChance + (mastery / 100) * MEAL_TUNING.greenMasterySpotBonus
+        ? MEAL_TUNING.greenBaseSpotChance + (mastery / 100) * MEAL_TUNING.greenMasterySpotBonus + tierBonus
         : tech.role === 'bench_tech'
           ? MEAL_TUNING.benchSpotChance
-          : MEAL_TUNING.attendantSpotChance;
+          : MEAL_TUNING.attendantSpotChance,
+  );
 
   if (rng() >= spotChance) return false;
 
@@ -112,7 +149,7 @@ export function checkAndFlagRepeatIssue(
   };
   appendMealEntry(machine, {
     timestampSec: elapsedSec,
-    initials: getStaffInitials(tech.name, tech.role),
+    initials: getStaffInitials(tech),
     role: tech.role,
     reason: 'ROOT_CAUSE',
     faultId,

@@ -125,6 +125,27 @@
   color: #67e8f9;
 }
 
+.hud-staff-loyal {
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--hud-ok);
+  color: #bbf7d0;
+  font-size: 0.54rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-staff-promo-row {
+  display: flex;
+  gap: 5px;
+}
+
+.hud-staff-promo-btn {
+  flex: 1 1 0;
+  border-color: var(--hud-ok);
+  color: #dcfce7;
+}
+
 .hud-staff-wage {
   font-size: 0.72rem;
   font-weight: 700;

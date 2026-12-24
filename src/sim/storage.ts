@@ -1,6 +1,7 @@
 import type { PartStock, SimState } from './types';
 import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
+import { ensureTechHierarchyFields } from './progression';
 
 export const SAVE_KEY = 'slot-tech-sim-save';
 export const SAVE_VERSION = 1;
@@ -126,6 +127,7 @@ export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimS
       ...parsed.state,
       machines: parsed.state.machines.map(ensureMachineMealAndMetrics),
       storedMachines: parsed.state.storedMachines.map(ensureMachineMealAndMetrics),
+      techs: parsed.state.techs.map(ensureTechHierarchyFields),
       events: [],
     };
   } catch {

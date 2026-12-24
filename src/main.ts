@@ -30,6 +30,7 @@ import {
   placeStoredCage,
   placeTile,
   prioritizeTicket,
+  promoteStaff,
   recallTechToFloor,
   recycleBrokenPart,
   restoreDonorMachine,
@@ -112,6 +113,11 @@ export const hud = initHud({
   },
   onRecallTech: (techId) => {
     const ok = recallTechToFloor(gameScene.getSimState(), techId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onPromoteStaff: (techId, targetRole) => {
+    const ok = promoteStaff(gameScene.getSimState(), techId, targetRole);
     if (ok) gameScene.notifyHud();
     return ok;
   },

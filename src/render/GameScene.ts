@@ -3,7 +3,15 @@ import { playEventSfx } from '../audio/sfx';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
+import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
+import {
+  getPromotionEligibility,
+  getStaffFullName,
+  getStaffRoleBadge,
+  getStaffRoleLabel,
+} from '../sim/progression';
+import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type {
   FaultDef,
@@ -16,6 +24,7 @@ import type {
   PatronState,
   SimState,
   StaffRole,
+  StaffRoleBadge,
   TechOverride,
   TechState,
   Ticket,
@@ -111,13 +120,6 @@ export type TileClickHandler = (pos: GridPos) => void;
 export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
 export type HoverChangeHandler = (hover: CanvasHoverSnapshot | null) => void;
 
-const HOVER_ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
-  attendant: 'Attendant',
-  green_tech: 'Green Tech',
-  lead_tech: 'Lead Tech',
-  bench_tech: 'Bench Tech',
-};
-
 export type SelectedEntityRef =
   | { readonly kind: 'tech'; readonly id: string }
   | { readonly kind: 'patron'; readonly id: string }
@@ -129,7 +131,13 @@ export type EntityInspectionSnapshot =
       readonly kind: 'tech';
       readonly id: string;
       readonly name: string;
+      readonly fullName: string;
+      readonly initials: string;
       readonly role: StaffRole;
+      readonly roleBadge: StaffRoleBadge;
+      readonly roleLabel: string;
+      readonly promotedFromWithin: boolean;
+      readonly promotion: PromotionEligibility;
       readonly state: TechState;
       readonly stamina: number;
       readonly carriedPart: PartType | null;
@@ -598,7 +606,7 @@ export class GameScene extends Phaser.Scene {
     if (hitTech) {
       this.hoveredTile = { x: Math.round(hitTech.pos.x), y: Math.round(hitTech.pos.y) };
       this.onHoverChange?.({
-        title: `${hitTech.name} (${HOVER_ROLE_LABELS[hitTech.role]})`,
+        title: `${getStaffFullName(hitTech)} (${getStaffRoleBadge(hitTech)})`,
         detail: `${hitTech.state.replaceAll('_', ' ')} · ${Math.round(hitTech.stamina)}% stamina`,
         clientX,
         clientY,
@@ -892,7 +900,13 @@ export class GameScene extends Phaser.Scene {
         kind: 'tech',
         id: tech.id,
         name: tech.name,
+        fullName: getStaffFullName(tech),
+        initials: getStaffInitials(tech),
         role: tech.role,
+        roleBadge: getStaffRoleBadge(tech),
+        roleLabel: getStaffRoleLabel(tech),
+        promotedFromWithin: Boolean(tech.promotedFromWithin),
+        promotion: getPromotionEligibility(tech),
         state: tech.state,
         stamina: tech.stamina,
         carriedPart: tech.carriedPart,

@@ -32,7 +32,23 @@ export const PART_COSTS: Readonly<Record<PartType, number>> = {
   PRINTER_PAPER: 15, BUTTON_PACK: 60, BILL_VALIDATOR: 250, TOUCHSCREEN: 320, POWER_SUPPLY: 280,
 };
 
-export type TechStatsInput = Partial<Pick<SlotTech, 'skill' | 'speed' | 'stamina' | 'patience' | 'wagePerHour' | 'knownFaults'>>;
+export type TechStatsInput = Partial<
+  Pick<
+    SlotTech,
+    | 'skill'
+    | 'speed'
+    | 'stamina'
+    | 'patience'
+    | 'wagePerHour'
+    | 'knownFaults'
+    | 'techTier'
+    | 'firstName'
+    | 'lastName'
+    | 'serviceCallsCompleted'
+    | 'partBreakCount'
+    | 'promotedFromWithin'
+  >
+>;
 
 export function grantFaultMastery(tech: SlotTech, faultId: FaultId, xp: number): number {
   const next = Math.max(0, Math.min(TECH_TUNING.maxMastery, (tech.knownFaults[faultId] ?? 0) + xp));
@@ -153,15 +169,28 @@ export function createTech(
 ): SlotTech {
   const defaults = ROLE_DEFAULTS[role];
   return {
-    id, name, role, pos: { x, y }, state: 'IDLE',
+    id,
+    name,
+    ...(stats.firstName !== undefined ? { firstName: stats.firstName } : {}),
+    ...(stats.lastName !== undefined ? { lastName: stats.lastName } : {}),
+    role,
+    ...(role === 'green_tech' ? { techTier: stats.techTier ?? '0' } : stats.techTier ? { techTier: stats.techTier } : {}),
+    pos: { x, y },
+    state: 'IDLE',
     skill: clampStat(stats.skill ?? defaults.skill),
     speed: clampStat(stats.speed ?? defaults.speed),
     stamina: clampStat(stats.stamina ?? defaults.stamina),
     patience: clampStat(stats.patience ?? defaults.patience),
-    assignedTicketId: null, carriedPart: null, path: [], actionRemainingSec: 0,
+    assignedTicketId: null,
+    carriedPart: null,
+    path: [],
+    actionRemainingSec: 0,
     wagePerHour: stats.wagePerHour ?? defaults.wagePerHour,
     tipBoostTimer: 0,
     refurbPart: null,
+    ...(stats.serviceCallsCompleted !== undefined ? { serviceCallsCompleted: stats.serviceCallsCompleted } : {}),
+    ...(stats.partBreakCount !== undefined ? { partBreakCount: stats.partBreakCount } : {}),
+    ...(stats.promotedFromWithin !== undefined ? { promotedFromWithin: stats.promotedFromWithin } : {}),
     knownFaults: { ...DEFAULT_KNOWN_FAULTS[role], ...(stats.knownFaults ?? {}) },
   };
 }

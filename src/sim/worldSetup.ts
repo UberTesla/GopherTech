@@ -133,9 +133,9 @@ export function createDefaultWorld(): SimState {
   });
 
   const techs: SlotTech[] = [
-    createTech('tech-1', 'Mia', 6, 10, 'attendant'),
-    createTech('tech-2', 'Alex', 2, 4, 'green_tech'),
-    createTech('tech-3', 'Morgan', 10, 4, 'lead_tech'),
+    createTech('tech-1', 'Mia', 6, 10, 'attendant', { firstName: 'Mia', lastName: 'Reyes' }),
+    createTech('tech-2', 'Alex', 2, 4, 'green_tech', { techTier: '0', firstName: 'Alex', lastName: 'Lin' }),
+    createTech('tech-3', 'Morgan', 10, 4, 'lead_tech', { firstName: 'Morgan', lastName: 'Vance' }),
   ];
 
   const partsInventory = createDefaultPartsInventory();

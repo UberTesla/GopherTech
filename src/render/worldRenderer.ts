@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getRebootTime } from '../sim/faults';
+import { getStaffInitials } from '../sim/meal';
 import { PARTS_TUNING } from '../sim/parts';
 import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
@@ -294,17 +295,17 @@ export class WorldRenderer {
             techRingR, item.tech.actionRemainingSec / total, techRingColor,
           );
         }
-        const initial = item.tech.name.charAt(0).toUpperCase();
+        const initials = getStaffInitials(item.tech);
         const color = RENDER_CONFIG.roleLabelColors[item.tech.role];
         let label = this.techLabels.get(item.tech.id);
         if (!label) {
-          label = this.scene.add.text(sx, labelY, initial, {
+          label = this.scene.add.text(sx, labelY, initials, {
             fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
             color, backgroundColor: 'rgba(15, 23, 42, 0.85)', padding: { x: 3, y: 1 },
           }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(40);
           this.techLabels.set(item.tech.id, label);
         } else {
-          label.setText(initial).setFontSize(`${fontSize}px`).setColor(color).setPosition(sx, labelY);
+          label.setText(initials).setFontSize(`${fontSize}px`).setColor(color).setPosition(sx, labelY);
         }
       }
     }

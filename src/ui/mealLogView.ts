@@ -1,3 +1,4 @@
+import { getMealInkClass } from '../sim/meal';
 import type { MealEntry } from '../sim/types';
 
 export interface MealLogViewController {
@@ -32,7 +33,7 @@ export function createMealLogView(): MealLogViewController {
 
   function update(entries: readonly MealEntry[]): void {
     const sig = entries
-      .map((e) => `${Math.floor(e.timestampSec)}:${e.initials}:${e.reason}:${e.missedSignOff ? 1 : 0}`)
+      .map((e) => `${Math.floor(e.timestampSec)}:${e.initials}:${e.authorRole ?? e.role}:${e.reason}:${e.missedSignOff ? 1 : 0}`)
       .join('|');
     if (sig === lastSig) return;
     lastSig = sig;
@@ -45,10 +46,11 @@ export function createMealLogView(): MealLogViewController {
 
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const e = entries[i];
-      const item = createEl('li', 'hud-meal-item');
+      const inkClass = getMealInkClass(e);
+      const item = createEl('li', `hud-meal-item ${inkClass}`);
       if (e.reason === 'ROOT_CAUSE') item.dataset.kind = 'root_cause';
       else if (e.missedSignOff) item.dataset.kind = 'unsigned';
-      else if (e.role === 'inspector') item.dataset.kind = 'inspector';
+      else if ((e.authorRole ?? e.role) === 'inspector' || e.initials === 'GB') item.dataset.kind = 'inspector';
 
       const head = createEl('div', 'hud-meal-head');
       head.append(

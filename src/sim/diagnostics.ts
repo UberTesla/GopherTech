@@ -309,11 +309,12 @@ export function completeDiagnosticRepair(
     : DIAGNOSTIC_TUNING.blindRepairXp;
   if (tech) {
     grantFaultMastery(tech, fault.id, xpGranted);
+    tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
   }
 
   appendMealEntry(updatedMachine, {
     timestampSec: state.elapsedSec,
-    initials: tech ? getStaffInitials(tech.name, tech.role) : 'OP',
+    initials: tech ? getStaffInitials(tech) : 'OP',
     role: tech?.role ?? 'player',
     reason: 'DIAG_REPAIR',
     faultId: fault.id,

@@ -39,6 +39,7 @@ export interface HudCallbacks {
   onSendToRest?: (techId: string) => boolean;
   onCancelOverride?: (techId: string) => boolean;
   onRecallTech?: (techId: string) => boolean;
+  onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => boolean;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
@@ -233,6 +234,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onFocusTech: (id) => { drawers.closeAll(); callbacks.onFocusTech?.(id); },
     onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
     onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
+    onPromoteStaff: (id, branch) => {
+      if (callbacks.onPromoteStaff?.(id, branch)) announce('Staff member promoted from within!');
+      else announce('Promotion requirements not met yet');
+    },
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -274,7 +279,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const staffDrawer = drawers.createDrawer('hud-drawer-staff', 'Staff');
   const hireGrid = createEl('div', 'hud-drawer-grid');
   const hireRoles: readonly { role: StaffRole; label: string }[] = [
-    { role: 'attendant', label: '+ Attendant' }, { role: 'green_tech', label: '+ Green Tech' },
+    { role: 'attendant', label: '+ Attendant' }, { role: 'green_tech', label: '+ Tech 0' },
     { role: 'lead_tech', label: '+ Lead Tech' }, { role: 'bench_tech', label: '+ Bench Tech' },
   ];
   for (const { role, label } of hireRoles) {
@@ -352,6 +357,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
     onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
     onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
+    onPromoteStaff: (id, branch) => {
+      if (callbacks.onPromoteStaff?.(id, branch)) announce('Staff member promoted from within!');
+      else announce('Promotion requirements not met yet');
+    },
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),

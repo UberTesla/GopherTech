@@ -1,14 +1,14 @@
 import './entityCard.css';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import { getStaffInitials } from '../sim/meal';
-import type { GridPos, InspectorVisitType, StaffRole } from '../sim/types';
+import type { GridPos, InspectorVisitType } from '../sim/types';
 import { createTimerRing } from './timerRing';
 
 export interface EntityCardCallbacks {
   onSendToRest: (techId: string) => void;
   onRecallTech: (techId: string) => void;
   onCancelOverride: (techId: string) => void;
+  onPromoteStaff: (techId: string, targetRole?: 'lead' | 'bench') => void;
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
@@ -22,13 +22,6 @@ export interface EntityCardController {
   readonly element: HTMLElement;
   update: (entity: EntityInspectionSnapshot | null) => void;
 }
-
-const ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
-  attendant: 'Attendant',
-  green_tech: 'Green Tech',
-  lead_tech: 'Lead Tech',
-  bench_tech: 'Bench Tech',
-};
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -45,6 +38,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   let currentTechId: string | null = null;
   let currentTechResting = false;
   let currentTechMachineId: string | null = null;
+  let currentPromoPrimary = false;
+  let currentPromoBench = false;
+  let currentPromoBranch = false;
   let currentPatronMachineId: string | null = null;
   let currentInspMachineId: string | null = null;
   let currentCagePos: GridPos | null = null;
@@ -84,13 +80,25 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techStaminaWrap.append(techStaminaHead, techStaminaBar);
 
   const techActions = createEl('div', 'hud-entity-actions');
+  const techPromoteBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Promote');
+  const techPromoteBenchBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', '→ Bench');
   const techRestBtn = createEl('button', 'hud-btn hud-entity-btn', 'Rest');
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
-  techRestBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.hidden = true;
+  techPromoteBenchBtn.hidden = true;
   techAutoBtn.hidden = true;
   techCabBtn.hidden = true;
+  techPromoteBtn.addEventListener('click', () => {
+    if (!currentTechId || !currentPromoPrimary) return;
+    callbacks.onPromoteStaff(currentTechId, currentPromoBranch ? 'lead' : undefined);
+  });
+  techPromoteBenchBtn.addEventListener('click', () => {
+    if (!currentTechId || !currentPromoBench) return;
+    callbacks.onPromoteStaff(currentTechId, 'bench');
+  });
   techRestBtn.addEventListener('click', () => {
     if (!currentTechId) return;
     if (currentTechResting) callbacks.onRecallTech(currentTechId);
@@ -103,7 +111,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
   });
-  techActions.append(techRestBtn, techAutoBtn, techCabBtn, techRosterBtn);
+  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techAutoBtn, techCabBtn, techRosterBtn);
   techPane.append(techTaskEl, techOverrideEl, techStaminaWrap, techActions);
 
   // --- Guest / Patron Pane ---
@@ -196,9 +204,41 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       currentTechId = entity.id;
       currentTechResting = entity.state === 'RESTING';
       currentTechMachineId = entity.currentMachineId;
-      titleEl.textContent = `${entity.name} (${getStaffInitials(entity.name, entity.role)})`;
-      badgeEl.textContent = ROLE_LABELS[entity.role];
+      titleEl.textContent = `${entity.fullName} (${entity.initials})`;
+      badgeEl.textContent = entity.roleBadge;
       badgeEl.dataset.tone = entity.role;
+      badgeEl.dataset.tooltip = entity.roleLabel;
+
+      const promo = entity.promotion;
+      currentPromoBranch = promo.requiresBranchChoice;
+      techPromoteBtn.hidden = promo.nextLabel === null;
+      if (promo.nextLabel !== null) {
+        if (promo.requiresBranchChoice) {
+          currentPromoPrimary = promo.leadEligible;
+          currentPromoBench = promo.benchEligible;
+          techPromoteBtn.textContent = '→ Lead';
+          techPromoteBtn.setAttribute('aria-disabled', String(!promo.leadEligible));
+          if (promo.leadReason) techPromoteBtn.dataset.tooltip = promo.leadReason;
+          else delete techPromoteBtn.dataset.tooltip;
+
+          techPromoteBenchBtn.hidden = false;
+          techPromoteBenchBtn.setAttribute('aria-disabled', String(!promo.benchEligible));
+          if (promo.benchReason) techPromoteBenchBtn.dataset.tooltip = promo.benchReason;
+          else delete techPromoteBenchBtn.dataset.tooltip;
+        } else {
+          currentPromoPrimary = promo.eligible;
+          currentPromoBench = false;
+          techPromoteBtn.textContent = `Promote → ${promo.nextLabel}`;
+          techPromoteBtn.setAttribute('aria-disabled', String(!promo.eligible));
+          if (promo.reason) techPromoteBtn.dataset.tooltip = promo.reason;
+          else delete techPromoteBtn.dataset.tooltip;
+          techPromoteBenchBtn.hidden = true;
+        }
+      } else {
+        currentPromoPrimary = false;
+        currentPromoBench = false;
+        techPromoteBenchBtn.hidden = true;
+      }
 
       const taskBase = entity.tipBoostTimer > 0 ? 'TIP BOOST!' : entity.state.replaceAll('_', ' ');
       const machinePart = entity.currentMachineId ? ` · ${entity.currentMachineId.toUpperCase()}` : '';

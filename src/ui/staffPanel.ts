@@ -13,6 +13,7 @@ export interface StaffPanelCallbacks {
   onFocusTech: (techId: string) => void;
   onCancelOverride?: (techId: string) => void;
   onRecallTech?: (techId: string) => void;
+  onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => void;
 }
 
 export interface StaffPanelController {
@@ -65,6 +66,9 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 
 interface StaffRowRefs {
   row: HTMLLIElement;
+  nameEl: HTMLSpanElement;
+  roleEl: HTMLSpanElement;
+  loyalEl: HTMLSpanElement;
   stateEl: HTMLSpanElement;
   tipRing: TimerRingController;
   overrideRow: HTMLDivElement;
@@ -75,12 +79,18 @@ interface StaffRowRefs {
   wageEl: HTMLSpanElement;
   summaryEl: HTMLElement;
   pills: Map<FaultId, HTMLSpanElement>;
+  promoRow: HTMLDivElement;
+  promoteBtn: HTMLButtonElement;
+  promoteBenchBtn: HTMLButtonElement;
   restBtn: HTMLButtonElement;
   fireBtn: HTMLButtonElement;
   fireArmed: boolean;
   fireTimer: number | undefined;
   currentState: TechState;
   canFire: boolean;
+  canPromotePrimary: boolean;
+  canPromoteBench: boolean;
+  isBranchChoice: boolean;
 }
 
 export function createStaffPanel(
@@ -138,11 +148,14 @@ export function createStaffPanel(
     const head = createEl('div', 'hud-staff-head');
     const focusBtn = createEl('button', 'hud-staff-focus');
     focusBtn.type = 'button';
-    focusBtn.title = `Locate ${member.name} on floor`;
-    const nameEl = createEl('span', 'hud-staff-name', member.name);
-    const roleEl = createEl('span', 'hud-staff-role', ROLE_LABELS[member.role]);
+    focusBtn.title = `Locate ${member.fullName} on floor`;
+    const nameEl = createEl('span', 'hud-staff-name', member.fullName);
+    const roleEl = createEl('span', 'hud-staff-role', member.roleBadge);
     roleEl.dataset.role = member.role;
-    focusBtn.append(nameEl, roleEl);
+    roleEl.dataset.badge = member.roleBadge;
+    const loyalEl = createEl('span', 'hud-staff-loyal', 'LOYAL');
+    loyalEl.hidden = !member.promotedFromWithin;
+    focusBtn.append(nameEl, roleEl, loyalEl);
     focusBtn.addEventListener('click', () => callbacks.onFocusTech(member.id));
 
     const wageEl = createEl('span', 'hud-staff-wage', `$${member.wage}/cyc`);
@@ -183,6 +196,13 @@ export function createStaffPanel(
     autoBtn.addEventListener('click', () => callbacks.onCancelOverride?.(member.id));
     overrideRow.append(overrideBadge, autoBtn);
 
+    const promoRow = createEl('div', 'hud-staff-promo-row');
+    const promoteBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-promo-btn', 'Promote');
+    const promoteBenchBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-promo-btn', '→ Bench');
+    promoteBtn.type = promoteBenchBtn.type = 'button';
+    promoteBenchBtn.hidden = true;
+    promoRow.append(promoteBtn, promoteBenchBtn);
+
     const actions = createEl('div', 'hud-staff-actions');
     const restBtn = createEl('button', 'hud-btn hud-staff-btn', 'Rest');
     restBtn.type = 'button';
@@ -190,9 +210,19 @@ export function createStaffPanel(
     fireBtn.type = 'button';
 
     const ref: StaffRowRefs = {
-      row, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
+      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, promoRow, promoteBtn, promoteBenchBtn, restBtn, fireBtn,
       fireArmed: false, fireTimer: undefined, currentState: member.state, canFire: true,
+      canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
     };
+
+    promoteBtn.addEventListener('click', () => {
+      if (!ref.canPromotePrimary) return;
+      callbacks.onPromoteStaff?.(member.id, ref.isBranchChoice ? 'lead' : undefined);
+    });
+    promoteBenchBtn.addEventListener('click', () => {
+      if (!ref.canPromoteBench) return;
+      callbacks.onPromoteStaff?.(member.id, 'bench');
+    });
 
     restBtn.addEventListener('click', () => {
       if (ref.currentState === 'RESTING') {
@@ -215,7 +245,7 @@ export function createStaffPanel(
     });
 
     actions.append(restBtn, fireBtn);
-    row.append(head, statusLine, overrideRow, details, actions);
+    row.append(head, statusLine, overrideRow, promoRow, details, actions);
     return ref;
   }
 
@@ -241,7 +271,40 @@ export function createStaffPanel(
 
       ref.currentState = member.state;
       ref.canFire = canFireAny;
+      ref.nameEl.textContent = member.fullName;
+      ref.roleEl.textContent = member.roleBadge;
+      ref.roleEl.dataset.role = member.role;
+      ref.roleEl.dataset.badge = member.roleBadge;
+      ref.roleEl.dataset.tooltip = `${ROLE_LABELS[member.role]} (${member.initials})`;
+      ref.loyalEl.hidden = !member.promotedFromWithin;
       ref.wageEl.textContent = `$${member.wage}/cyc`;
+
+      const promo = member.promotion;
+      ref.promoRow.hidden = promo.nextLabel === null;
+      ref.isBranchChoice = promo.requiresBranchChoice;
+      if (promo.nextLabel !== null) {
+        if (promo.requiresBranchChoice) {
+          ref.canPromotePrimary = promo.leadEligible;
+          ref.canPromoteBench = promo.benchEligible;
+          ref.promoteBtn.textContent = '→ Lead';
+          ref.promoteBtn.setAttribute('aria-disabled', String(!promo.leadEligible));
+          if (promo.leadReason) ref.promoteBtn.dataset.tooltip = promo.leadReason;
+          else delete ref.promoteBtn.dataset.tooltip;
+
+          ref.promoteBenchBtn.hidden = false;
+          ref.promoteBenchBtn.setAttribute('aria-disabled', String(!promo.benchEligible));
+          if (promo.benchReason) ref.promoteBenchBtn.dataset.tooltip = promo.benchReason;
+          else delete ref.promoteBenchBtn.dataset.tooltip;
+        } else {
+          ref.canPromotePrimary = promo.eligible;
+          ref.canPromoteBench = false;
+          ref.promoteBtn.textContent = `Promote → ${promo.nextLabel}`;
+          ref.promoteBtn.setAttribute('aria-disabled', String(!promo.eligible));
+          if (promo.reason) ref.promoteBtn.dataset.tooltip = promo.reason;
+          else delete ref.promoteBtn.dataset.tooltip;
+          ref.promoteBenchBtn.hidden = true;
+        }
+      }
 
       const boosted = member.tipBoostTimer > 0;
       ref.tipRing.element.hidden = !boosted;

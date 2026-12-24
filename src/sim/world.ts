@@ -1,4 +1,4 @@
-import type { FaultId, SimSpeed, SimState, StaffRole, TechOverride, TechState, SlotTech } from './types';
+import type { FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TechOverride, TechState, TechTier, SlotTech } from './types';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { FAULTS_BY_ID } from './faults';
@@ -23,7 +23,27 @@ export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './wor
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
-export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getStaffInitials } from './meal';
+import {
+  getPromotionEligibility,
+  getStaffFullName,
+  getStaffRoleBadge,
+  pickUniqueStaffName,
+} from './progression';
+import type { PromotionEligibility } from './progression';
+import { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getMealInkClass, getStaffInitials } from './meal';
+export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAnalyticsSnapshot, getMealInkClass, getStaffInitials } from './meal';
+export type { MealInkClass } from './meal';
+export {
+  PROMOTION_TUNING,
+  ensureTechHierarchyFields,
+  getPromotionEligibility,
+  getStaffFullName,
+  getStaffRoleBadge,
+  getStaffRoleLabel,
+  pickUniqueStaffName,
+  promoteStaff,
+} from './progression';
+export type { PromotionEligibility } from './progression';
 export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export {
@@ -300,7 +320,12 @@ export function hireTech(state: SimState, name: string, role: StaffRole = 'green
   state.cash -= cost;
   const counters = getCounters(state);
   counters.tech += 1;
-  const tech = createTech(`tech-${counters.tech}`, trimmedName, spawn.x, spawn.y, role);
+  const picked = pickUniqueStaffName(state.techs, trimmedName);
+  const tech = createTech(`tech-${counters.tech}`, picked.fullName, spawn.x, spawn.y, role, {
+    firstName: picked.firstName,
+    lastName: picked.lastName,
+    ...(role === 'green_tech' ? { techTier: '0' as const } : {}),
+  });
   state.techs.push(tech);
   return tech;
 }
@@ -342,7 +367,13 @@ export function prioritizeTicket(state: SimState, machineId: string): boolean {
 export interface StaffSnapshot {
   readonly id: string;
   readonly name: string;
+  readonly fullName: string;
+  readonly initials: string;
   readonly role: StaffRole;
+  readonly techTier?: TechTier;
+  readonly roleBadge: StaffRoleBadge;
+  readonly promotedFromWithin: boolean;
+  readonly promotion: PromotionEligibility;
   readonly state: TechState;
   readonly stamina: number;
   readonly wage: number;
@@ -383,7 +414,13 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
   return state.techs.map((tech) => ({
     id: tech.id,
     name: tech.name,
+    fullName: getStaffFullName(tech),
+    initials: getStaffInitials(tech),
     role: tech.role,
+    ...(tech.techTier !== undefined ? { techTier: tech.techTier } : {}),
+    roleBadge: getStaffRoleBadge(tech),
+    promotedFromWithin: Boolean(tech.promotedFromWithin),
+    promotion: getPromotionEligibility(tech),
     state: tech.state,
     stamina: tech.stamina,
     wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,

@@ -11,6 +11,7 @@ import {
   shouldFlagMissedSignOff,
 } from './meal';
 import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech } from './parts';
+import { PROMOTION_TUNING, getTechTier } from './progression';
 import { setMachineOos } from './overrides';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 import {
@@ -35,6 +36,15 @@ export {
   startDiagnosticSession,
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
+export {
+  PROMOTION_TUNING,
+  getPromotionEligibility,
+  getStaffFullName,
+  getStaffRoleBadge,
+  getStaffRoleLabel,
+  promoteStaff,
+} from './progression';
+export type { PromotionEligibility } from './progression';
 
 function setTechActionTimer(tech: SlotTech, sec: number): void {
   tech.actionRemainingSec = sec;
@@ -70,8 +80,14 @@ export function claimNextTicket(
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
   const isRoleEligible = (t: Ticket): boolean => {
     if (tech.role === 'lead_tech') return true;
-    if (tech.role === 'attendant') return !t.escalated && getTargetRole(t) === 'attendant';
-    return getTargetRole(t) === 'green_tech';
+    const target = getTargetRole(t);
+    if (tech.role === 'attendant') return !t.escalated && target === 'attendant';
+    const tier = getTechTier(tech) ?? '0';
+    if (tier === 'II') return true;
+    if (tier === 'I') {
+      return !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
+    }
+    return target === 'green_tech';
   };
   const candidates = tickets
     .filter((t) => {
@@ -197,7 +213,7 @@ export function tickTech(
         state.machines[machineIndex] = nextM;
         const missedSignOff = shouldFlagMissedSignOff(tech, rng);
         appendMealEntry(nextM, {
-          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
           role: tech.role, reason: 'DIAG', faultId: fault.id,
           ...(missedSignOff ? { missedSignOff: true, note: 'Rushed entry' } : {}),
         });
@@ -217,7 +233,7 @@ export function tickTech(
         ticket.needsEscalation = false;
         ticket.escalated = true;
         appendMealEntry(nextM, {
-          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
           role: tech.role, reason: 'DIAG', faultId: fault.id, note: 'Lead takeover',
         });
         if (checkAndFlagRepeatIssue(nextM, tech, fault.id, state.elapsedSec, rng)) {
@@ -231,7 +247,7 @@ export function tickTech(
           state.machines[machineIndex] = nextM;
           const missedSignOff = shouldFlagMissedSignOff(tech, rng);
           appendMealEntry(nextM, {
-            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
             role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null),
             faultId: fault.id, ...(missedSignOff ? { missedSignOff: true } : {}),
           });
@@ -247,7 +263,7 @@ export function tickTech(
           state.machines[machineIndex] = nextM;
           appendMealEntry(nextM, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'SEAL_BREAK', faultId: fault.id });
           appendMealEntry(nextM, {
-            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
             role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null), faultId: fault.id,
           });
           emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
@@ -279,7 +295,15 @@ export function tickTech(
 
       const { ticket, machine, machineIndex } = ctx;
       const fault = FAULTS_BY_ID[ticket.faultId];
-      if (tech.role === 'green_tech' && !isFaultMastered(tech, ticket.faultId)) {
+      const techTier = getTechTier(tech);
+      const shouldEscalate =
+        tech.role === 'green_tech' &&
+        (techTier === '0'
+          ? !isFaultMastered(tech, ticket.faultId)
+          : techTier === 'I'
+            ? Boolean(fault.requiresGamingBoard) || (fault.severity === 1 && !isFaultMastered(tech, ticket.faultId))
+            : false);
+      if (shouldEscalate) {
         ticket.needsEscalation = true;
         ticket.escalated = true;
         ticket.escalatedByTechId = tech.id;
@@ -398,17 +422,23 @@ export function tickTech(
         const part = fault.requiredPart;
         const partCost = PART_COSTS[part];
         const mastery = tech.knownFaults[fault.id] ?? 0;
+        const tierMult = tech.role === 'green_tech'
+          ? PROMOTION_TUNING.tierBreakMultipliers[getTechTier(tech) ?? '0']
+          : 1;
         const breakChance =
           tech.role !== 'lead_tech' && mastery < TECH_TUNING.maxMastery
-            ? ((TECH_TUNING.maxMastery - mastery) / TECH_TUNING.maxMastery) * PARTS_TUNING.tuitionMaxBreakChance
+            ? ((TECH_TUNING.maxMastery - mastery) / TECH_TUNING.maxMastery) *
+              PARTS_TUNING.tuitionMaxBreakChance *
+              tierMult
             : 0;
         if (breakChance > 0 && rng() < breakChance) {
           tech.carriedPart = null;
+          tech.partBreakCount = (tech.partBreakCount ?? 0) + 1;
           if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
           grantFaultMastery(tech, fault.id, PARTS_TUNING.tuitionXpBoost);
           ctx.machine.metrics = { ...ctx.machine.metrics, totalRepairCost: ctx.machine.metrics.totalRepairCost + partCost };
           appendMealEntry(ctx.machine, {
-            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
             role: tech.role, reason: 'PART_BREAK', faultId: fault.id, note: 'Tuition tax breakage',
           });
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TUITION TAX!', 'error');
@@ -435,12 +465,13 @@ export function tickTech(
           rootCauseShieldSec: MEAL_TUNING.rootCauseShieldDurationSec,
         };
         appendMealEntry(ctx.machine, {
-          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
           role: tech.role, reason: 'ROOT_CAUSE', faultId: fault.id, note: 'ROOT CAUSE RESOLVED',
         });
       }
       state.machines[ctx.machineIndex] = startReboot(ctx.machine);
       ctx.ticket.status = 'RESOLVED';
+      tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
       if (ctx.ticket.escalatedByTechId && ctx.ticket.escalatedByTechId !== tech.id) {
         const trainee = state.techs.find((t) => t.id === ctx.ticket.escalatedByTechId);
         if (trainee) {

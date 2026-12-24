@@ -70,6 +70,10 @@ export type FaultId =
 
 export type StaffRole = 'attendant' | 'green_tech' | 'lead_tech' | 'bench_tech';
 
+export type TechTier = '0' | 'I' | 'II';
+
+export type StaffRoleBadge = 'ATT' | 'T0' | 'T1' | 'T2' | 'LEAD' | 'BENCH';
+
 export type FaultSeverity = 1 | 2 | 3;
 
 export interface FaultDef {
@@ -107,6 +111,7 @@ export interface MealEntry {
   timestampSec: number;
   initials: string;
   role: MealRole;
+  authorRole?: MealRole;
   reason: string;
   faultId?: FaultId;
   note?: string;
@@ -193,7 +198,10 @@ export interface TechFloorJob {
 export interface SlotTech {
   id: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
   role: StaffRole;
+  techTier?: TechTier;
   pos: GridPos;
   state: TechState;
   skill: number;
@@ -210,6 +218,9 @@ export interface SlotTech {
   floorJob?: TechFloorJob | null;
   refurbPart?: PartType | null;
   override?: TechOverride;
+  serviceCallsCompleted?: number;
+  partBreakCount?: number;
+  promotedFromWithin?: boolean;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 

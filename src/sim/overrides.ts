@@ -127,7 +127,7 @@ export function setMachineOos(
   };
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
-    initials: actor ? getStaffInitials(actor.name, actor.role) : 'PL',
+    initials: actor ? getStaffInitials(actor) : 'PL',
     role: actor ? actor.role : 'player',
     reason: 'TAG_OOS',
     ...(updated.activeFaultId !== null ? { faultId: updated.activeFaultId } : {}),

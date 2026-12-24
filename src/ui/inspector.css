@@ -523,8 +523,36 @@
 }
 
 .hud-meal-item[data-kind='inspector'] {
-  border-color: #fbbf24;
-  background: rgba(30, 58, 138, 0.32);
+  border-color: #4ade80;
+  background: rgba(20, 83, 45, 0.34);
+}
+
+.meal-ink-tech {
+  border-left: 3px solid #f87171;
+}
+
+.meal-ink-tech .hud-meal-init,
+.meal-ink-tech .hud-meal-reason {
+  color: #f87171;
+}
+
+.meal-ink-attendant {
+  border-left: 3px solid #60a5fa;
+}
+
+.meal-ink-attendant .hud-meal-init,
+.meal-ink-attendant .hud-meal-reason {
+  color: #93c5fd;
+}
+
+.meal-ink-gaming {
+  border-left: 3px solid #4ade80;
+  font-weight: 700;
+}
+
+.meal-ink-gaming .hud-meal-init,
+.meal-ink-gaming .hud-meal-reason {
+  color: #4ade80;
 }
 
 .hud-meal-head {

@@ -345,7 +345,7 @@ export function swapPartFromDonor(
     frustrationSec: 0,
   };
   appendMealEntry(updatedDonor, {
-    timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+    timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
     role: tech.role, reason: 'DONOR_PULL', faultId: fault.id, note: `Pulled ${fault.requiredPart} for ${target.id.toUpperCase()}`,
   });
   state.machines[donorIdx] = updatedDonor;
@@ -357,7 +357,7 @@ export function swapPartFromDonor(
   if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
   const updatedTarget = startRepair(ready, tech.id);
   appendMealEntry(updatedTarget, {
-    timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+    timestampSec: state.elapsedSec, initials: getStaffInitials(tech),
     role: tech.role, reason: 'SWAP_IN', faultId: fault.id, note: `From ${donor.id.toUpperCase()}`,
   });
   state.machines[targetIdx] = updatedTarget;
