@@ -1,0 +1,79 @@
+.hud-timer-ring {
+  --ring-color: #38bdf8;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hud-timer-ring[data-tone='accent'] { --ring-color: #38bdf8; }
+.hud-timer-ring[data-tone='warn'] { --ring-color: #f59e0b; }
+.hud-timer-ring[data-tone='ok'] { --ring-color: #4ade80; }
+.hud-timer-ring[data-tone='gold'] { --ring-color: #fbbf24; }
+.hud-timer-ring[data-tone='purple'] { --ring-color: #c084fc; }
+
+.hud-timer-ring-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.hud-timer-ring-track {
+  fill: rgba(2, 6, 23, 0.72);
+  stroke: rgba(100, 116, 139, 0.45);
+  stroke-width: 3.2;
+}
+
+.hud-timer-ring-pie {
+  fill: none;
+  stroke: var(--ring-color);
+  stroke-width: 15;
+  opacity: 0.22;
+  transform: rotate(-90deg);
+  transform-origin: 18px 18px;
+}
+
+.hud-timer-ring-arc {
+  fill: none;
+  stroke: var(--ring-color);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: 18px 18px;
+}
+
+.hud-timer-ring-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.62rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-text);
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-timer-ring-pie,
+  .hud-timer-ring-arc {
+    transition: stroke-dashoffset 110ms linear;
+  }
+}
+
+@media (forced-colors: active) {
+  .hud-timer-ring-track {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .hud-timer-ring-pie {
+    stroke: Highlight;
+  }
+  .hud-timer-ring-arc {
+    stroke: Highlight;
+  }
+}

@@ -203,6 +203,7 @@ export interface SlotTech {
   carriedPart: PartType | null;
   path: GridPos[];
   actionRemainingSec: number;
+  actionTotalSec?: number;
   wagePerHour: number;
   tipBoostTimer?: number;
   floorJob?: TechFloorJob | null;
@@ -241,7 +242,9 @@ export type InspectorVisitType = 'STANDARD' | 'EMERGENCY';
 export interface InspectorState {
   status: InspectorStatus;
   etaSec: number;
+  totalEtaSec?: number;
   onSiteRemainingSec: number;
+  onSiteTotalSec?: number;
   visitType: InspectorVisitType | null;
   x?: number;
   y?: number;
@@ -257,6 +260,7 @@ export interface PartOrder {
   partType: PartType;
   qty: number;
   etaSec: number;
+  totalEtaSec?: number;
   rush: boolean;
   cost?: number;
 }

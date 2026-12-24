@@ -1,10 +1,14 @@
 import type Phaser from 'phaser';
+import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { getRebootTime } from '../sim/faults';
+import { PARTS_TUNING } from '../sim/parts';
 import type { Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 import { RENDER_CONFIG, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
 import type { ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
+import { drawWorldTimerRing } from './timerRingDraw';
 
 type Renderable =
   | { kind: 'parts_cage'; depth: number; rx: number; x: number; y: number }
@@ -116,17 +120,52 @@ export class WorldRenderer {
     const activeBadgeIds = new Set<string>();
     let sawInspector = false;
     const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
+    let soonestOrder = state.partOrders[0] ?? null;
+    for (let i = 1; i < state.partOrders.length; i += 1) {
+      if (state.partOrders[i].etaSec < soonestOrder!.etaSec) soonestOrder = state.partOrders[i];
+    }
+    let drewCageTimer = false;
 
     for (const item of items) {
       if (item.kind === 'parts_cage') {
         const { sx, sy } = gridToIso(item.x, item.y, layout);
         drawPartsCage(g, sx, sy, layout, viewMode);
+        if (!drewCageTimer && soonestOrder !== null) {
+          drewCageTimer = true;
+          const total =
+            soonestOrder.totalEtaSec && soonestOrder.totalEtaSec > 0
+              ? soonestOrder.totalEtaSec
+              : soonestOrder.rush
+                ? PARTS_TUNING.rushEtaSec
+                : PARTS_TUNING.standardEtaSec;
+          const cageRingY = layout.projection === 'topdown'
+            ? sy - layout.halfH * 0.65
+            : sy - TILE_W * scale * RENDER_CONFIG.partsCageHeightRatio * layout.verticalScale - Math.max(9, 13 * scale);
+          drawWorldTimerRing(
+            g, sx, cageRingY, Math.max(6, 8.5 * scale),
+            soonestOrder.etaSec / total, soonestOrder.rush ? 0xf59e0b : 0x38bdf8,
+          );
+        }
       } else if (item.kind === 'cabinet') {
         const isEscalated = escalatedIds.has(item.machine.id);
         const marker = drawCabinet(
           g, item.machine, layout, flashBright, item.machine.id === selectedMachineId,
           slowPulseAlpha, isEscalated, viewMode, elapsedMs,
         );
+        if (item.machine.state === 'REBOOTING' && item.machine.activeFaultId !== null && item.machine.rebootRemainingSec > 0) {
+          const { sx: cabX, sy: cabY } = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
+          const rebootTotal = getRebootTime({
+            id: item.machine.activeFaultId, severity: 1, baseDiagSec: 0, baseRepairSec: 0,
+            requiredPart: null, weight: 1, initialRole: 'green_tech',
+          });
+          const rebootRingY = layout.projection === 'topdown'
+            ? cabY - layout.halfH * 0.72
+            : cabY - TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - Math.max(15, 21 * scale);
+          drawWorldTimerRing(
+            g, cabX, rebootRingY, Math.max(5.5, 8 * scale),
+            item.machine.rebootRemainingSec / rebootTotal, 0x38bdf8,
+          );
+        }
         if (marker.badgeY !== null && marker.badgeText !== null) {
           activeBadgeIds.add(item.machine.id);
           const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS';
@@ -172,10 +211,33 @@ export class WorldRenderer {
           } else {
             this.inspectorLabel.setFontSize(`${fontSize}px`).setPosition(anchor.sx, anchor.labelY);
           }
+          if (inspector.onSiteRemainingSec > 0) {
+            const total =
+              inspector.onSiteTotalSec && inspector.onSiteTotalSec > 0
+                ? inspector.onSiteTotalSec
+                : COMPLIANCE_TUNING.onSiteVisitSec;
+            const inspRingR = Math.max(5, 6.8 * scale);
+            drawWorldTimerRing(
+              g, anchor.sx + Math.max(14, 18 * scale), anchor.labelY - inspRingR * 0.6,
+              inspRingR, inspector.onSiteRemainingSec / total, 0xfbbf24,
+            );
+          }
         }
       } else {
         activeTechIds.add(item.tech.id);
         const { sx, labelY } = drawTechBody(g, item.tech, layout, flashBright, item.tech.id === focusedTechId);
+        if ((item.tech.state === 'DIAGNOSING' || item.tech.state === 'REPAIRING') && item.tech.actionRemainingSec > 0) {
+          const total =
+            item.tech.actionTotalSec && item.tech.actionTotalSec > 0
+              ? item.tech.actionTotalSec
+              : item.tech.actionRemainingSec;
+          const techRingR = Math.max(4.5, 6.2 * scale);
+          const techRingColor = item.tech.state === 'DIAGNOSING' ? 0xfacc15 : 0x4ade80;
+          drawWorldTimerRing(
+            g, sx + Math.max(10, 14 * scale), labelY - techRingR * 0.6,
+            techRingR, item.tech.actionRemainingSec / total, techRingColor,
+          );
+        }
         const initial = item.tech.name.charAt(0).toUpperCase();
         const color = RENDER_CONFIG.roleLabelColors[item.tech.role];
         let label = this.techLabels.get(item.tech.id);

@@ -140,6 +140,13 @@
   font-size: 0.7rem;
 }
 
+.hud-staff-state-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
 .hud-staff-state {
   font-weight: 700;
   color: var(--hud-accent);

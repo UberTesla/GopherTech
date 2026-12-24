@@ -17,6 +17,7 @@ export interface WorldStatsSnapshot {
   readonly techCount: number;
   readonly inspectorStatus: InspectorStatus;
   readonly inspectorTimerSec: number;
+  readonly inspectorTotalSec: number;
   readonly inspectorVisitType: InspectorVisitType | null;
 }
 

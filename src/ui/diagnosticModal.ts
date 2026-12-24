@@ -8,6 +8,7 @@ import { getPartOrderCost } from '../sim/parts';
 import type { DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
 import type { CabinetInspectorData } from './inspector';
 import { PART_LABELS } from './partsPanel';
+import { createTimerRing } from './timerRing';
 
 export interface DiagnosticModalCallbacks {
   onStartSession: (machineId: string, techId?: string) => DiagnosticSession | null;
@@ -117,9 +118,13 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
 
   const recoveryBox = createEl('div', 'hud-diag-recovery');
   recoveryBox.hidden = true;
+  const recoveryHead = createEl('div', 'hud-diag-recovery-head');
+  const recoveryRing = createTimerRing({ size: 20, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
+  recoveryRing.element.hidden = true;
   const recoveryText = createEl('p', 'hud-diag-recovery-text', '');
+  recoveryHead.append(recoveryRing.element, recoveryText);
   const recoveryActions = createEl('div', 'hud-diag-recovery-actions');
-  recoveryBox.append(recoveryText, recoveryActions);
+  recoveryBox.append(recoveryHead, recoveryActions);
 
   const logSection = createEl('div', 'hud-diag-section');
   logSection.append(createEl('span', 'hud-diag-section-label', 'Live Diagnostic Log'));
@@ -175,6 +180,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     recoveryBox.dataset.reason = reason;
 
     if (reason === 'BLOCKED_NO_PART') {
+      recoveryRing.element.hidden = true;
       const part = data.fault.requiredPart;
       if (!part) {
         recoveryBox.hidden = true;
@@ -219,10 +225,22 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     // BLOCKED_SEAL
     const insp = data.inspector;
     if (insp.status === 'ON_SITE') {
+      const total = insp.onSiteTotalSec && insp.onSiteTotalSec > 0
+        ? insp.onSiteTotalSec
+        : COMPLIANCE_TUNING.onSiteVisitSec;
+      recoveryRing.element.hidden = false;
+      recoveryRing.update(insp.onSiteRemainingSec, total, 'gold');
       recoveryText.textContent = `Gaming inspector is ON-SITE (${Math.ceil(insp.onSiteRemainingSec)}s left). Retry the sealed check now.`;
       return;
     }
     if (insp.status === 'SCHEDULED') {
+      const total = insp.totalEtaSec && insp.totalEtaSec > 0
+        ? insp.totalEtaSec
+        : insp.visitType === 'EMERGENCY'
+          ? COMPLIANCE_TUNING.emergencyEtaSec
+          : COMPLIANCE_TUNING.standardEtaSec;
+      recoveryRing.element.hidden = false;
+      recoveryRing.update(insp.etaSec, total, 'warn');
       recoveryText.textContent = `Gaming inspector scheduled (${insp.visitType}): ETA ${Math.ceil(insp.etaSec)}s.`;
       if (insp.visitType === 'STANDARD') {
         const upgradeBtn = createEl(
@@ -245,6 +263,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       return;
     }
 
+    recoveryRing.element.hidden = true;
     recoveryText.textContent = 'Blocked: Sealed CPU cage requires Gaming inspector on-site.';
     const stdBtn = createEl('button', 'hud-btn hud-diag-rec-btn', `Call Gaming (Std · ${COMPLIANCE_TUNING.standardEtaSec}s)`);
     const emgBtn = createEl(

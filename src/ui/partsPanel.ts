@@ -1,6 +1,8 @@
 import './partsPanel.css';
 import type { PartOrder, PartStock, PartType } from '../sim/types';
-import { PART_TYPES, getPartOrderCost, getPartSalvageValue } from '../sim/world';
+import { PARTS_TUNING, PART_TYPES, getPartOrderCost, getPartSalvageValue } from '../sim/world';
+import { createTimerRing } from './timerRing';
+import type { TimerRingController } from './timerRing';
 
 export const PART_LABELS: Readonly<Record<PartType, string>> = {
   PRINTER_PAPER: 'TITO Paper',
@@ -35,13 +37,21 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+interface OrderRowRefs {
+  item: HTMLLIElement;
+  ring: TimerRingController;
+  nameEl: HTMLSpanElement;
+  qtyEl: HTMLSpanElement;
+  tierEl: HTMLSpanElement;
+}
+
 export function createPartsPanel(
   callbacks: PartsPanelCallbacks,
   options: { embedded?: boolean } = {},
 ): PartsPanelController {
   const embedded = Boolean(options.embedded);
   let expanded = embedded;
-  let lastOrderSig = '';
+  const orderRows = new Map<string, OrderRowRefs>();
 
   const area = createEl('div', 'hud-parts-area');
   const toggle = createEl('button', 'hud-btn hud-parts-toggle');
@@ -116,10 +126,13 @@ export function createPartsPanel(
 
   const ordersBox = createEl('div', 'hud-parts-orders');
   ordersBox.hidden = true;
+  const ordersHead = createEl('div', 'hud-parts-orders-head');
   const ordersTitle = createEl('p', 'hud-parts-orders-title', 'Incoming Shipments');
+  const ordersCount = createEl('span', 'hud-parts-orders-count', '0 active');
+  ordersHead.append(ordersTitle, ordersCount);
   const orderList = createEl('ul', 'hud-parts-order-list');
   orderList.setAttribute('role', 'list');
-  ordersBox.append(ordersTitle, orderList);
+  ordersBox.append(ordersHead, orderList);
 
   panel.append(list, ordersBox);
   area.append(toggle, panel);
@@ -155,28 +168,79 @@ export function createPartsPanel(
           : '';
 
     ordersBox.hidden = orders.length === 0;
-    const sig = orders.map((o) => `${o.id}:${Math.ceil(o.etaSec)}`).join('|');
-    if (sig !== lastOrderSig) {
-      lastOrderSig = sig;
-      orderList.replaceChildren();
-      for (const o of orders) {
+    ordersCount.textContent = `${orders.length} active`;
+
+    const sortedOrders = [...orders].sort(
+      (a, b) => a.etaSec - b.etaSec || a.id.localeCompare(b.id),
+    );
+    const activeIds = new Set<string>();
+
+    for (let i = 0; i < sortedOrders.length; i += 1) {
+      const o = sortedOrders[i];
+      activeIds.add(o.id);
+      const totalSec =
+        o.totalEtaSec && o.totalEtaSec > 0
+          ? o.totalEtaSec
+          : o.rush
+            ? PARTS_TUNING.rushEtaSec
+            : PARTS_TUNING.standardEtaSec;
+      const tone = o.rush ? 'warn' : 'accent';
+
+      let ref = orderRows.get(o.id);
+      if (!ref) {
         const item = createEl('li', 'hud-parts-order-item');
-        const meta = createEl('span', 'hud-parts-order-meta');
-        const eta = createEl('span', undefined, `${Math.ceil(o.etaSec)}s`);
+        item.dataset.rush = String(o.rush);
+
+        const ring = createTimerRing({
+          size: 36,
+          showText: true,
+          tone,
+          ariaLabel: `${PART_LABELS[o.partType]} ETA`,
+        });
+
+        const info = createEl('div', 'hud-parts-order-info');
+        const mainLine = createEl('div', 'hud-parts-order-main');
+        const nameEl = createEl('span', 'hud-parts-order-name', PART_LABELS[o.partType]);
+        const qtyEl = createEl('span', 'hud-parts-order-qty', `×${o.qty}`);
+        mainLine.append(nameEl, qtyEl);
+
+        const subLine = createEl('div', 'hud-parts-order-sub');
+        const tierEl = createEl('span', 'hud-parts-tier-pill', o.rush ? 'RUSH' : 'STD');
+        tierEl.dataset.rush = String(o.rush);
+        const routeEl = createEl('span', 'hud-parts-order-route', 'En route');
+        subLine.append(tierEl, routeEl);
+        info.append(mainLine, subLine);
+
         const cancelBtn = createEl('button', 'hud-btn hud-parts-cancel', '✕');
         cancelBtn.type = 'button';
-        cancelBtn.setAttribute('aria-label', 'Cancel order');
-        cancelBtn.title = 'Cancel order';
+        cancelBtn.setAttribute('aria-label', `Cancel ${PART_LABELS[o.partType]} order`);
+        cancelBtn.title = 'Cancel order & refund';
         cancelBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           callbacks.onCancelOrder?.(o.id);
         });
-        meta.append(eta, cancelBtn);
-        item.append(
-          createEl('span', undefined, `+${o.qty} ${PART_LABELS[o.partType]}${o.rush ? ' (RUSH)' : ''}`),
-          meta,
-        );
-        orderList.append(item);
+
+        item.append(ring.element, info, cancelBtn);
+        ref = { item, ring, nameEl, qtyEl, tierEl };
+        orderRows.set(o.id, ref);
+      }
+
+      ref.item.dataset.rush = String(o.rush);
+      ref.nameEl.textContent = PART_LABELS[o.partType];
+      ref.qtyEl.textContent = `×${o.qty}`;
+      ref.tierEl.textContent = o.rush ? 'RUSH' : 'STD';
+      ref.tierEl.dataset.rush = String(o.rush);
+      ref.ring.update(o.etaSec, totalSec, tone);
+
+      if (orderList.children[i] !== ref.item) {
+        orderList.insertBefore(ref.item, orderList.children[i] ?? null);
+      }
+    }
+
+    for (const [id, ref] of orderRows.entries()) {
+      if (!activeIds.has(id)) {
+        ref.item.remove();
+        orderRows.delete(id);
       }
     }
     return { outCount, orderCount: orders.length, coreCount };

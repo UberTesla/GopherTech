@@ -13,6 +13,7 @@ import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
+import { createTimerRing } from './timerRing';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
 
@@ -116,7 +117,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const statsWrap = createEl('div', 'hud-stats');
   statsWrap.append(cashStat.root, repStat.root, activeStat.root, faultedStat.root);
 
-  const boardChip = createEl('span', 'hud-board-chip', '');
+  const boardChip = createEl('span', 'hud-board-chip');
+  const boardRing = createTimerRing({ size: 18, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
+  const boardChipText = createEl('span', 'hud-board-chip-text', '');
+  boardChip.append(boardRing.element, boardChipText);
   boardChip.hidden = true;
   topBar.append(statsWrap, boardChip);
 
@@ -328,7 +332,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     if (snapshot.inspectorStatus === 'IDLE') boardChip.hidden = true;
     else {
       boardChip.hidden = false; boardChip.dataset.status = snapshot.inspectorStatus;
-      boardChip.textContent = snapshot.inspectorStatus === 'SCHEDULED'
+      boardRing.update(
+        snapshot.inspectorTimerSec,
+        snapshot.inspectorTotalSec,
+        snapshot.inspectorStatus === 'ON_SITE' ? 'gold' : 'warn',
+      );
+      boardChipText.textContent = snapshot.inspectorStatus === 'SCHEDULED'
         ? `Gaming: ETA ${Math.ceil(snapshot.inspectorTimerSec)}s`
         : `Gaming: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
     }
@@ -339,7 +348,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
 
     ticketsTabBtn.textContent = `Tickets (${tSummary.openCount})`;
-    partsTabBtn.textContent = pSummary.outCount > 0 ? `Parts (${pSummary.outCount}!)` : 'Parts';
+    partsTabBtn.textContent = pSummary.outCount > 0
+      ? `Parts (${pSummary.outCount}!)`
+      : pSummary.orderCount > 0
+        ? `Parts (${pSummary.orderCount})`
+        : 'Parts';
     analyticsTabBtn.textContent = aSummary.flaggedCount > 0 ? `Analytics (${aSummary.flaggedCount}!)` : 'Analytics';
     staffNavBadge.textContent = `(${sSummary.count})`;
     staffNavBtn.dataset.alert = String(sSummary.tiredCount > 0);

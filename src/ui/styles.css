@@ -138,7 +138,10 @@
 }
 
 .hud-board-chip {
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 5px;
   border: 1px solid var(--hud-warn);
   border-radius: 999px;
   background: #0f172a;

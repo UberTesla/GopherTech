@@ -1,5 +1,5 @@
 import type { FaultId, SimSpeed, SimState, StaffRole, TechOverride, TechState, SlotTech } from './types';
-import { tickInspector } from './compliance';
+import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { releaseTechAssignments } from './overrides';
@@ -379,6 +379,13 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
     activeMachines, faultedMachines, storedMachines: state.storedMachines.length, techCount: state.techs.length,
     inspectorStatus: state.inspector.status,
     inspectorTimerSec: state.inspector.status === 'SCHEDULED' ? state.inspector.etaSec : state.inspector.onSiteRemainingSec,
+    inspectorTotalSec:
+      state.inspector.status === 'SCHEDULED'
+        ? state.inspector.totalEtaSec ??
+          (state.inspector.visitType === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec)
+        : state.inspector.status === 'ON_SITE'
+          ? state.inspector.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec
+          : 0,
     inspectorVisitType: state.inspector.visitType,
   };
 }

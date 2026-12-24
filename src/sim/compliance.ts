@@ -86,7 +86,9 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     inspector.visitType = type;
     inspector.etaSec =
       type === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec;
+    inspector.totalEtaSec = inspector.etaSec;
     inspector.onSiteRemainingSec = 0;
+    inspector.onSiteTotalSec = 0;
     emitFloorEvent(
       state,
       entrance.x,
@@ -105,6 +107,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
       attributeBoardFee(state, upgradeDiff);
       inspector.visitType = 'EMERGENCY';
       inspector.etaSec = Math.min(inspector.etaSec, COMPLIANCE_TUNING.emergencyEtaSec);
+      inspector.totalEtaSec = COMPLIANCE_TUNING.emergencyEtaSec;
       emitFloorEvent(state, entrance.x, entrance.y, 'BOARD UPGRADED', 'warn');
       return true;
     }
@@ -118,6 +121,10 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
   state.cash -= extendFee;
   attributeBoardFee(state, extendFee);
   inspector.onSiteRemainingSec += COMPLIANCE_TUNING.extendVisitSec;
+  inspector.onSiteTotalSec = Math.max(
+    inspector.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec,
+    inspector.onSiteRemainingSec,
+  );
   emitFloorEvent(
     state,
     inspector.x ?? entrance.x,
@@ -138,7 +145,9 @@ export function tickInspector(state: SimState, dtSec: number): void {
       const anchor = getInspectorAnchor(state);
       inspector.status = 'ON_SITE';
       inspector.etaSec = 0;
+      inspector.totalEtaSec = 0;
       inspector.onSiteRemainingSec = COMPLIANCE_TUNING.onSiteVisitSec;
+      inspector.onSiteTotalSec = COMPLIANCE_TUNING.onSiteVisitSec;
       inspector.x = anchor.x;
       inspector.y = anchor.y;
       emitFloorEvent(state, anchor.x, anchor.y, 'BOARD ON-SITE', 'warn');
@@ -161,7 +170,9 @@ export function tickInspector(state: SimState, dtSec: number): void {
     const departY = inspector.y;
     inspector.status = 'IDLE';
     inspector.etaSec = 0;
+    inspector.totalEtaSec = 0;
     inspector.onSiteRemainingSec = 0;
+    inspector.onSiteTotalSec = 0;
     inspector.visitType = null;
     inspector.x = undefined;
     inspector.y = undefined;

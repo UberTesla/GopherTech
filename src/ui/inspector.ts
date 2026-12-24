@@ -1,11 +1,13 @@
 import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { getRebootTime } from '../sim/faults';
 import { MACHINE_TUNING } from '../sim/machine';
 import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
 import { PART_LABELS } from './partsPanel';
+import { createTimerRing } from './timerRing';
 
 export interface CabinetInspectorData {
   readonly machine: Machine;
@@ -227,10 +229,21 @@ export function createCabinetInspector(
 
   meters.append(wearRow, frustRow);
 
-  // Gaming Board compliance panel (shown only when AWAITING_INSPECTOR)
+  // Reboot countdown panel (shown only when REBOOTING)
+  const rebootBox = createEl('div', 'hud-inspector-reboot');
+  rebootBox.hidden = true;
+  const rebootRing = createTimerRing({ size: 30, showText: true, tone: 'accent', ariaLabel: 'Cabinet reboot countdown' });
+  const rebootNote = createEl('span', 'hud-reboot-note', 'Rebooting cabinet...');
+  rebootBox.append(rebootRing.element, rebootNote);
+
+  // Gaming inspector compliance panel (shown only when AWAITING_INSPECTOR)
   const complianceBox = createEl('div', 'hud-inspector-compliance');
   complianceBox.hidden = true;
+  const complianceHead = createEl('div', 'hud-compliance-head');
+  const complianceRing = createTimerRing({ size: 20, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
+  complianceRing.element.hidden = true;
   const complianceNote = createEl('p', 'hud-compliance-note', '');
+  complianceHead.append(complianceRing.element, complianceNote);
   const complianceActions = createEl('div', 'hud-compliance-actions');
 
   const standardBoardBtn = createEl('button', 'hud-btn hud-inspector-btn hud-compliance-btn', 'Schedule Standard');
@@ -248,7 +261,7 @@ export function createCabinetInspector(
   });
 
   complianceActions.append(standardBoardBtn, emergencyBoardBtn);
-  complianceBox.append(complianceNote, complianceActions);
+  complianceBox.append(complianceHead, complianceActions);
 
   // Interactive Diagnostic Workbench CTA
   const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnostic Workbench');
@@ -341,6 +354,7 @@ export function createCabinetInspector(
     inspectorOos.dispatchElement,
     swapBox,
     donorBox,
+    rebootBox,
     complianceBox,
     meters,
     actions,
@@ -362,6 +376,7 @@ export function createCabinetInspector(
       diagnoseBtn.hidden = true;
       swapBox.hidden = true;
       donorBox.hidden = true;
+      rebootBox.hidden = true;
       inspectorOos.update(null, []);
       panel.hidden = true;
       return;
@@ -501,12 +516,19 @@ export function createCabinetInspector(
       frustBar.dataset.tone = frustPct >= 70 ? 'high' : frustPct >= 35 ? 'warn' : 'ok';
     }
 
+    const isRebooting = machine.state === 'REBOOTING' && fault !== null;
+    rebootBox.hidden = !isRebooting;
+    if (isRebooting && fault !== null) {
+      rebootRing.update(machine.rebootRemainingSec, getRebootTime(fault), 'accent');
+    }
+
     const isAwaitingBoard =
       machine.state === 'AWAITING_INSPECTOR' ||
       (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'AWAITING_BOARD');
     complianceBox.hidden = !isAwaitingBoard;
     if (isAwaitingBoard) {
       if (inspector.status === 'IDLE') {
+        complianceRing.element.hidden = true;
         complianceNote.textContent = 'CPU security seal intact. Inspector required to open cage.';
         canScheduleStandard = true;
         canScheduleEmergency = true;
@@ -514,6 +536,13 @@ export function createCabinetInspector(
         emergencyBoardBtn.textContent = `Emergency Call-In ($${COMPLIANCE_TUNING.emergencyFee} · ${COMPLIANCE_TUNING.emergencyEtaSec}s)`;
       } else if (inspector.status === 'SCHEDULED') {
         const eta = Math.ceil(inspector.etaSec);
+        const total = inspector.totalEtaSec && inspector.totalEtaSec > 0
+          ? inspector.totalEtaSec
+          : inspector.visitType === 'EMERGENCY'
+            ? COMPLIANCE_TUNING.emergencyEtaSec
+            : COMPLIANCE_TUNING.standardEtaSec;
+        complianceRing.element.hidden = false;
+        complianceRing.update(inspector.etaSec, total, 'warn');
         complianceNote.textContent = `Gaming inspector scheduled (${inspector.visitType}): ETA ${eta}s.`;
         canScheduleStandard = false;
         canScheduleEmergency = inspector.visitType === 'STANDARD';
@@ -524,6 +553,11 @@ export function createCabinetInspector(
             : 'Emergency En Route';
       } else {
         const left = Math.ceil(inspector.onSiteRemainingSec);
+        const total = inspector.onSiteTotalSec && inspector.onSiteTotalSec > 0
+          ? inspector.onSiteTotalSec
+          : COMPLIANCE_TUNING.onSiteVisitSec;
+        complianceRing.element.hidden = false;
+        complianceRing.update(inspector.onSiteRemainingSec, total, 'gold');
         complianceNote.textContent = `Inspector ON-SITE (${left}s left). Lead Tech will break seal.`;
         canScheduleStandard = true;
         canScheduleEmergency = true;

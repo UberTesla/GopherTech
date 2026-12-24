@@ -237,6 +237,12 @@ dialog.hud-diag-modal::backdrop {
   background: rgba(127, 29, 29, 0.25);
 }
 
+.hud-diag-recovery-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
 .hud-diag-recovery-text {
   margin: 0;
   font-size: 0.8rem;

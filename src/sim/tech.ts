@@ -36,8 +36,13 @@ export {
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
 
+function setTechActionTimer(tech: SlotTech, sec: number): void {
+  tech.actionRemainingSec = sec;
+  tech.actionTotalSec = sec;
+}
+
 function resetTechToIdle(tech: SlotTech): void {
-  tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; tech.actionRemainingSec = 0;
+  tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; setTechActionTimer(tech, 0);
   if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
 }
 
@@ -118,7 +123,7 @@ export function claimNextTicket(
     ticket.assignedTechId = tech.id;
     tech.assignedTicketId = ticket.id;
     tech.path = path;
-    tech.actionRemainingSec = 0;
+    setTechActionTimer(tech, 0);
     tech.state = 'WALKING_TO_CABINET';
     return ticket;
   }
@@ -171,7 +176,7 @@ export function tickTech(
         if (!machine) { resetTechToIdle(tech); return tech; }
         const baseSec = job.kind === 'remove' ? TECH_TUNING.baseRemovalSec : TECH_TUNING.baseInstallSec;
         tech.state = 'REPAIRING';
-        tech.actionRemainingSec = baseSec * (1 - clampStat(tech.speed) / 200);
+        setTechActionTimer(tech, baseSec * (1 - clampStat(tech.speed) / 200));
         return tech;
       }
 
@@ -196,7 +201,7 @@ export function tickTech(
           emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
         }
         tech.state = 'DIAGNOSING';
-        tech.actionRemainingSec = getEffectiveDiagTime(fault, tech.skill);
+        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill));
       } else if (machine.state === 'DIAGNOSING' && ticket.assignedTechId === tech.id) {
         const nextM = { ...machine, assignedTechId: tech.id };
         state.machines[machineIndex] = nextM;
@@ -210,7 +215,7 @@ export function tickTech(
           emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
         }
         tech.state = 'DIAGNOSING';
-        tech.actionRemainingSec = getEffectiveDiagTime(fault, tech.skill);
+        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill));
       } else if (machine.state === 'AWAITING_PART') {
         if (fault.requiredPart === null || tech.carriedPart === fault.requiredPart) {
           const nextM = startRepair(machine, tech.id);
@@ -222,7 +227,7 @@ export function tickTech(
             faultId: fault.id, ...(missedSignOff ? { missedSignOff: true } : {}),
           });
           tech.state = 'REPAIRING';
-          tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+          setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
         } else {
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
           tech.state = 'WALKING_TO_PARTS';
@@ -238,7 +243,7 @@ export function tickTech(
           });
           emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
           tech.state = 'REPAIRING';
-          tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+          setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
         } else {
           setMachineOos(state, machine.id, 'AWAITING_BOARD', tech);
           resetTechToIdle(tech);
@@ -261,7 +266,7 @@ export function tickTech(
       drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
       tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
       if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
-      tech.actionRemainingSec = 0;
+      setTechActionTimer(tech, 0);
 
       const { ticket, machine, machineIndex } = ctx;
       const fault = FAULTS_BY_ID[ticket.faultId];
@@ -285,7 +290,7 @@ export function tickTech(
             appendMealEntry(nextM, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'SEAL_BREAK', faultId: fault.id });
             emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
             tech.state = 'REPAIRING';
-            tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+            setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
           }
         } else {
           state.machines[machineIndex] = setAwaitingInspector(machine);
@@ -307,7 +312,7 @@ export function tickTech(
         const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
         state.machines[machineIndex] = startRepair(ready, tech.id);
         tech.state = 'REPAIRING';
-        tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+        setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
       }
       return tech;
     }
@@ -375,7 +380,7 @@ export function tickTech(
       drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
       tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
       if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
-      tech.actionRemainingSec = 0;
+      setTechActionTimer(tech, 0);
 
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
       if (fault.requiredPart !== null) {
@@ -399,7 +404,7 @@ export function tickTech(
           state.machines[ctx.machineIndex] = { ...ctx.machine, state: 'AWAITING_PART' };
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
           tech.state = 'WALKING_TO_PARTS';
-          tech.actionRemainingSec = 0;
+          setTechActionTimer(tech, 0);
           return tech;
         }
         if (tech.carriedPart === part) tech.carriedPart = null;
@@ -508,7 +513,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
     if (activeTech) {
       activeTech.path = findNearestTilePath(state.grid, activeTech.pos, 'parts_cage', true) ?? [];
       activeTech.state = 'WALKING_TO_PARTS';
-      activeTech.actionRemainingSec = 0;
+      setTechActionTimer(activeTech, 0);
     }
     return true;
   }
@@ -519,7 +524,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
   if (activeTech) {
     activeTech.state = 'REPAIRING';
     activeTech.path = [];
-    activeTech.actionRemainingSec = getEffectiveRepairTime(fault, activeTech.speed);
+    setTechActionTimer(activeTech, getEffectiveRepairTime(fault, activeTech.speed));
   }
   return true;
 }

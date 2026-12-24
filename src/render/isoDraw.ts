@@ -11,7 +11,7 @@ export const PROJECTION_STORAGE_KEY = 'slot-tech-sim-projection';
 export const RENDER_CONFIG = {
   backgroundHex: '#0f172a',
   faultFlashPeriodMs: 500,
-  statsEmitIntervalMs: 250,
+  statsEmitIntervalMs: 100,
   autoSaveIntervalMs: 15000,
   popupDurationMs: 1000,
   popupRisePx: 34,

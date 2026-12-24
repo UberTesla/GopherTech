@@ -1,7 +1,10 @@
 import './staffPanel.css';
 import { FAULT_CATALOG } from '../sim/faults';
+import { TECH_TUNING } from '../sim/tech';
 import type { FaultId, StaffRole, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
+import { createTimerRing } from './timerRing';
+import type { TimerRingController } from './timerRing';
 
 export interface StaffPanelCallbacks {
   onFireTech: (techId: string) => void;
@@ -62,6 +65,7 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 interface StaffRowRefs {
   row: HTMLLIElement;
   stateEl: HTMLSpanElement;
+  tipRing: TimerRingController;
   overrideRow: HTMLDivElement;
   overrideBadge: HTMLSpanElement;
   autoBtn: HTMLButtonElement;
@@ -144,7 +148,11 @@ export function createStaffPanel(
     head.append(focusBtn, wageEl);
 
     const statusLine = createEl('div', 'hud-staff-status-line');
+    const stateWrap = createEl('div', 'hud-staff-state-wrap');
+    const tipRing = createTimerRing({ size: 16, showText: false, tone: 'gold', ariaLabel: 'Tip boost timer' });
+    tipRing.element.hidden = true;
     const stateEl = createEl('span', 'hud-staff-state', STATE_LABELS[member.state]);
+    stateWrap.append(tipRing.element, stateEl);
     const staminaWrap = createEl('div', 'hud-staff-stamina-wrap');
     const staminaBar = document.createElement('progress');
     staminaBar.className = 'hud-staff-stamina';
@@ -153,7 +161,7 @@ export function createStaffPanel(
     staminaBar.setAttribute('aria-label', `${member.name} stamina`);
     const staminaVal = createEl('span', 'hud-staff-stamina-val', `${Math.round(member.stamina)}%`);
     staminaWrap.append(staminaBar, staminaVal);
-    statusLine.append(stateEl, staminaWrap);
+    statusLine.append(stateWrap, staminaWrap);
 
     const details = createEl('details', 'hud-staff-mastery');
     const summaryEl = createEl('summary', undefined, 'Mastery');
@@ -181,7 +189,7 @@ export function createStaffPanel(
     fireBtn.type = 'button';
 
     const ref: StaffRowRefs = {
-      row, stateEl, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
+      row, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
       fireArmed: false, fireTimer: undefined, currentState: member.state, canFire: true,
     };
 
@@ -235,6 +243,10 @@ export function createStaffPanel(
       ref.wageEl.textContent = `$${member.wage}/cyc`;
 
       const boosted = member.tipBoostTimer > 0;
+      ref.tipRing.element.hidden = !boosted;
+      if (boosted) {
+        ref.tipRing.update(member.tipBoostTimer, TECH_TUNING.tipBoostDurationSec, 'gold');
+      }
       ref.stateEl.textContent = boosted ? 'TIP BOOST!' : STATE_LABELS[member.state];
       ref.stateEl.dataset.boost = String(boosted);
 

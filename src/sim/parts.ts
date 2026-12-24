@@ -94,12 +94,18 @@ export function orderPart(
   if (state.cash < cost) return null;
 
   state.cash -= cost;
-  orderCounter += 1;
+  const etaSec = rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec;
+  let id: string;
+  do {
+    orderCounter += 1;
+    id = `order-${orderCounter}-${Math.round(state.elapsedSec * 10)}`;
+  } while (state.partOrders.some((o) => o.id === id));
   const order: PartOrder = {
-    id: `order-${orderCounter}-${Math.round(state.elapsedSec * 10)}`,
+    id,
     partType,
     qty,
-    etaSec: rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec,
+    etaSec,
+    totalEtaSec: etaSec,
     rush,
     cost,
   };
@@ -173,6 +179,7 @@ function startBenchRefurb(tech: SlotTech, state: SimState, part: PartType): bool
   tech.state = 'REPAIRING';
   tech.path = [];
   tech.actionRemainingSec = PARTS_TUNING.baseRefurbSec * (1 - clampStat(tech.skill) / 200);
+  tech.actionTotalSec = tech.actionRemainingSec;
   return true;
 }
 
@@ -230,6 +237,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       if (!part) {
         tech.state = 'IDLE';
         tech.actionRemainingSec = 0;
+        tech.actionTotalSec = 0;
         return tech;
       }
       drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
@@ -241,6 +249,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       autoClearOosForPart(state, part);
       tech.refurbPart = null;
       tech.actionRemainingSec = 0;
+      tech.actionTotalSec = 0;
       tech.state = 'IDLE';
       return tech;
     }
@@ -365,6 +374,7 @@ export function swapPartFromDonor(
   tech.path = [];
   tech.state = 'REPAIRING';
   tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+  tech.actionTotalSec = tech.actionRemainingSec;
 
   emitFloorEvent(state, target.pos.x, target.pos.y, 'SWAPTRONICS!', 'warn');
   return true;

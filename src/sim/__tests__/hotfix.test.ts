@@ -28,16 +28,52 @@ describe('Hotfix: parallel part orders, cancellation, and moving faulted machine
 
     expect(stdOrder).not.toBeNull();
     expect(rushOrder).not.toBeNull();
+    expect(stdOrder?.totalEtaSec).toBe(PARTS_TUNING.standardEtaSec);
+    expect(rushOrder?.totalEtaSec).toBe(PARTS_TUNING.rushEtaSec);
     expect(stdOrder?.cost).toBe(getPartOrderCost('BILL_VALIDATOR', 1, false));
     expect(rushOrder?.cost).toBe(getPartOrderCost('BILL_VALIDATOR', 1, true));
 
-    advanceSimSec(state, PARTS_TUNING.rushEtaSec + 0.5);
+    // Also add a second standard order for a different part and confirm lockstep decrement
+    const psuOrder = orderPart(state, 'POWER_SUPPLY', 1, false)!;
+    const ids = new Set([stdOrder!.id, rushOrder!.id, psuOrder.id]);
+    expect(ids.size).toBe(3);
+
+    const stdBefore = stdOrder!.etaSec;
+    const rushBefore = rushOrder!.etaSec;
+    const psuBefore = psuOrder.etaSec;
+    advanceSimSec(state, 5);
+
+    expect(stdOrder!.etaSec).toBeCloseTo(stdBefore - 5, 5);
+    expect(rushOrder!.etaSec).toBeCloseTo(rushBefore - 5, 5);
+    expect(psuOrder.etaSec).toBeCloseTo(psuBefore - 5, 5);
+
+    advanceSimSec(state, PARTS_TUNING.rushEtaSec - 4.5);
 
     expect(state.partsInventory.BILL_VALIDATOR.good).toBe(initialGood + 1);
-    expect(state.partOrders).toHaveLength(1);
-    expect(state.partOrders[0].id).toBe(stdOrder!.id);
+    expect(state.partOrders).toHaveLength(2);
+    expect(state.partOrders.map((o) => o.id)).toEqual([stdOrder!.id, psuOrder.id]);
     expect(state.partOrders[0].etaSec).toBeLessThan(PARTS_TUNING.standardEtaSec - PARTS_TUNING.rushEtaSec + 0.5);
     expect(state.events.some((e) => e.text === 'PARTS ARRIVED')).toBe(true);
+  });
+
+  it('assigns strictly unique order IDs when ordering multiple parts while paused or after reload', () => {
+    const state = createDefaultWorld();
+    state.partOrders.push({
+      id: 'order-1-0',
+      partType: 'PRINTER_PAPER',
+      qty: 1,
+      etaSec: 50,
+      totalEtaSec: PARTS_TUNING.standardEtaSec,
+      rush: false,
+    });
+    const o1 = orderPart(state, 'BUTTON_PACK', 1, false)!;
+    const o2 = orderPart(state, 'BUTTON_PACK', 1, false)!;
+    const o3 = orderPart(state, 'POWER_SUPPLY', 1, true)!;
+    const allIds = state.partOrders.map((o) => o.id);
+    expect(new Set(allIds).size).toBe(4);
+    expect(o1.id).not.toBe('order-1-0');
+    expect(o2.id).not.toBe(o1.id);
+    expect(o3.id).not.toBe(o2.id);
   });
 
   it('cancels an in-flight order, refunds exact cost, and returns false if already arrived', () => {
