@@ -236,6 +236,28 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
 
   strip.append(audioBtn, saveBtn, resetBtn);
 
+  let cleanupFullscreen: (() => void) | undefined;
+  if (typeof document !== 'undefined' && document.fullscreenEnabled) {
+    const fsBtn = makeBtn('⛶', 'Toggle fullscreen', () => {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => { /* ignore */ });
+      } else {
+        document.documentElement.requestFullscreen().catch(() => { /* ignore */ });
+      }
+    });
+    const syncFsState = (): void => {
+      const active = Boolean(document.fullscreenElement);
+      fsBtn.setAttribute('aria-pressed', String(active));
+      const label = active ? 'Exit fullscreen' : 'Enter fullscreen';
+      fsBtn.setAttribute('aria-label', label);
+      fsBtn.dataset.tooltip = label;
+    };
+    syncFsState();
+    document.addEventListener('fullscreenchange', syncFsState);
+    cleanupFullscreen = () => document.removeEventListener('fullscreenchange', syncFsState);
+    strip.append(fsBtn);
+  }
+
   if (callbacks.onToggleDebug) {
     strip.append(makeSep());
     const debugBtn = makeBtn('🐛', 'Toggle Debug Panel', () => {
@@ -270,6 +292,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   }
 
   function destroy(): void {
+    cleanupFullscreen?.();
     if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
     if (resetConfirmTimer !== undefined) window.clearTimeout(resetConfirmTimer);
   }

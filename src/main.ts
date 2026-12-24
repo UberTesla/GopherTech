@@ -50,9 +50,6 @@ import type { PlacementMode } from './ui/hud';
 const root = document.getElementById('app');
 if (root) {
   root.textContent = '';
-  root.style.width = '100vw';
-  root.style.height = '100dvh';
-  root.style.overflow = 'hidden';
   root.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 }
 
@@ -401,20 +398,27 @@ export const game = new Phaser.Game({
   backgroundColor: RENDER_CONFIG.backgroundHex,
   scale: {
     mode: Phaser.Scale.RESIZE,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-    width: window.innerWidth,
-    height: window.innerHeight,
+    autoCenter: Phaser.Scale.NO_CENTER,
+    width: '100%',
+    height: '100%',
   },
   scene: [gameScene],
 });
 
 const syncViewportSize = (): void => {
-  const w = Math.round(window.visualViewport?.width ?? window.innerWidth);
-  const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
-  if (w > 0 && h > 0) game.scale.resize(w, h);
+  const w = Math.round(root?.clientWidth || window.visualViewport?.width || window.innerWidth);
+  const h = Math.round(root?.clientHeight || window.visualViewport?.height || window.innerHeight);
+  if (w > 0 && h > 0 && (game.scale.width !== w || game.scale.height !== h)) {
+    game.scale.resize(w, h);
+  }
 };
+window.addEventListener('resize', syncViewportSize);
 window.addEventListener('orientationchange', () => window.setTimeout(syncViewportSize, 80));
+document.addEventListener('fullscreenchange', () => window.setTimeout(syncViewportSize, 40));
 window.visualViewport?.addEventListener('resize', syncViewportSize);
+if (root && typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(syncViewportSize).observe(root);
+}
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

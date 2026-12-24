@@ -205,6 +205,8 @@ export class GameScene extends Phaser.Scene {
   private cameraTween?: Phaser.Tweens.Tween;
   private hasManualCameraControl = false;
   private lastViewportLandscape = typeof window !== 'undefined' ? window.innerWidth >= window.innerHeight : true;
+  private lastViewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+  private lastViewportHeight = typeof window !== 'undefined' ? window.innerHeight : 0;
   private projection: ProjectionMode = loadSavedProjection();
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
@@ -552,10 +554,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleResize(): void {
+    if (this.cameras?.main) {
+      this.cameras.main.setViewport(0, 0, this.scale.width, this.scale.height);
+    }
     const isLandscape = this.scale.width >= this.scale.height;
     const flipped = isLandscape !== this.lastViewportLandscape;
+    const majorResize =
+      Math.abs(this.scale.width - this.lastViewportWidth) > 120 ||
+      Math.abs(this.scale.height - this.lastViewportHeight) > 120;
     this.lastViewportLandscape = isLandscape;
-    if (flipped || !this.hasManualCameraControl) this.recenterCamera(false);
+    this.lastViewportWidth = this.scale.width;
+    this.lastViewportHeight = this.scale.height;
+    if (flipped || majorResize || !this.hasManualCameraControl) this.recenterCamera(false);
     else this.clampCameraScroll();
     this.renderFrame();
   }
