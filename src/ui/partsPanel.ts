@@ -20,7 +20,7 @@ export interface PartsPanelController {
   update: (
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
-  ) => void;
+  ) => { outCount: number; orderCount: number; coreCount: number };
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -34,8 +34,12 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function createPartsPanel(callbacks: PartsPanelCallbacks): PartsPanelController {
-  let expanded = false;
+export function createPartsPanel(
+  callbacks: PartsPanelCallbacks,
+  options: { embedded?: boolean } = {},
+): PartsPanelController {
+  const embedded = Boolean(options.embedded);
+  let expanded = embedded;
   let lastOrderSig = '';
 
   const area = createEl('div', 'hud-parts-area');
@@ -47,10 +51,10 @@ export function createPartsPanel(callbacks: PartsPanelCallbacks): PartsPanelCont
   const badge = createEl('span', 'hud-parts-badge', '');
   toggle.append(toggleText, badge);
 
-  const panel = createEl('section', 'hud-parts-panel');
+  const panel = createEl('section', embedded ? 'hud-parts-embedded' : 'hud-parts-panel');
   panel.id = 'hud-parts-panel';
   panel.setAttribute('aria-label', 'Parts Cage inventory');
-  panel.hidden = true;
+  panel.hidden = !embedded;
   panel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   toggle.addEventListener('click', () => {
@@ -122,7 +126,7 @@ export function createPartsPanel(callbacks: PartsPanelCallbacks): PartsPanelCont
   function update(
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
-  ): void {
+  ): { outCount: number; orderCount: number; coreCount: number } {
     let outCount = 0;
     let coreCount = 0;
 
@@ -151,19 +155,20 @@ export function createPartsPanel(callbacks: PartsPanelCallbacks): PartsPanelCont
 
     ordersBox.hidden = orders.length === 0;
     const sig = orders.map((o) => `${o.id}:${Math.ceil(o.etaSec)}`).join('|');
-    if (sig === lastOrderSig) return;
-    lastOrderSig = sig;
-
-    orderList.replaceChildren();
-    for (const o of orders) {
-      const item = createEl('li', 'hud-parts-order-item');
-      item.append(
-        createEl('span', undefined, `+${o.qty} ${PART_LABELS[o.partType]}${o.rush ? ' (RUSH)' : ''}`),
-        createEl('span', undefined, `${Math.ceil(o.etaSec)}s`),
-      );
-      orderList.append(item);
+    if (sig !== lastOrderSig) {
+      lastOrderSig = sig;
+      orderList.replaceChildren();
+      for (const o of orders) {
+        const item = createEl('li', 'hud-parts-order-item');
+        item.append(
+          createEl('span', undefined, `+${o.qty} ${PART_LABELS[o.partType]}${o.rush ? ' (RUSH)' : ''}`),
+          createEl('span', undefined, `${Math.ceil(o.etaSec)}s`),
+        );
+        orderList.append(item);
+      }
     }
+    return { outCount, orderCount: orders.length, coreCount };
   }
 
-  return { element: area, update };
+  return { element: embedded ? panel : area, update };
 }

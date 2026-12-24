@@ -52,10 +52,13 @@ function clearActivePlacement(): void {
 
 export const hud = initHud({
   initialSpeed: gameScene.getSimState().speed,
+  initialViewMode: gameScene.getViewMode(),
   onSetSpeed: (speed) => {
     setSpeed(gameScene.getSimState(), speed);
     gameScene.notifyHud();
   },
+  onSetViewMode: (mode) => gameScene.setViewMode(mode),
+  onCycleViewMode: () => gameScene.cycleViewMode(),
   onPlacementModeChange: (mode) => {
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;

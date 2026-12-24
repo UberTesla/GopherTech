@@ -11,7 +11,7 @@ export interface StaffPanelCallbacks {
 
 export interface StaffPanelController {
   readonly element: HTMLElement;
-  update: (staff: readonly StaffSnapshot[]) => void;
+  update: (staff: readonly StaffSnapshot[]) => { count: number; tiredCount: number };
   destroy: () => void;
 }
 
@@ -73,8 +73,12 @@ interface StaffRowRefs {
   canFire: boolean;
 }
 
-export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelController {
-  let expanded = false;
+export function createStaffPanel(
+  callbacks: StaffPanelCallbacks,
+  options: { embedded?: boolean } = {},
+): StaffPanelController {
+  const embedded = Boolean(options.embedded);
+  let expanded = embedded;
   const rows = new Map<string, StaffRowRefs>();
 
   const area = createEl('div', 'hud-staff-area');
@@ -86,10 +90,10 @@ export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelCont
   const badge = createEl('span', 'hud-staff-badge', '(0)');
   toggle.append(toggleText, badge);
 
-  const panel = createEl('section', 'hud-staff-panel');
+  const panel = createEl('section', embedded ? 'hud-staff-embedded' : 'hud-staff-panel');
   panel.id = 'hud-staff-panel';
   panel.setAttribute('aria-label', 'Staff roster');
-  panel.hidden = true;
+  panel.hidden = !embedded;
   panel.addEventListener('pointerdown', (e) => e.stopPropagation());
 
   toggle.addEventListener('click', () => {
@@ -190,7 +194,7 @@ export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelCont
     return ref;
   }
 
-  function update(staff: readonly StaffSnapshot[]): void {
+  function update(staff: readonly StaffSnapshot[]): { count: number; tiredCount: number } {
     badge.textContent = `(${staff.length})`;
     const activeIds = new Set<string>();
     let totalPayroll = 0;
@@ -260,6 +264,7 @@ export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelCont
 
     toggle.dataset.alert = String(tiredCount > 0);
     payrollVal.textContent = `$${totalPayroll}`;
+    return { count: staff.length, tiredCount };
   }
 
   function destroy(): void {
@@ -267,5 +272,5 @@ export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelCont
     rows.clear();
   }
 
-  return { element: area, update, destroy };
+  return { element: embedded ? panel : area, update, destroy };
 }

@@ -15,9 +15,32 @@ import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import { CAMERA_LIMITS, DEFAULT_CAMERA, TILE_W, computeIsoLayout, getIsoDepth, gridToIso, isoToGrid } from './iso';
 import type { IsoCameraState, IsoLayout, IsoRotation } from './iso';
-import { RENDER_CONFIG, drawCabinet, drawComplianceInspector, drawFloorTile, drawPartsCage, drawPatronBody, drawTechBody } from './isoDraw';
+import { RENDER_CONFIG, VIEW_MODE_STORAGE_KEY, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
+import type { ViewMode } from './isoDraw';
+import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
 
 export { RENDER_CONFIG } from './isoDraw';
+export type { ViewMode } from './isoDraw';
+
+const VIEW_MODES: readonly ViewMode[] = ['solid', 'xray', 'outline'];
+
+function loadSavedViewMode(): ViewMode {
+  try {
+    const raw = globalThis.localStorage?.getItem(VIEW_MODE_STORAGE_KEY);
+    if (raw === 'solid' || raw === 'xray' || raw === 'outline') return raw;
+  } catch {
+    // Ignore storage access errors in restricted contexts.
+  }
+  return 'solid';
+}
+
+function persistViewMode(mode: ViewMode): void {
+  try {
+    globalThis.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage write errors in restricted contexts.
+  }
+}
 
 export interface MachineInspectionSnapshot {
   readonly machine: Machine;
@@ -67,6 +90,7 @@ export class GameScene extends Phaser.Scene {
   private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
   private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
+  private viewMode: ViewMode = loadSavedViewMode();
   private layout: IsoLayout;
   private statsAccumulatorMs = 0;
   private autoSaveAccumulatorMs = 0;
@@ -148,6 +172,21 @@ export class GameScene extends Phaser.Scene {
     this.focusedTechId = techId;
     this.focusedTechTimerMs = 2400;
     this.renderWorld();
+  }
+
+  public getViewMode(): ViewMode { return this.viewMode; }
+
+  public setViewMode(mode: ViewMode): void {
+    this.viewMode = mode;
+    persistViewMode(mode);
+    if (this.gridGraphics && this.dynamicGraphics) this.renderWorld();
+  }
+
+  public cycleViewMode(): ViewMode {
+    const idx = VIEW_MODES.indexOf(this.viewMode);
+    const next = VIEW_MODES[(idx + 1) % VIEW_MODES.length];
+    this.setViewMode(next);
+    return next;
   }
 
   public setStatsUpdateHandler(handler?: StatsUpdateHandler): void {
@@ -416,12 +455,13 @@ export class GameScene extends Phaser.Scene {
     for (const item of items) {
       if (item.kind === 'parts_cage') {
         const { sx, sy } = gridToIso(item.x, item.y, this.layout);
-        drawPartsCage(g, sx, sy, this.layout);
+        drawPartsCage(g, sx, sy, this.layout, this.viewMode);
       } else if (item.kind === 'cabinet') {
         const isEscalated = escalatedIds.has(item.machine.id);
         const marker = drawCabinet(
           g, item.machine, this.layout, flashBright,
           item.machine.id === this.selectedMachineId, slowPulseAlpha, isEscalated,
+          this.viewMode, this.flashElapsedMs,
         );
         if (marker.badgeY !== null && marker.badgeText !== null) {
           activeBadgeIds.add(item.machine.id);
