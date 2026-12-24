@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BUILD_COSTS,
+  WORLD_TUNING,
+  createDefaultWorld,
+  getStatsSnapshot,
+  hireTech,
+  placeTile,
+  setSpeed,
+  tickWorld,
+} from './world';
+import { isWalkableTile } from './pathfinding';
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+describe('world loop, economy, and actions', () => {
+  it('simulates 5 minutes deterministically with patrons, faults, repairs, and no NaNs', () => {
+    const state = createDefaultWorld();
+    const rng = createSeededRng(42);
+    const startingCash = state.cash;
+    let sawActivePatron = false;
+    let sawPartFetch = false;
+
+    for (let step = 0; step < 3000; step += 1) {
+      tickWorld(state, 0.1, rng);
+
+      if (state.machines.some((m) => m.state === 'IN_USE')) {
+        sawActivePatron = true;
+      }
+      if (state.techs.some((t) => t.state === 'WALKING_TO_PARTS')) {
+        sawPartFetch = true;
+      }
+
+      expect(Number.isNaN(state.cash)).toBe(false);
+      expect(Number.isNaN(state.reputation)).toBe(false);
+      for (const tech of state.techs) {
+        expect(Number.isNaN(tech.stamina)).toBe(false);
+        expect(Number.isNaN(tech.pos.x)).toBe(false);
+        expect(Number.isNaN(tech.pos.y)).toBe(false);
+      }
+    }
+
+    const totalRevenue = state.machines.reduce((sum, m) => sum + m.totalRevenue, 0);
+    const resolvedTickets = state.tickets.filter((t) => t.status === 'RESOLVED');
+
+    expect(state.elapsedSec).toBeCloseTo(300, 3);
+    expect(sawActivePatron).toBe(true);
+    expect(totalRevenue).toBeGreaterThan(0);
+    expect(state.cash).toBeGreaterThan(startingCash);
+    expect(state.tickets.length).toBeGreaterThan(0);
+    expect(resolvedTickets.length).toBeGreaterThan(0);
+    expect(sawPartFetch).toBe(true);
+    expect(getStatsSnapshot(state).techCount).toBe(2);
+  });
+
+  it('fully pauses elapsed time and revenue when speed is 0', () => {
+    const state = createDefaultWorld();
+    const rng = createSeededRng(7);
+
+    // Run briefly so patrons are actively playing on cabinets
+    for (let step = 0; step < 100; step += 1) {
+      tickWorld(state, 0.1, rng);
+    }
+
+    setSpeed(state, 0);
+    const elapsedAtPause = state.elapsedSec;
+    const cashAtPause = state.cash;
+
+    for (let step = 0; step < 50; step += 1) {
+      tickWorld(state, 0.1, rng);
+    }
+
+    expect(state.elapsedSec).toBe(elapsedAtPause);
+    expect(state.cash).toBe(cashAtPause);
+  });
+
+  it('placeTile rejects out-of-bounds or occupied tiles and deducts cost on valid placement', () => {
+    const state = createDefaultWorld();
+    const initialCash = state.cash;
+    const initialMachines = state.machines.length;
+
+    expect(placeTile(state, -1, 0, 'cabinet')).toBe(false);
+    expect(placeTile(state, state.grid.width, 0, 'parts_cage')).toBe(false);
+    // Starter cabinet occupies (4, 5)
+    expect(placeTile(state, 4, 5, 'cabinet')).toBe(false);
+    // Starter break_room occupies (1, 1)
+    expect(placeTile(state, 1, 1, 'parts_cage')).toBe(false);
+    // Starter tech Alex stands on (2, 4)
+    expect(placeTile(state, 2, 4, 'cabinet')).toBe(false);
+    expect(state.cash).toBe(initialCash);
+
+    expect(placeTile(state, 0, 0, 'cabinet')).toBe(true);
+    expect(state.cash).toBe(initialCash - BUILD_COSTS.cabinet);
+    expect(state.machines.length).toBe(initialMachines + 1);
+    expect(state.grid.tiles[0][0].type).toBe('cabinet');
+    expect(state.grid.tiles[0][0].walkable).toBe(false);
+  });
+
+  it('hireTech deducts the hiring fee and spawns the new tech on a walkable tile', () => {
+    const state = createDefaultWorld();
+    const initialCash = state.cash;
+    const initialCount = state.techs.length;
+
+    const hired = hireTech(state, 'Jordan');
+    expect(hired).not.toBeNull();
+    expect(hired!.name).toBe('Jordan');
+    expect(state.cash).toBe(initialCash - WORLD_TUNING.techHireCost);
+    expect(state.techs.length).toBe(initialCount + 1);
+    expect(isWalkableTile(state.grid, hired!.pos)).toBe(true);
+  });
+});
