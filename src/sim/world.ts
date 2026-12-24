@@ -36,6 +36,7 @@ export {
 export {
   PARTS_TUNING,
   PART_TYPES,
+  cancelPartOrder,
   getEligibleDonorMachines,
   getPartOrderCost,
   getPartRefurbCost,

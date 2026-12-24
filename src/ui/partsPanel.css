@@ -144,11 +144,28 @@
 
 .hud-parts-order-item {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   color: var(--hud-accent);
+}
+
+.hud-parts-order-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-parts-cancel {
+  min-inline-size: 1.45rem;
+  min-block-size: 1.45rem;
+  padding: 0 4px;
+  font-size: 0.68rem;
+  line-height: 1;
+  border-color: var(--hud-danger);
+  color: #fecaca;
 }
 
 @media (forced-colors: active) {

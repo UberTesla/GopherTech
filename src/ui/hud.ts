@@ -35,6 +35,7 @@ export interface HudCallbacks {
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
   onOrderPart?: (partType: PartType, qty: number, rush: boolean) => boolean;
+  onCancelPartOrder?: (orderId: string) => boolean;
   onRecyclePart?: (partType: PartType, qty: number) => boolean;
   onSwapFromDonor?: (targetMachineId: string, donorMachineId: string) => boolean;
   onRestoreDonor?: (machineId: string) => boolean;
@@ -149,6 +150,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (callbacks.onOrderPart?.(partType, qty, rush)) announce(rush ? 'Rush parts order submitted' : 'Standard parts order submitted');
       else announce('Insufficient cash to order part');
     },
+    onCancelOrder: (orderId) => {
+      if (callbacks.onCancelPartOrder?.(orderId)) announce('Part order cancelled & refunded');
+    },
     onRecyclePart: (partType, qty) => {
       if (callbacks.onRecyclePart?.(partType, qty)) announce('Recycled broken core for salvage credit');
     },
@@ -242,7 +246,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onTogglePower: (id) => announce(callbacks.onTogglePower?.(id) ? `Toggled power on ${id}` : `Cannot toggle power on ${id} right now`),
     onMove: (id) => callbacks.onMoveMachine?.(id),
     onStore: (id) => announce(callbacks.onStoreMachine?.(id) ? `Queued ${id.toUpperCase()} for removal` : `Cannot remove ${id.toUpperCase()} right now`),
-    onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? (t === 'EMERGENCY' ? 'Emergency Board call-in submitted' : 'Board inspector scheduled') : 'Cannot schedule inspector right now'),
+    onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? (t === 'EMERGENCY' ? 'Emergency Gaming call-in submitted' : 'Gaming inspector scheduled') : 'Cannot schedule inspector right now'),
     onStartManualDiagnosis: (d) => diagnosticModal.open(d),
     onSwapFromDonor: (t, d) => announce(callbacks.onSwapFromDonor?.(t, d) ? `Swaptronics: ${d.toUpperCase()} → ${t.toUpperCase()}` : 'Swaptronics failed'),
     onRestoreDonor: (id) => announce(callbacks.onRestoreDonor?.(id) ? `Restored ${id.toUpperCase()}` : 'Missing stock'),
@@ -316,8 +320,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     else {
       boardChip.hidden = false; boardChip.dataset.status = snapshot.inspectorStatus;
       boardChip.textContent = snapshot.inspectorStatus === 'SCHEDULED'
-        ? `Board: ETA ${Math.ceil(snapshot.inspectorTimerSec)}s`
-        : `Board: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
+        ? `Gaming: ETA ${Math.ceil(snapshot.inspectorTimerSec)}s`
+        : `Gaming: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
     }
 
     const tSummary = ticketQueue.update(tickets);

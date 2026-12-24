@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
+import { playEventSfx } from '../audio/sfx';
 import { FAULTS_BY_ID } from '../sim/faults';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, SimState, StaffRole, TechState, Ticket } from '../sim/types';
 import {
+  cancelPartOrder,
   createDefaultWorld,
   fireTech,
   getEligibleDonorMachines,
@@ -140,9 +142,19 @@ export class GameScene extends Phaser.Scene {
         text: 'SAVED',
         kind: 'repair',
       });
+      this.playPendingEventSfx();
       this.worldRenderer?.drainEvents(this.simState, this.layout);
     }
     return saved;
+  }
+
+  public cancelPartOrder(orderId: string): boolean {
+    const ok = cancelPartOrder(this.simState, orderId);
+    if (ok) {
+      this.renderFrame();
+      this.emitStatsSnapshot();
+    }
+    return ok;
   }
 
   public resetFloor(): void {
@@ -368,6 +380,7 @@ export class GameScene extends Phaser.Scene {
       this.focusedTechTimerMs = Math.max(0, this.focusedTechTimerMs - delta);
       if (this.focusedTechTimerMs === 0) this.focusedTechId = null;
     }
+    this.playPendingEventSfx();
     this.worldRenderer?.drainEvents(this.simState, this.layout);
     this.worldRenderer?.updatePopups(delta);
     this.renderFrame();
@@ -484,6 +497,14 @@ export class GameScene extends Phaser.Scene {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.cameraInput?.destroy();
     this.worldRenderer?.clearPooledLabels();
+  }
+
+  private playPendingEventSfx(): void {
+    const events = this.simState.events;
+    const limit = Math.min(events.length, 2);
+    for (let i = 0; i < limit; i += 1) {
+      playEventSfx(events[i].kind, events[i].text);
+    }
   }
 
   private renderFrame(): void {

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
+import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
 import {
   assignTechToMachine,
@@ -43,6 +44,8 @@ document.body.style.padding = '0';
 document.body.style.overflow = 'hidden';
 document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
+initAudioUnlock();
+
 export const gameScene = new GameScene();
 
 let placementMode: PlacementMode = null;
@@ -67,6 +70,7 @@ export const hud = initHud({
   onCycleViewMode: () => gameScene.cycleViewMode(),
   onToggleProjection: () => gameScene.toggleProjection(),
   onRecenterCamera: () => gameScene.recenterCamera(),
+  onToggleAudio: (muted) => setSfxMuted(muted),
   onPlacementModeChange: (mode) => {
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
@@ -144,6 +148,7 @@ export const hud = initHud({
     if (order) gameScene.notifyHud();
     return order !== null;
   },
+  onCancelPartOrder: (orderId) => gameScene.cancelPartOrder(orderId),
   onRecyclePart: (partType, qty) => {
     const ok = recycleBrokenPart(gameScene.getSimState(), partType, qty);
     if (ok) gameScene.notifyHud();

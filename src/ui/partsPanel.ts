@@ -13,6 +13,7 @@ export const PART_LABELS: Readonly<Record<PartType, string>> = {
 export interface PartsPanelCallbacks {
   onOrderPart: (partType: PartType, qty: number, rush: boolean) => void;
   onRecyclePart: (partType: PartType, qty: number) => void;
+  onCancelOrder?: (orderId: string) => void;
 }
 
 export interface PartsPanelController {
@@ -160,9 +161,20 @@ export function createPartsPanel(
       orderList.replaceChildren();
       for (const o of orders) {
         const item = createEl('li', 'hud-parts-order-item');
+        const meta = createEl('span', 'hud-parts-order-meta');
+        const eta = createEl('span', undefined, `${Math.ceil(o.etaSec)}s`);
+        const cancelBtn = createEl('button', 'hud-btn hud-parts-cancel', '✕');
+        cancelBtn.type = 'button';
+        cancelBtn.setAttribute('aria-label', 'Cancel order');
+        cancelBtn.title = 'Cancel order';
+        cancelBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onCancelOrder?.(o.id);
+        });
+        meta.append(eta, cancelBtn);
         item.append(
           createEl('span', undefined, `+${o.qty} ${PART_LABELS[o.partType]}${o.rush ? ' (RUSH)' : ''}`),
-          createEl('span', undefined, `${Math.ceil(o.etaSec)}s`),
+          meta,
         );
         orderList.append(item);
       }

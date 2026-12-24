@@ -101,12 +101,26 @@ export function orderPart(
     qty,
     etaSec: rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec,
     rush,
+    cost,
   };
   state.partOrders.push(order);
 
   const cage = findPartsCageTile(state.grid);
   emitFloorEvent(state, cage.x, cage.y, rush ? 'RUSH ORDER' : 'PART ORDERED', 'warn');
   return order;
+}
+
+export function cancelPartOrder(state: SimState, orderId: string): boolean {
+  const idx = state.partOrders.findIndex((o) => o.id === orderId);
+  if (idx === -1) return false;
+
+  const [order] = state.partOrders.splice(idx, 1);
+  const refund = order.cost ?? getPartOrderCost(order.partType, order.qty, order.rush);
+  state.cash += refund;
+
+  const cage = findPartsCageTile(state.grid);
+  emitFloorEvent(state, cage.x, cage.y, 'ORDER CANCELLED', 'warn');
+  return true;
 }
 
 export function tickPartOrders(state: SimState, dtSec: number): void {

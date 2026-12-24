@@ -115,6 +115,7 @@ export function createCabinetInspector(
   let canPrioritize = false;
   let canTogglePower = false;
   let canRelocate = false;
+  let canMove = false;
   let canScheduleStandard = false;
   let canScheduleEmergency = false;
   let canRestoreDonor = false;
@@ -310,7 +311,7 @@ export function createCabinetInspector(
   moveBtn.type = 'button';
   moveBtn.setAttribute('aria-disabled', 'true');
   moveBtn.addEventListener('click', () => {
-    if (!canRelocate || currentMachineId === null) return;
+    if (!canMove || currentMachineId === null) return;
     callbacks.onMove(currentMachineId);
   });
 
@@ -351,6 +352,7 @@ export function createCabinetInspector(
       canPrioritize = false;
       canTogglePower = false;
       canRelocate = false;
+      canMove = false;
       canScheduleStandard = false;
       canScheduleEmergency = false;
       canRestoreDonor = false;
@@ -375,7 +377,7 @@ export function createCabinetInspector(
       : machine.pendingInstall
         ? 'INSTALL QUEUED'
         : machine.state === 'AWAITING_INSPECTOR'
-          ? 'AWAITING GAMING BOARD'
+          ? 'AWAITING GAMING'
           : machine.state.replaceAll('_', ' ');
     stateBadge.dataset.state = machine.pendingRemoval
       ? 'REPAIRING'
@@ -502,7 +504,7 @@ export function createCabinetInspector(
         emergencyBoardBtn.textContent = `Emergency Call-In ($${COMPLIANCE_TUNING.emergencyFee} · ${COMPLIANCE_TUNING.emergencyEtaSec}s)`;
       } else if (inspector.status === 'SCHEDULED') {
         const eta = Math.ceil(inspector.etaSec);
-        complianceNote.textContent = `Board inspector scheduled (${inspector.visitType}): ETA ${eta}s.`;
+        complianceNote.textContent = `Gaming inspector scheduled (${inspector.visitType}): ETA ${eta}s.`;
         canScheduleStandard = false;
         canScheduleEmergency = inspector.visitType === 'STANDARD';
         standardBoardBtn.textContent = inspector.visitType === 'STANDARD' ? 'Standard Scheduled' : 'Emergency Scheduled';
@@ -532,16 +534,16 @@ export function createCabinetInspector(
     priorityBtn.setAttribute('aria-disabled', String(!canPrioritize));
 
     const isOff = machine.state === 'POWERED_OFF';
+    canMove = !machine.pendingRemoval && !machine.pendingInstall;
     canRelocate =
-      !machine.pendingRemoval &&
-      !machine.pendingInstall &&
+      canMove &&
       (isOff || machine.state === 'IDLE' || machine.state === 'IN_USE') &&
       machine.assignedTechId === null &&
       ticket?.status !== 'ASSIGNED';
     canTogglePower = canRelocate;
     powerBtn.textContent = isOff ? 'Power On' : 'Power Off';
     powerBtn.setAttribute('aria-disabled', String(!canTogglePower));
-    moveBtn.setAttribute('aria-disabled', String(!canRelocate));
+    moveBtn.setAttribute('aria-disabled', String(!canMove));
     storeBtn.textContent = machine.pendingRemoval ? 'Removal Queued' : 'To Storage';
     storeBtn.setAttribute('aria-disabled', String(!canRelocate));
   }

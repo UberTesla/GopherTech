@@ -1,5 +1,7 @@
 import type { Machine, SimEventKind, SimState, SlotTech } from './types';
+import { releaseTechAssignments } from './overrides';
 import { findNearestWalkableAdjacent, findPath, isInBounds, manhattanDistance } from './pathfinding';
+import { sendPatronLeaving } from './patron';
 
 const MAX_FLOOR_EVENTS = 40;
 
@@ -43,7 +45,37 @@ export function moveMachine(state: SimState, machineId: string, targetX: number,
   if (idx === -1) return false;
   const machine = state.machines[idx];
   if (machine.pos.x === targetX && machine.pos.y === targetY) return false;
-  if (!canRelocateMachine(state, machine) || !isFloorTileFree(state, targetX, targetY)) return false;
+  if (machine.pendingRemoval || machine.pendingInstall || !isFloorTileFree(state, targetX, targetY)) {
+    return false;
+  }
+
+  for (const patron of state.patrons) {
+    if (patron.targetMachineId === machineId && patron.state !== 'LEAVING') {
+      sendPatronLeaving(patron, state.grid);
+    }
+  }
+
+  const ticketIds = new Set(
+    state.tickets.filter((t) => t.machineId === machineId && t.status !== 'RESOLVED').map((t) => t.id),
+  );
+  for (const tech of state.techs) {
+    const workingTicket = tech.assignedTicketId !== null && ticketIds.has(tech.assignedTicketId);
+    const workingJob = tech.floorJob?.machineId === machineId;
+    const overriddenHere =
+      tech.override?.kind === 'ASSIGN_MACHINE' && tech.override.targetMachineId === machineId;
+    if (workingTicket || workingJob || overriddenHere || machine.assignedTechId === tech.id) {
+      releaseTechAssignments(state, tech);
+      tech.state = 'IDLE';
+    }
+  }
+
+  for (const ticket of state.tickets) {
+    if (ticket.machineId === machineId && ticket.status !== 'RESOLVED') {
+      ticket.status = 'OPEN';
+      ticket.assignedTechId = null;
+      ticket.needsEscalation = false;
+    }
+  }
 
   const { x: oldX, y: oldY } = machine.pos;
   state.grid.tiles[oldY][oldX] = { x: oldX, y: oldY, type: 'floor', walkable: true, entityId: null };
@@ -51,6 +83,7 @@ export function moveMachine(state: SimState, machineId: string, targetX: number,
     ...machine,
     pos: { x: targetX, y: targetY },
     state: 'POWERED_OFF',
+    oosReason: undefined,
     pendingInstall: true,
     pendingRemoval: false,
     patronId: null,
@@ -106,8 +139,14 @@ export function completeMachineInstall(state: SimState, machineId: string): bool
   if (idx === -1) return false;
 
   const machine = state.machines[idx];
+  const nextState =
+    machine.missingPart !== undefined
+      ? 'PARTS_DONOR'
+      : machine.activeFaultId !== null
+        ? 'FAULTED'
+        : 'IDLE';
   state.machines[idx] = {
-    ...machine, state: 'IDLE', pendingInstall: false, pendingRemoval: false,
+    ...machine, state: nextState, pendingInstall: false, pendingRemoval: false,
     patronId: null, assignedTechId: null, faultRollElapsedSec: 0, frustrationSec: 0,
   };
   emitFloorEvent(state, machine.pos.x, machine.pos.y, 'INSTALLED', 'repair');

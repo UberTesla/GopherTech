@@ -22,7 +22,7 @@ export interface InspectorOosController {
 
 const OOS_LABELS: Readonly<Record<OosReason, string>> = {
   NO_PARTS: 'OOS — NO PARTS',
-  AWAITING_BOARD: 'OOS — BOARD',
+  AWAITING_BOARD: 'OOS — GAMING',
   MANUAL: 'OOS — MANUAL',
   DONOR: 'OOS — DONOR',
 };

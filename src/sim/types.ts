@@ -221,6 +221,7 @@ export interface PartOrder {
   qty: number;
   etaSec: number;
   rush: boolean;
+  cost?: number;
 }
 
 export type SimSpeed = 0 | 1 | 2 | 3;

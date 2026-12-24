@@ -161,11 +161,6 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   setProjectionDisplay(currentProjection);
   strip.append(projBtn);
 
-  if (callbacks.onRecenterCamera) {
-    const recenter = callbacks.onRecenterCamera;
-    strip.append(makeBtn('⌖', 'Fit / Recenter camera (0)', () => recenter()));
-  }
-
   // 3. View mode 1-tap cycle
   strip.append(makeSep());
   const viewBtn = makeBtn(`👁 ${VIEW_SHORT[currentViewMode]}`, `View mode: ${VIEW_FULL[currentViewMode]} (tap to cycle)`, () => {
@@ -255,9 +250,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
 
   function setProjectionDisplay(mode: ProjectionMode): void {
     currentProjection = mode;
-    const textSpan = document.createElement('span');
-    textSpan.textContent = mode === 'topdown' ? 'Top' : 'Iso';
-    projBtn.replaceChildren(createProjectionIcon(mode), textSpan);
+    projBtn.replaceChildren(createProjectionIcon(mode));
     projBtn.dataset.projection = mode;
     projBtn.setAttribute('aria-pressed', String(mode === 'topdown'));
     const label = `Projection: ${mode === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`;
