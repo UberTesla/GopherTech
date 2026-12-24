@@ -1,7 +1,7 @@
 import type { Grid, GridPos, Machine, PartType, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime } from './faults';
-import { setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
-import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval } from './floorActions';
+import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
+import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 
 export const TECH_TUNING = {
@@ -173,6 +173,7 @@ export function claimNextTicket(
   tickets: Ticket[],
   machines: Machine[],
   grid: Grid,
+  inspectorOnSite = false,
 ): Ticket | null {
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
@@ -185,7 +186,12 @@ export function claimNextTicket(
     .filter((t) => {
       if (t.status !== 'OPEN' || t.assignedTechId !== null || !isRoleEligible(t)) return false;
       const m = machineById.get(t.machineId);
-      return m !== undefined && (m.state === 'FAULTED' || m.state === 'AWAITING_PART');
+      return (
+        m !== undefined &&
+        (m.state === 'FAULTED' ||
+          m.state === 'AWAITING_PART' ||
+          (inspectorOnSite && m.state === 'AWAITING_INSPECTOR'))
+      );
     })
     .sort((a, b) => {
       const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
@@ -239,7 +245,7 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
         }
         return tech;
       }
-      if (!claimNextTicket(tech, state.tickets, state.machines, state.grid)) {
+      if (!claimNextTicket(tech, state.tickets, state.machines, state.grid, state.inspector.status === 'ON_SITE')) {
         claimNextFloorJob(tech, state);
       }
       return tech;
@@ -285,6 +291,17 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
           tech.state = 'WALKING_TO_PARTS';
         }
+      } else if (machine.state === 'AWAITING_INSPECTOR') {
+        if (state.inspector.status === 'ON_SITE') {
+          state.machines[machineIndex] = startRepair({ ...machine, inspectorCleared: true }, tech.id);
+          emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
+          tech.state = 'REPAIRING';
+          tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+        } else {
+          ticket.status = 'OPEN';
+          ticket.assignedTechId = null;
+          resetTechToIdle(tech);
+        }
       } else {
         resetTechToIdle(tech);
       }
@@ -304,7 +321,27 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
 
       const { ticket, machine, machineIndex } = ctx;
       const fault = FAULTS_BY_ID[ticket.faultId];
-      if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
+      if (fault.requiresGamingBoard && !machine.inspectorCleared) {
+        if (state.inspector.status === 'ON_SITE') {
+          if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
+            state.machines[machineIndex] = setAwaitingPart(machine);
+            tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
+            tech.state = 'WALKING_TO_PARTS';
+          } else {
+            const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
+            state.machines[machineIndex] = startRepair({ ...ready, inspectorCleared: true }, tech.id);
+            emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
+            tech.state = 'REPAIRING';
+            tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
+          }
+        } else {
+          state.machines[machineIndex] = setAwaitingInspector(machine);
+          ticket.status = 'OPEN';
+          ticket.assignedTechId = null;
+          emitFloorEvent(state, machine.pos.x, machine.pos.y, 'NEED BOARD', 'warn');
+          resetTechToIdle(tech);
+        }
+      } else if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         state.machines[machineIndex] = setAwaitingPart(machine);
         tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
         tech.state = 'WALKING_TO_PARTS';
@@ -382,6 +419,9 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
       if (fault.requiredPart !== null && tech.carriedPart === fault.requiredPart) {
         tech.carriedPart = null;
+      }
+      if (fault.requiresGamingBoard) {
+        emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'RE-SEALED', 'repair');
       }
       state.machines[ctx.machineIndex] = startReboot(ctx.machine);
       ctx.ticket.status = 'RESOLVED';

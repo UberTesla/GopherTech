@@ -1,4 +1,4 @@
-import type { SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { InspectorVisitType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { createCameraControls } from './cameraControls';
@@ -16,6 +16,7 @@ export interface HudCallbacks {
   onTogglePower?: (machineId: string) => boolean;
   onMoveMachine?: (machineId: string) => void;
   onStoreMachine?: (machineId: string) => boolean;
+  onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCloseInspector?: () => void;
   camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
@@ -116,6 +117,9 @@ export function initHud(
   const faultedStat = createStatItem('Faulted', '0');
   statsWrap.append(cashStat.root, repStat.root, activeStat.root, faultedStat.root);
 
+  const boardChip = createEl('span', 'hud-board-chip', '');
+  boardChip.hidden = true;
+
   const speedToolbar = createEl('div', 'hud-toolbar');
   speedToolbar.setAttribute('role', 'toolbar');
   speedToolbar.setAttribute('focusgroup', 'toolbar wrap');
@@ -134,7 +138,7 @@ export function initHud(
     speedToolbar.append(btn);
   }
   installRovingTabindexFallback(speedToolbar);
-  topBar.append(statsWrap, speedToolbar);
+  topBar.append(statsWrap, boardChip, speedToolbar);
 
   // Collapsible ticket queue panel
   const ticketArea = createEl('div', 'hud-ticket-area');
@@ -261,6 +265,17 @@ export function initHud(
         announce(`Cannot queue ${machineId.toUpperCase()} for removal right now`);
       }
     },
+    onScheduleInspector: (type) => {
+      if (callbacks.onScheduleInspector?.(type)) {
+        announce(
+          type === 'EMERGENCY'
+            ? 'Emergency Gaming Board call-in submitted'
+            : 'Gaming Board inspector scheduled',
+        );
+      } else {
+        announce('Cannot schedule Gaming Board inspector right now');
+      }
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -368,6 +383,19 @@ export function initHud(
     faultedStat.root.dataset.alert = snapshot.faultedMachines > 0 ? 'true' : 'false';
     storedCount = snapshot.storedMachines;
     storageBtn.textContent = `Storage (${storedCount})`;
+
+    if (snapshot.inspectorStatus === 'IDLE') {
+      boardChip.hidden = true;
+    } else {
+      boardChip.hidden = false;
+      boardChip.dataset.status = snapshot.inspectorStatus;
+      const secs = Math.ceil(snapshot.inspectorTimerSec);
+      boardChip.textContent =
+        snapshot.inspectorStatus === 'SCHEDULED'
+          ? `Board: ETA ${secs}s`
+          : `Board: ON-SITE ${secs}s`;
+    }
+
     updateTicketList(tickets);
   }
 

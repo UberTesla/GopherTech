@@ -25,6 +25,7 @@ export type MachineState =
   | 'FAULTED'
   | 'DIAGNOSING'
   | 'AWAITING_PART'
+  | 'AWAITING_INSPECTOR'
   | 'REPAIRING'
   | 'REBOOTING'
   | 'POWERED_OFF';
@@ -68,6 +69,7 @@ export interface FaultDef {
   readonly requiredPart: PartType | null;
   readonly weight: number;
   readonly initialRole: StaffRole;
+  readonly requiresGamingBoard?: boolean;
 }
 
 export type TicketStatus = 'OPEN' | 'ASSIGNED' | 'RESOLVED';
@@ -99,6 +101,7 @@ export interface Machine {
   totalRevenue: number;
   pendingRemoval?: boolean;
   pendingInstall?: boolean;
+  inspectorCleared?: boolean;
 }
 
 export type FloorJobKind = 'install' | 'remove';
@@ -150,6 +153,19 @@ export interface SimEvent {
   kind: SimEventKind;
 }
 
+export type InspectorStatus = 'IDLE' | 'SCHEDULED' | 'ON_SITE';
+
+export type InspectorVisitType = 'STANDARD' | 'EMERGENCY';
+
+export interface InspectorState {
+  status: InspectorStatus;
+  etaSec: number;
+  onSiteRemainingSec: number;
+  visitType: InspectorVisitType | null;
+  x?: number;
+  y?: number;
+}
+
 export type SimSpeed = 0 | 1 | 2 | 3;
 
 export interface SimState {
@@ -165,4 +181,5 @@ export interface SimState {
   tickets: Ticket[];
   events: SimEvent[];
   partsInventory: Record<PartType, number>;
+  inspector: InspectorState;
 }

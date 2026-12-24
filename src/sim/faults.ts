@@ -19,7 +19,7 @@ export const FAULT_CATALOG: readonly FaultDef[] = [
   { id: 'TOUCH_DRIFT', severity: 3, baseDiagSec: 5, baseRepairSec: 7, requiredPart: null, weight: 7, initialRole: 'green_tech' },
   { id: 'TOUCH_DEAD', severity: 1, baseDiagSec: 7, baseRepairSec: 14, requiredPart: 'TOUCHSCREEN', weight: 3, initialRole: 'lead_tech' },
   { id: 'PSU_FAULT', severity: 1, baseDiagSec: 10, baseRepairSec: 18, requiredPart: 'POWER_SUPPLY', weight: 3, initialRole: 'lead_tech' },
-  { id: 'RAM_CLEAR_TILT', severity: 1, baseDiagSec: 12, baseRepairSec: 20, requiredPart: null, weight: 2, initialRole: 'lead_tech' },
+  { id: 'RAM_CLEAR_TILT', severity: 1, baseDiagSec: 12, baseRepairSec: 20, requiredPart: null, weight: 2, initialRole: 'lead_tech', requiresGamingBoard: true },
 ];
 
 export const FAULTS_BY_ID: Readonly<Record<FaultId, FaultDef>> = FAULT_CATALOG.reduce(

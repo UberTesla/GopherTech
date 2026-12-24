@@ -70,6 +70,43 @@
   color: var(--hud-accent);
 }
 
+.hud-inspector-state[data-state='AWAITING_INSPECTOR'] {
+  border-color: var(--hud-warn);
+  background: #0f172a;
+  color: #fde68a;
+}
+
+.hud-inspector-compliance {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.hud-compliance-note {
+  margin: 0;
+  font-size: 0.74rem;
+  color: #fde68a;
+}
+
+.hud-compliance-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.hud-compliance-btn {
+  border-color: var(--hud-warn);
+  color: #fef3c7;
+}
+
+.hud-compliance-emergency {
+  background: #78350f;
+}
+
 .hud-inspector-close {
   appearance: none;
   min-inline-size: 2rem;
@@ -240,6 +277,7 @@
 @media (forced-colors: active) {
   .hud-inspector,
   .hud-inspector-fault,
+  .hud-inspector-compliance,
   .hud-inspector-state,
   .hud-inspector-close {
     background: Canvas;

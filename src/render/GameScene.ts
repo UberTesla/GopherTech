@@ -1,12 +1,12 @@
 import Phaser from 'phaser';
 import { FAULTS_BY_ID } from '../sim/faults';
-import type { FaultDef, GridPos, Machine, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
+import type { FaultDef, GridPos, InspectorState, Machine, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
 import { createDefaultWorld, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import { CAMERA_LIMITS, DEFAULT_CAMERA, TILE_W, computeIsoLayout, getIsoDepth, gridToIso, isoToGrid } from './iso';
 import type { IsoCameraState, IsoLayout, IsoRotation } from './iso';
-import { RENDER_CONFIG, drawCabinet, drawFloorTile, drawPartsCage, drawPatronBody, drawTechBody } from './isoDraw';
+import { RENDER_CONFIG, drawCabinet, drawComplianceInspector, drawFloorTile, drawPartsCage, drawPatronBody, drawTechBody } from './isoDraw';
 
 export { RENDER_CONFIG } from './isoDraw';
 
@@ -14,6 +14,7 @@ export interface MachineInspectionSnapshot {
   readonly machine: Machine;
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
+  readonly inspector: InspectorState;
 }
 
 export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
@@ -30,7 +31,8 @@ type Renderable =
   | { kind: 'parts_cage'; depth: number; rx: number; x: number; y: number }
   | { kind: 'cabinet'; depth: number; rx: number; machine: Machine }
   | { kind: 'patron'; depth: number; rx: number; patron: Patron }
-  | { kind: 'tech'; depth: number; rx: number; tech: SlotTech };
+  | { kind: 'tech'; depth: number; rx: number; tech: SlotTech }
+  | { kind: 'inspector'; depth: number; rx: number };
 
 interface FloatingPopup { text: Phaser.GameObjects.Text; elapsedMs: number; startY: number; }
 
@@ -47,6 +49,7 @@ export class GameScene extends Phaser.Scene {
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private cameraInput?: IsoCameraInput;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
+  private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
   private cameraState: IsoCameraState = { ...DEFAULT_CAMERA };
   private layout: IsoLayout;
@@ -217,6 +220,8 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput?.destroy();
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
+    this.inspectorLabel?.destroy();
+    this.inspectorLabel = undefined;
     for (const popup of this.activePopups) popup.text.destroy();
     this.activePopups = [];
   }
@@ -265,6 +270,7 @@ export class GameScene extends Phaser.Scene {
 
     const g = this.dynamicGraphics;
     const flashBright = Math.floor(this.flashElapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
+    const slowPulseAlpha = 0.5 + 0.5 * Math.sin(this.flashElapsedMs / 450);
     g.clear();
 
     const items: Renderable[] = [];
@@ -288,18 +294,37 @@ export class GameScene extends Phaser.Scene {
       const d = getIsoDepth(t.pos.x, t.pos.y, this.layout);
       items.push({ kind: 'tech', depth: d.depth + 0.06, rx: d.rx, tech: t });
     }
+    const inspector = this.simState.inspector;
+    if (inspector.status === 'ON_SITE' && inspector.x !== undefined && inspector.y !== undefined) {
+      const d = getIsoDepth(inspector.x, inspector.y, this.layout);
+      items.push({ kind: 'inspector', depth: d.depth + 0.07, rx: d.rx });
+    }
     items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.rx - b.rx));
 
     const activeTechIds = new Set<string>();
+    let sawInspector = false;
     const fontSize = Math.max(9, Math.min(13, Math.floor(12 * scale)));
     for (const item of items) {
       if (item.kind === 'parts_cage') {
         const { sx, sy } = gridToIso(item.x, item.y, this.layout);
         drawPartsCage(g, sx, sy, this.layout);
       } else if (item.kind === 'cabinet') {
-        drawCabinet(g, item.machine, this.layout, flashBright, item.machine.id === this.selectedMachineId);
+        drawCabinet(g, item.machine, this.layout, flashBright, item.machine.id === this.selectedMachineId, slowPulseAlpha);
       } else if (item.kind === 'patron') {
         drawPatronBody(g, item.patron, this.layout);
+      } else if (item.kind === 'inspector') {
+        const anchor = drawComplianceInspector(g, inspector, this.layout, slowPulseAlpha);
+        if (anchor) {
+          sawInspector = true;
+          if (!this.inspectorLabel) {
+            this.inspectorLabel = this.add.text(anchor.sx, anchor.labelY, 'GB', {
+              fontFamily: 'system-ui, sans-serif', fontSize: `${fontSize}px`, fontStyle: 'bold',
+              color: '#fde68a', backgroundColor: 'rgba(30, 58, 138, 0.92)', padding: { x: 3, y: 1 },
+            }).setOrigin(0.5, 1);
+          } else {
+            this.inspectorLabel.setFontSize(`${fontSize}px`).setPosition(anchor.sx, anchor.labelY);
+          }
+        }
       } else {
         activeTechIds.add(item.tech.id);
         const { sx, labelY } = drawTechBody(g, item.tech, this.layout, flashBright);
@@ -320,6 +345,10 @@ export class GameScene extends Phaser.Scene {
     for (const [id, label] of this.techLabels.entries()) {
       if (!activeTechIds.has(id)) { label.destroy(); this.techLabels.delete(id); }
     }
+    if (!sawInspector && this.inspectorLabel) {
+      this.inspectorLabel.destroy();
+      this.inspectorLabel = undefined;
+    }
   }
 
   private emitSelectedMachine(): void {
@@ -328,7 +357,7 @@ export class GameScene extends Phaser.Scene {
     if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); return; }
     const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
     const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
-    this.onSelectMachine({ machine, fault, ticket });
+    this.onSelectMachine({ machine, fault, ticket, inspector: this.simState.inspector });
   }
 
   private emitStatsSnapshot(): void {

@@ -8,6 +8,7 @@ import {
   moveMachine,
   placeTile,
   prioritizeTicket,
+  scheduleInspector,
   setSpeed,
   storeMachine,
   toggleMachinePower,
@@ -82,6 +83,11 @@ export const hud = initHud({
       gameScene.notifyHud();
     }
     return stored;
+  },
+  onScheduleInspector: (type) => {
+    const ok = scheduleInspector(gameScene.getSimState(), type);
+    if (ok) gameScene.notifyHud();
+    return ok;
   },
   onCloseInspector: () => {
     gameScene.clearSelection();

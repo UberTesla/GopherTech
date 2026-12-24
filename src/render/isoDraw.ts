@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import type { Machine, MachineState, Patron, PatronState, SimEventKind, SlotTech, StaffRole, TechState, TileType } from '../sim/types';
+import type { InspectorState, Machine, MachineState, Patron, PatronState, SimEventKind, SlotTech, StaffRole, TechState, TileType } from '../sim/types';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 
@@ -29,11 +29,11 @@ export const RENDER_CONFIG = {
   },
   machineColors: {
     IDLE: 0x64748b, IN_USE: 0x22c55e, FAULTED: 0xef4444, DIAGNOSING: 0xfacc15,
-    AWAITING_PART: 0xf97316, REPAIRING: 0xeab308, REBOOTING: 0x38bdf8, POWERED_OFF: 0x334155,
+    AWAITING_PART: 0xf97316, AWAITING_INSPECTOR: 0x475569, REPAIRING: 0xeab308, REBOOTING: 0x38bdf8, POWERED_OFF: 0x334155,
   } as Readonly<Record<MachineState, number>>,
   beaconColors: {
     IDLE: 0x94a3b8, IN_USE: 0x4ade80, FAULTED: 0xff3b30, DIAGNOSING: 0xfde047,
-    AWAITING_PART: 0xfb923c, REPAIRING: 0xfacc15, REBOOTING: 0x38bdf8, POWERED_OFF: 0x1e293b,
+    AWAITING_PART: 0xfb923c, AWAITING_INSPECTOR: 0xf59e0b, REPAIRING: 0xfacc15, REBOOTING: 0x38bdf8, POWERED_OFF: 0x1e293b,
   } as Readonly<Record<MachineState, number>>,
   techColors: {
     IDLE: 0xf8fafc, WALKING_TO_CABINET: 0x84cc16, DIAGNOSING: 0xfacc15,
@@ -168,10 +168,12 @@ export function drawCabinet(
   layout: IsoLayout,
   flashBright: boolean,
   isSelected: boolean,
+  slowPulseAlpha = 1,
 ): void {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const isFaulted = machine.state === 'FAULTED';
+  const isAwaitingInspector = machine.state === 'AWAITING_INSPECTOR';
   const color = isFaulted && !flashBright ? RENDER_CONFIG.faultFlashDimColor : RENDER_CONFIG.machineColors[machine.state];
   const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
   const k = RENDER_CONFIG.cabinetInset;
@@ -181,6 +183,10 @@ export function drawCabinet(
       ? (flashBright ? 0xf59e0b : 0x78350f)
       : (flashBright ? 0x38bdf8 : 0x0369a1);
     g.lineStyle(2.5, ringColor, 1);
+    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96);
+    g.strokePath();
+  } else if (isAwaitingInspector) {
+    g.lineStyle(2.5, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
     diamondPath(g, sx, sy, hw * 0.96, hh * 0.96);
     g.strokePath();
   }
@@ -209,20 +215,43 @@ export function drawCabinet(
   const by = sy - h - Math.max(2, 4 * scale);
   const br = Math.max(2.5, 4.5 * scale);
   const hasFloorJob = Boolean(machine.pendingRemoval || machine.pendingInstall);
-  const lit = hasFloorJob || (machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright));
+  const lit = hasFloorJob || isAwaitingInspector || (machine.state !== 'POWERED_OFF' && (!isFaulted || flashBright));
   const bColor = machine.pendingRemoval
     ? (flashBright ? 0xf59e0b : 0x78350f)
     : machine.pendingInstall
       ? (flashBright ? 0x38bdf8 : 0x0369a1)
       : (lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b);
   if (lit && (machine.state !== 'IDLE' || hasFloorJob)) {
-    g.fillStyle(bColor, isFaulted ? 0.42 : 0.28);
+    const haloAlpha = isAwaitingInspector
+      ? 0.2 + 0.45 * slowPulseAlpha
+      : isFaulted
+        ? 0.42
+        : 0.28;
+    g.fillStyle(bColor, haloAlpha);
     g.fillCircle(sx, by, br * 1.9);
   }
   g.fillStyle(bColor, 1);
   g.lineStyle(1, 0x0f172a, 0.9);
   g.fillCircle(sx, by, br);
   g.strokeCircle(sx, by, br);
+
+  // Gold/black Gaming Board seal padlock badge above sealed cabinets
+  if (isAwaitingInspector) {
+    const bw = Math.max(8, 12 * scale);
+    const bh = Math.max(7, 10 * scale);
+    const badgeY = by - br - bh * 0.9 - Math.max(2, 3 * scale);
+    // Shackle arch
+    g.lineStyle(Math.max(1.2, 1.8 * scale), 0xfbbf24, 1);
+    g.strokeCircle(sx, badgeY - bh * 0.3, bw * 0.24);
+    // Shield/lock body
+    g.fillStyle(0x0f172a, 0.96);
+    g.lineStyle(Math.max(1.2, 1.6 * scale), 0xfbbf24, 1);
+    g.fillRect(sx - bw * 0.5, badgeY - bh * 0.25, bw, bh * 0.85);
+    g.strokeRect(sx - bw * 0.5, badgeY - bh * 0.25, bw, bh * 0.85);
+    // Keyhole accent
+    g.fillStyle(0xfbbf24, 0.7 + 0.3 * slowPulseAlpha);
+    g.fillCircle(sx, badgeY + bh * 0.17, Math.max(1.2, 1.8 * scale));
+  }
 }
 
 export function drawTechBody(
@@ -281,4 +310,44 @@ export function drawPatronBody(
   g.fillStyle(shadeHex(color, 1.12), 1);
   g.fillCircle(sx, sy - bodyH - r * 0.12, r * 0.58);
   g.strokeCircle(sx, sy - bodyH - r * 0.12, r * 0.58);
+}
+
+export function drawComplianceInspector(
+  g: Phaser.GameObjects.Graphics,
+  inspector: InspectorState,
+  layout: IsoLayout,
+  slowPulseAlpha: number,
+): { sx: number; labelY: number } | null {
+  if (inspector.status !== 'ON_SITE' || inspector.x === undefined || inspector.y === undefined) {
+    return null;
+  }
+  const { scale, verticalScale } = layout;
+  const { sx, sy } = gridToIso(inspector.x, inspector.y, layout);
+  const r = Math.max(4.5, TILE_W * scale * (RENDER_CONFIG.techRadiusRatio * 1.08));
+  const bodyH = Math.max(9, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.68 * verticalScale);
+
+  // Subtle gold authority halo on the tile
+  g.lineStyle(2, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
+  g.fillStyle(0xfbbf24, 0.18);
+  g.fillEllipse(sx, sy + 1.5 * scale, r * 3.0, r * 1.6);
+  g.strokeEllipse(sx, sy + 1.5 * scale, r * 3.0, r * 1.6);
+
+  // Shadow + navy/gold inspector cylinder
+  g.fillStyle(0x020617, 0.48);
+  g.fillEllipse(sx, sy + 2 * scale, r * 2.2, r * 1.15);
+  g.fillStyle(0x1e3a8a, 1);
+  g.fillRect(sx - r, sy - bodyH, r * 2, bodyH);
+  g.fillEllipse(sx, sy, r * 2, r * 0.95);
+  // Gold collar band
+  g.fillStyle(0xfbbf24, 1);
+  g.fillRect(sx - r, sy - bodyH * 0.72, r * 2, Math.max(2, bodyH * 0.18));
+  // Top cap with gold trim
+  g.fillStyle(0x172554, 1);
+  g.lineStyle(1.6, 0xfbbf24, 1);
+  g.fillEllipse(sx, sy - bodyH, r * 2, r * 0.95);
+  g.strokeEllipse(sx, sy - bodyH, r * 2, r * 0.95);
+  g.fillStyle(0xfbbf24, 1);
+  g.fillCircle(sx, sy - bodyH, Math.max(2, r * 0.34));
+
+  return { sx, labelY: sy - bodyH - r * 0.7 };
 }

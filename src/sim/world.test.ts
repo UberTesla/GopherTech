@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILD_COSTS,
+  COMPLIANCE_TUNING,
   HIRE_COSTS,
   createDefaultWorld,
   deployStoredMachine,
@@ -8,6 +9,7 @@ import {
   hireTech,
   moveMachine,
   placeTile,
+  scheduleInspector,
   setSpeed,
   storeMachine,
   tickWorld,
@@ -189,5 +191,57 @@ describe('world loop, economy, and actions', () => {
       if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
     }
     expect(state.machines.find((m) => m.id === 'cab-1')!.pendingInstall).toBeFalsy();
+  });
+
+  it('holds RAM_CLEAR_TILT in AWAITING_INSPECTOR until Gaming Board arrives and re-seals', () => {
+    const state = createDefaultWorld();
+    const rng = () => 0.99; // prevent random extra faults during test
+
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'RAM_CLEAR_TILT');
+
+    // Run until Lead Tech diagnoses cab-1 and parks it in AWAITING_INSPECTOR
+    for (let step = 0; step < 250; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (state.machines.find((m) => m.id === 'cab-1')?.state === 'AWAITING_INSPECTOR') break;
+    }
+    const sealedCab = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(sealedCab.state).toBe('AWAITING_INSPECTOR');
+    expect(sealedCab.totalRevenue).toBe(0);
+    expect(state.inspector.status).toBe('IDLE');
+    expect(getStatsSnapshot(state).faultedMachines).toBeGreaterThanOrEqual(1);
+
+    // Stay in AWAITING_INSPECTOR while nobody is scheduled
+    for (let step = 0; step < 100; step += 1) {
+      tickWorld(state, 0.1, rng);
+    }
+    expect(state.machines.find((m) => m.id === 'cab-1')?.state).toBe('AWAITING_INSPECTOR');
+    expect(state.machines.find((m) => m.id === 'cab-1')?.totalRevenue).toBe(0);
+
+    // Schedule emergency inspector and verify fee deduction + ETA
+    const cashBeforeCall = state.cash;
+    expect(scheduleInspector(state, 'EMERGENCY')).toBe(true);
+    expect(state.cash).toBe(cashBeforeCall - COMPLIANCE_TUNING.emergencyFee);
+    expect(state.inspector.status).toBe('SCHEDULED');
+    expect(getStatsSnapshot(state).inspectorStatus).toBe('SCHEDULED');
+
+    let sawOnSite = false;
+    let sawResealed = false;
+    let sawFixed = false;
+    for (let step = 0; step < 600; step += 1) {
+      tickWorld(state, 0.1, rng);
+      if (state.inspector.status === 'ON_SITE') sawOnSite = true;
+      for (const ev of state.events.splice(0)) {
+        if (ev.text === 'RE-SEALED') sawResealed = true;
+      }
+      const cab = state.machines.find((m) => m.id === 'cab-1')!;
+      if (cab.state === 'IDLE' && cab.activeFaultId === null) sawFixed = true;
+      if (sawFixed && state.inspector.status === 'IDLE') break;
+    }
+
+    expect(sawOnSite).toBe(true);
+    expect(sawResealed).toBe(true);
+    expect(sawFixed).toBe(true);
+    expect(state.inspector.status).toBe('IDLE');
   });
 });

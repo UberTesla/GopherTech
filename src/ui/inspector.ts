@@ -1,11 +1,13 @@
 import './inspector.css';
+import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { FaultDef, FaultId, Machine, MachineState, Ticket } from '../sim/types';
+import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, Ticket } from '../sim/types';
 
 export interface CabinetInspectorData {
   readonly machine: Machine;
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
+  readonly inspector: InspectorState;
 }
 
 export interface InspectorCallbacks {
@@ -13,6 +15,7 @@ export interface InspectorCallbacks {
   onTogglePower: (machineId: string) => void;
   onMove: (machineId: string) => void;
   onStore: (machineId: string) => void;
+  onScheduleInspector: (type: InspectorVisitType) => void;
   onClose: () => void;
 }
 
@@ -68,6 +71,7 @@ const FAULT_VISIBLE_STATES: readonly MachineState[] = [
   'FAULTED',
   'DIAGNOSING',
   'AWAITING_PART',
+  'AWAITING_INSPECTOR',
   'REPAIRING',
 ];
 
@@ -95,6 +99,8 @@ export function createCabinetInspector(
   let canPrioritize = false;
   let canTogglePower = false;
   let canRelocate = false;
+  let canScheduleStandard = false;
+  let canScheduleEmergency = false;
 
   const panel = createEl('aside', 'hud-inspector');
   panel.setAttribute('aria-label', 'Cabinet inspector');
@@ -162,6 +168,29 @@ export function createCabinetInspector(
 
   meters.append(wearRow, frustRow);
 
+  // Gaming Board compliance panel (shown only when AWAITING_INSPECTOR)
+  const complianceBox = createEl('div', 'hud-inspector-compliance');
+  complianceBox.hidden = true;
+  const complianceNote = createEl('p', 'hud-compliance-note', '');
+  const complianceActions = createEl('div', 'hud-compliance-actions');
+
+  const standardBoardBtn = createEl('button', 'hud-btn hud-inspector-btn hud-compliance-btn', 'Schedule Standard');
+  standardBoardBtn.type = 'button';
+  standardBoardBtn.addEventListener('click', () => {
+    if (!canScheduleStandard) return;
+    callbacks.onScheduleInspector('STANDARD');
+  });
+
+  const emergencyBoardBtn = createEl('button', 'hud-btn hud-inspector-btn hud-compliance-btn hud-compliance-emergency', 'Emergency Call-In');
+  emergencyBoardBtn.type = 'button';
+  emergencyBoardBtn.addEventListener('click', () => {
+    if (!canScheduleEmergency) return;
+    callbacks.onScheduleInspector('EMERGENCY');
+  });
+
+  complianceActions.append(standardBoardBtn, emergencyBoardBtn);
+  complianceBox.append(complianceNote, complianceActions);
+
   // Action buttons
   const actions = createEl('div', 'hud-inspector-actions');
   const priorityBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Priority Dispatch');
@@ -197,7 +226,7 @@ export function createCabinetInspector(
   });
 
   actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
-  panel.append(header, faultBox, meters, actions);
+  panel.append(header, faultBox, complianceBox, meters, actions);
 
   function update(data: CabinetInspectorData | null): void {
     if (data === null) {
@@ -205,11 +234,13 @@ export function createCabinetInspector(
       canPrioritize = false;
       canTogglePower = false;
       canRelocate = false;
+      canScheduleStandard = false;
+      canScheduleEmergency = false;
       panel.hidden = true;
       return;
     }
 
-    const { machine, fault, ticket } = data;
+    const { machine, fault, ticket, inspector } = data;
     currentMachineId = machine.id;
     panel.hidden = false;
 
@@ -218,7 +249,9 @@ export function createCabinetInspector(
       ? 'REMOVAL QUEUED'
       : machine.pendingInstall
         ? 'INSTALL QUEUED'
-        : machine.state.replaceAll('_', ' ');
+        : machine.state === 'AWAITING_INSPECTOR'
+          ? 'AWAITING GAMING BOARD'
+          : machine.state.replaceAll('_', ' ');
     stateBadge.dataset.state = machine.pendingRemoval
       ? 'REPAIRING'
       : machine.pendingInstall
@@ -262,6 +295,40 @@ export function createCabinetInspector(
       frustVal.textContent = `${frustPct}%`;
       frustBar.value = frustPct;
       frustBar.dataset.tone = frustPct >= 70 ? 'high' : frustPct >= 35 ? 'warn' : 'ok';
+    }
+
+    const isAwaitingBoard = machine.state === 'AWAITING_INSPECTOR';
+    complianceBox.hidden = !isAwaitingBoard;
+    if (isAwaitingBoard) {
+      if (inspector.status === 'IDLE') {
+        complianceNote.textContent = 'CPU security seal intact. Inspector required to open cage.';
+        canScheduleStandard = true;
+        canScheduleEmergency = true;
+        standardBoardBtn.textContent = `Schedule Standard ($${COMPLIANCE_TUNING.standardFee} · ${COMPLIANCE_TUNING.standardEtaSec}s)`;
+        emergencyBoardBtn.textContent = `Emergency Call-In ($${COMPLIANCE_TUNING.emergencyFee} · ${COMPLIANCE_TUNING.emergencyEtaSec}s)`;
+      } else if (inspector.status === 'SCHEDULED') {
+        const eta = Math.ceil(inspector.etaSec);
+        complianceNote.textContent = `Board inspector scheduled (${inspector.visitType}): ETA ${eta}s.`;
+        canScheduleStandard = false;
+        canScheduleEmergency = inspector.visitType === 'STANDARD';
+        standardBoardBtn.textContent = inspector.visitType === 'STANDARD' ? 'Standard Scheduled' : 'Emergency Scheduled';
+        emergencyBoardBtn.textContent =
+          inspector.visitType === 'STANDARD'
+            ? `Upgrade Emergency ($${COMPLIANCE_TUNING.emergencyFee - COMPLIANCE_TUNING.standardFee})`
+            : 'Emergency En Route';
+      } else {
+        const left = Math.ceil(inspector.onSiteRemainingSec);
+        complianceNote.textContent = `Inspector ON-SITE (${left}s left). Lead Tech will break seal.`;
+        canScheduleStandard = true;
+        canScheduleEmergency = true;
+        standardBoardBtn.textContent = `Extend Free (+${COMPLIANCE_TUNING.extendVisitSec}s)`;
+        emergencyBoardBtn.textContent = `Extend +${COMPLIANCE_TUNING.extendVisitSec}s ($${COMPLIANCE_TUNING.extendFeeEmergency})`;
+      }
+      standardBoardBtn.setAttribute('aria-disabled', String(!canScheduleStandard));
+      emergencyBoardBtn.setAttribute('aria-disabled', String(!canScheduleEmergency));
+    } else {
+      canScheduleStandard = false;
+      canScheduleEmergency = false;
     }
 
     const hasOpenUnclaimed =

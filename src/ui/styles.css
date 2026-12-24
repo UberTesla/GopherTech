@@ -102,6 +102,25 @@
   color: var(--hud-danger);
 }
 
+.hud-board-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 999px;
+  background: #0f172a;
+  color: #fde68a;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-board-chip[data-status='ON_SITE'] {
+  border-color: #fbbf24;
+  background: #1e3a8a;
+  color: #fef08a;
+}
+
 .hud-toolbar,
 .hud-bottom-bar {
   display: flex;
@@ -365,6 +384,7 @@
   .hud-bottom-bar,
   .hud-ticket-panel,
   .hud-ticket-item,
+  .hud-board-chip,
   .hud-status,
   .hud-btn {
     background: Canvas;

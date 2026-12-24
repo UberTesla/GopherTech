@@ -1,9 +1,11 @@
-import type { Grid, GridPos, GridTile, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech, StaffRole } from './types';
+import type { Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, PartType, SimEventKind, SimSpeed, SimState, SlotTech, StaffRole } from './types';
+import { createDefaultInspector, tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
+export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
@@ -16,6 +18,9 @@ export interface WorldStatsSnapshot {
   readonly faultedMachines: number;
   readonly storedMachines: number;
   readonly techCount: number;
+  readonly inspectorStatus: InspectorStatus;
+  readonly inspectorTimerSec: number;
+  readonly inspectorVisitType: InspectorVisitType | null;
 }
 
 export const WORLD_TUNING = {
@@ -144,6 +149,7 @@ export function createDefaultWorld(): SimState {
   const state: SimState = {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
     grid, machines, storedMachines: [], techs, patrons: [], tickets: [], events: [], partsInventory,
+    inspector: createDefaultInspector(),
   };
 
   worldCounters.set(state, {
@@ -179,6 +185,8 @@ export function tickWorld(
 
   // Move patrons along paths, seat on arrival, leave when sessions end or cabinets fault out
   tickPatrons(state, dtSec);
+  // Advance Gaming Board inspector scheduling and on-site visit window
+  tickInspector(state, dtSec);
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
@@ -390,6 +398,7 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       machine.state === 'FAULTED' ||
       machine.state === 'DIAGNOSING' ||
       machine.state === 'AWAITING_PART' ||
+      machine.state === 'AWAITING_INSPECTOR' ||
       machine.state === 'REPAIRING'
     ) {
       faultedMachines += 1;
@@ -399,5 +408,8 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
   return {
     cash: state.cash, reputation: state.reputation, openTickets,
     activeMachines, faultedMachines, storedMachines: state.storedMachines.length, techCount: state.techs.length,
+    inspectorStatus: state.inspector.status,
+    inspectorTimerSec: state.inspector.status === 'SCHEDULED' ? state.inspector.etaSec : state.inspector.onSiteRemainingSec,
+    inspectorVisitType: state.inspector.visitType,
   };
 }

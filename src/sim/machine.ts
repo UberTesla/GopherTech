@@ -118,8 +118,30 @@ export function setAwaitingPart(machine: Machine): Machine {
   };
 }
 
+export function setAwaitingInspector(machine: Machine): Machine {
+  assertState(machine, ['DIAGNOSING', 'AWAITING_PART'], 'setAwaitingInspector');
+
+  if (machine.activeFaultId === null) {
+    throw new Error(`Machine "${machine.id}" cannot setAwaitingInspector without an activeFaultId`);
+  }
+
+  const faultDef = FAULTS_BY_ID[machine.activeFaultId];
+  if (!faultDef.requiresGamingBoard) {
+    throw new Error(
+      `Machine "${machine.id}" fault "${faultDef.id}" does not require Gaming Board approval`,
+    );
+  }
+
+  return {
+    ...machine,
+    state: 'AWAITING_INSPECTOR',
+    assignedTechId: null,
+    inspectorCleared: false,
+  };
+}
+
 export function startRepair(machine: Machine, techId: string): Machine {
-  assertState(machine, ['DIAGNOSING', 'AWAITING_PART'], 'startRepair');
+  assertState(machine, ['DIAGNOSING', 'AWAITING_PART', 'AWAITING_INSPECTOR'], 'startRepair');
   assertNonEmptyId(techId, 'techId', machine.id);
 
   if (machine.activeFaultId === null) {
@@ -130,6 +152,11 @@ export function startRepair(machine: Machine, techId: string): Machine {
   if (machine.state === 'DIAGNOSING' && faultDef.requiredPart !== null) {
     throw new Error(
       `Machine "${machine.id}" fault "${faultDef.id}" requires part "${faultDef.requiredPart}" and must transition through AWAITING_PART before repair`,
+    );
+  }
+  if (faultDef.requiresGamingBoard && !machine.inspectorCleared) {
+    throw new Error(
+      `Machine "${machine.id}" fault "${faultDef.id}" requires Gaming Board approval before repair`,
     );
   }
 
@@ -168,6 +195,7 @@ export function togglePower(machine: Machine): Machine {
       faultRollElapsedSec: 0,
       frustrationSec: 0,
       rebootRemainingSec: 0,
+      inspectorCleared: false,
     };
   }
 
@@ -181,6 +209,7 @@ export function togglePower(machine: Machine): Machine {
       faultRollElapsedSec: 0,
       frustrationSec: 0,
       rebootRemainingSec: 0,
+      inspectorCleared: false,
     };
   }
 
@@ -302,6 +331,7 @@ export function tickMachine(
             frustrationSec: 0,
             faultRollElapsedSec: 0,
             rebootRemainingSec: 0,
+            inspectorCleared: false,
           },
           revenueEarned: 0,
           faultTriggered: null,
@@ -325,6 +355,7 @@ export function tickMachine(
     case 'IDLE':
     case 'DIAGNOSING':
     case 'AWAITING_PART':
+    case 'AWAITING_INSPECTOR':
     case 'REPAIRING':
     case 'POWERED_OFF':
       return {

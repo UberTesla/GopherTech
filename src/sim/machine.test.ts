@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assignPatron,
   createMachine,
+  setAwaitingInspector,
   setAwaitingPart,
   startDiagnosis,
   startReboot,
@@ -80,6 +81,13 @@ describe('machine state machine', () => {
     if (FAULTS_BY_ID[faultId].requiredPart !== null) {
       machine = setAwaitingPart(machine);
     }
+    if (FAULTS_BY_ID[faultId].requiresGamingBoard) {
+      expect(() => startRepair(machine, 'tech-1')).toThrow(/Gaming Board/);
+      machine = setAwaitingInspector(machine);
+      expect(machine.state).toBe('AWAITING_INSPECTOR');
+      expect(() => startRepair(machine, 'tech-1')).toThrow(/Gaming Board/);
+      machine = { ...machine, inspectorCleared: true };
+    }
     machine = startRepair(machine, 'tech-1');
     machine = startReboot(machine);
 
@@ -95,6 +103,7 @@ describe('machine state machine', () => {
     expect(done.rebootCompleted).toBe(true);
     expect(done.machine.state).toBe('IDLE');
     expect(done.machine.rebootRemainingSec).toBe(0);
+    expect(Boolean(done.machine.inspectorCleared)).toBe(false);
   });
 
   it('togglePower disables and restores a cabinet cleanly without leaving invalid state', () => {
