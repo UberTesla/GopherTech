@@ -11,6 +11,11 @@
   backdrop-filter: blur(8px);
 }
 
+.hud-inspector[hidden],
+.hud-inspector [hidden] {
+  display: none !important;
+}
+
 .hud-inspector-header {
   display: flex;
   align-items: center;

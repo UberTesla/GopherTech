@@ -40,6 +40,10 @@
   box-sizing: border-box;
 }
 
+.hud-overlay [hidden] {
+  display: none !important;
+}
+
 .hud-top-row {
   display: flex;
   align-items: flex-start;

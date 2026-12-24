@@ -96,6 +96,9 @@ export function createCabinetInspector(
   const panel = createEl('aside', 'hud-inspector');
   panel.setAttribute('aria-label', 'Cabinet inspector');
   panel.hidden = true;
+  panel.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+  });
 
   // Header
   const header = createEl('div', 'hud-inspector-header');
@@ -107,7 +110,10 @@ export function createCabinetInspector(
   const closeBtn = createEl('button', 'hud-inspector-close', '×');
   closeBtn.type = 'button';
   closeBtn.setAttribute('aria-label', 'Close cabinet inspector');
-  closeBtn.addEventListener('click', () => callbacks.onClose());
+  closeBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    callbacks.onClose();
+  });
   header.append(titleWrap, closeBtn);
 
   // Fault detail block
