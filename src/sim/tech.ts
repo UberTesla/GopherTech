@@ -2,9 +2,18 @@ import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './typ
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
 import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
+import {
+  MEAL_TUNING,
+  appendMealEntry,
+  checkAndFlagRepeatIssue,
+  getRepairMealReason,
+  getStaffInitials,
+  shouldFlagMissedSignOff,
+} from './meal';
 import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech } from './parts';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 import {
+  PART_COSTS,
   TECH_TUNING,
   advanceAlongPath,
   clampStat,
@@ -164,18 +173,43 @@ export function tickTech(
       const fault = FAULTS_BY_ID[ticket.faultId];
 
       if (machine.state === 'FAULTED') {
-        state.machines[machineIndex] = startDiagnosis(machine, tech.id);
+        const nextM = startDiagnosis(machine, tech.id);
+        state.machines[machineIndex] = nextM;
+        const missedSignOff = shouldFlagMissedSignOff(tech, rng);
+        appendMealEntry(nextM, {
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          role: tech.role, reason: 'DIAG', faultId: fault.id,
+          ...(missedSignOff ? { missedSignOff: true, note: 'Rushed entry' } : {}),
+        });
+        if (checkAndFlagRepeatIssue(nextM, tech, fault.id, state.elapsedSec, rng)) {
+          emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
+        }
         tech.state = 'DIAGNOSING';
         tech.actionRemainingSec = getEffectiveDiagTime(fault, tech.skill);
       } else if (machine.state === 'DIAGNOSING' && ticket.assignedTechId === tech.id) {
-        state.machines[machineIndex] = { ...machine, assignedTechId: tech.id };
+        const nextM = { ...machine, assignedTechId: tech.id };
+        state.machines[machineIndex] = nextM;
         ticket.needsEscalation = false;
         ticket.escalated = true;
+        appendMealEntry(nextM, {
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          role: tech.role, reason: 'DIAG', faultId: fault.id, note: 'Lead takeover',
+        });
+        if (checkAndFlagRepeatIssue(nextM, tech, fault.id, state.elapsedSec, rng)) {
+          emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
+        }
         tech.state = 'DIAGNOSING';
         tech.actionRemainingSec = getEffectiveDiagTime(fault, tech.skill);
       } else if (machine.state === 'AWAITING_PART') {
         if (fault.requiredPart === null || tech.carriedPart === fault.requiredPart) {
-          state.machines[machineIndex] = startRepair(machine, tech.id);
+          const nextM = startRepair(machine, tech.id);
+          state.machines[machineIndex] = nextM;
+          const missedSignOff = shouldFlagMissedSignOff(tech, rng);
+          appendMealEntry(nextM, {
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null),
+            faultId: fault.id, ...(missedSignOff ? { missedSignOff: true } : {}),
+          });
           tech.state = 'REPAIRING';
           tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
         } else {
@@ -184,7 +218,13 @@ export function tickTech(
         }
       } else if (machine.state === 'AWAITING_INSPECTOR') {
         if (state.inspector.status === 'ON_SITE') {
-          state.machines[machineIndex] = startRepair({ ...machine, inspectorCleared: true }, tech.id);
+          const nextM = startRepair({ ...machine, inspectorCleared: true }, tech.id);
+          state.machines[machineIndex] = nextM;
+          appendMealEntry(nextM, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'SEAL_BREAK', faultId: fault.id });
+          appendMealEntry(nextM, {
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null), faultId: fault.id,
+          });
           emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
           tech.state = 'REPAIRING';
           tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
@@ -230,7 +270,9 @@ export function tickTech(
             tech.state = 'WALKING_TO_PARTS';
           } else {
             const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
-            state.machines[machineIndex] = startRepair({ ...ready, inspectorCleared: true }, tech.id);
+            const nextM = startRepair({ ...ready, inspectorCleared: true }, tech.id);
+            state.machines[machineIndex] = nextM;
+            appendMealEntry(nextM, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'SEAL_BREAK', faultId: fault.id });
             emitFloorEvent(state, machine.pos.x, machine.pos.y, 'SEAL BROKEN', 'warn');
             tech.state = 'REPAIRING';
             tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
@@ -322,6 +364,7 @@ export function tickTech(
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
       if (fault.requiredPart !== null) {
         const part = fault.requiredPart;
+        const partCost = PART_COSTS[part];
         const mastery = tech.knownFaults[fault.id] ?? 0;
         const breakChance =
           tech.role !== 'lead_tech' && mastery < TECH_TUNING.maxMastery
@@ -331,6 +374,11 @@ export function tickTech(
           tech.carriedPart = null;
           if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
           grantFaultMastery(tech, fault.id, PARTS_TUNING.tuitionXpBoost);
+          ctx.machine.metrics = { ...ctx.machine.metrics, totalRepairCost: ctx.machine.metrics.totalRepairCost + partCost };
+          appendMealEntry(ctx.machine, {
+            timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+            role: tech.role, reason: 'PART_BREAK', faultId: fault.id, note: 'Tuition tax breakage',
+          });
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TUITION TAX!', 'error');
           state.machines[ctx.machineIndex] = { ...ctx.machine, state: 'AWAITING_PART' };
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
@@ -340,9 +388,24 @@ export function tickTech(
         }
         if (tech.carriedPart === part) tech.carriedPart = null;
         if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
+        ctx.machine.metrics = { ...ctx.machine.metrics, totalRepairCost: ctx.machine.metrics.totalRepairCost + partCost };
       }
       if (fault.requiresGamingBoard) {
+        appendMealEntry(ctx.machine, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'RE_SEAL', faultId: fault.id });
         emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'RE-SEALED', 'repair');
+      }
+      if (ctx.machine.metrics.rootCauseFlagged) {
+        grantFaultMastery(tech, fault.id, MEAL_TUNING.rootCauseBonusXp);
+        ctx.machine.metrics = {
+          ...ctx.machine.metrics,
+          rootCauseFlagged: false,
+          flaggedFaultId: undefined,
+          rootCauseShieldSec: MEAL_TUNING.rootCauseShieldDurationSec,
+        };
+        appendMealEntry(ctx.machine, {
+          timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+          role: tech.role, reason: 'ROOT_CAUSE', faultId: fault.id, note: 'ROOT CAUSE RESOLVED',
+        });
       }
       state.machines[ctx.machineIndex] = startReboot(ctx.machine);
       ctx.ticket.status = 'RESOLVED';
@@ -397,6 +460,10 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
     grantFaultMastery(trainee, fault.id, TECH_TUNING.manualDiagXp);
     emitFloorEvent(state, machine.pos.x, machine.pos.y, 'TRAINED!', 'repair');
   }
+  appendMealEntry(machine, {
+    timestampSec: state.elapsedSec, initials: 'OP', role: 'player',
+    reason: 'PLAYER_DIAG', faultId: fault.id, note: 'Manual floor check',
+  });
 
   ticket.needsEscalation = false;
   const activeTech = ticket.assignedTechId !== null

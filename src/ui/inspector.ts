@@ -2,6 +2,7 @@ import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { MACHINE_TUNING } from '../sim/machine';
 import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, PartStock, PartType, Ticket } from '../sim/types';
+import { createMealLogView } from './mealLogView';
 import { PART_LABELS } from './partsPanel';
 
 export interface CabinetInspectorData {
@@ -135,6 +136,43 @@ export function createCabinetInspector(
     callbacks.onClose();
   });
   header.append(titleWrap, closeBtn);
+
+  // Compact Overview / MEAL Log tabs
+  const tabBar = createEl('div', 'hud-inspector-tabs');
+  const overviewTabBtn = createEl('button', 'hud-btn hud-inspector-tab', 'Overview');
+  const mealTabBtn = createEl('button', 'hud-btn hud-inspector-tab', 'MEAL (0)');
+  overviewTabBtn.type = mealTabBtn.type = 'button';
+  tabBar.append(overviewTabBtn, mealTabBtn);
+
+  const overviewPane = createEl('div', 'hud-inspector-pane');
+  const mealLogView = createMealLogView();
+  mealLogView.element.hidden = true;
+
+  const selectTab = (tab: 'overview' | 'meal'): void => {
+    overviewTabBtn.setAttribute('aria-pressed', String(tab === 'overview'));
+    mealTabBtn.setAttribute('aria-pressed', String(tab === 'meal'));
+    overviewPane.hidden = tab !== 'overview';
+    mealLogView.element.hidden = tab !== 'meal';
+  };
+  overviewTabBtn.addEventListener('click', () => selectTab('overview'));
+  mealTabBtn.addEventListener('click', () => selectTab('meal'));
+  selectTab('overview');
+
+  // Metrics strip (Uptime %, Net Profit, Faults, Repeat Issue badge)
+  const metricsStrip = createEl('div', 'hud-inspector-metrics');
+  const mkMetric = (label: string): { box: HTMLDivElement; val: HTMLSpanElement } => {
+    const box = createEl('div', 'hud-metric-cell');
+    const val = createEl('span', 'hud-metric-val', '—');
+    box.append(createEl('span', 'hud-metric-lbl', label), val);
+    return { box, val };
+  };
+  const uptimeMetric = mkMetric('Uptime');
+  const profitMetric = mkMetric('Net Profit');
+  const faultsMetric = mkMetric('Faults');
+  metricsStrip.append(uptimeMetric.box, profitMetric.box, faultsMetric.box);
+
+  const repeatBadge = createEl('div', 'hud-repeat-badge', 'REPEAT ISSUE FLAGGED');
+  repeatBadge.hidden = true;
 
   // Fault detail block
   const faultBox = createEl('div', 'hud-inspector-fault');
@@ -277,7 +315,8 @@ export function createCabinetInspector(
   });
 
   actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
-  panel.append(header, faultBox, diagnoseBtn, swapBox, donorBox, complianceBox, meters, actions);
+  overviewPane.append(metricsStrip, repeatBadge, faultBox, diagnoseBtn, swapBox, donorBox, complianceBox, meters, actions);
+  panel.append(header, tabBar, overviewPane, mealLogView.element);
 
   function update(data: CabinetInspectorData | null): void {
     if (data === null) {
@@ -317,6 +356,23 @@ export function createCabinetInspector(
         : machine.state;
 
     const showFault = fault !== null && FAULT_VISIBLE_STATES.includes(machine.state);
+    const mLog = machine.mealLog ?? [];
+    mealTabBtn.textContent = `MEAL (${mLog.length})`;
+    mealLogView.update(mLog);
+
+    const mx = machine.metrics;
+    const totalSec = (mx?.uptimeSec ?? 0) + (mx?.downtimeSec ?? 0);
+    uptimeMetric.val.textContent = totalSec > 0 ? `${Math.round(((mx?.uptimeSec ?? 0) / totalSec) * 100)}%` : '100%';
+    const netProfit = Math.round((mx?.totalRevenue ?? machine.totalRevenue) - (mx?.totalRepairCost ?? 0));
+    profitMetric.val.textContent = netProfit < 0 ? `-$${Math.abs(netProfit)}` : `$${netProfit}`;
+    profitMetric.val.dataset.tone = netProfit < 0 ? 'neg' : 'pos';
+    faultsMetric.val.textContent = String(mx?.faultCount ?? 0);
+    repeatBadge.hidden = !mx?.rootCauseFlagged;
+    if (mx?.rootCauseFlagged) {
+      repeatBadge.textContent = mx.flaggedFaultId
+        ? `REPEAT ISSUE: ${mx.flaggedFaultId}`
+        : 'REPEAT ISSUE FLAGGED';
+    }
     faultBox.hidden = !showFault;
     if (showFault && fault !== null) {
       const meta = FAULT_META[fault.id];

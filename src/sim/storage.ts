@@ -1,4 +1,5 @@
 import type { PartStock, SimState } from './types';
+import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 
 export const SAVE_KEY = 'slot-tech-sim-save';
@@ -121,7 +122,12 @@ export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimS
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.version !== SAVE_VERSION) return null;
     if (!isValidSavedState(parsed.state)) return null;
-    return { ...parsed.state, events: [] };
+    return {
+      ...parsed.state,
+      machines: parsed.state.machines.map(ensureMachineMealAndMetrics),
+      storedMachines: parsed.state.storedMachines.map(ensureMachineMealAndMetrics),
+      events: [],
+    };
   } catch {
     return null;
   }

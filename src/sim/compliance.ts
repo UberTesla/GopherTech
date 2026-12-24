@@ -54,6 +54,16 @@ function getInspectorAnchor(state: SimState): { x: number; y: number } {
   return findNearestWalkableAdjacent(state.grid, entrance, sealed.pos) ?? entrance;
 }
 
+function attributeBoardFee(state: SimState, fee: number): void {
+  if (fee <= 0) return;
+  const waiting = state.machines.filter((m) => m.state === 'AWAITING_INSPECTOR');
+  if (waiting.length === 0) return;
+  const share = fee / waiting.length;
+  for (const m of waiting) {
+    m.metrics = { ...m.metrics, totalRepairCost: m.metrics.totalRepairCost + share };
+  }
+}
+
 export function scheduleInspector(state: SimState, type: InspectorVisitType): boolean {
   const inspector = state.inspector;
   const entrance = findEntranceTile(state.grid);
@@ -62,6 +72,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     const fee = type === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyFee : COMPLIANCE_TUNING.standardFee;
     if (state.cash < fee) return false;
     state.cash -= fee;
+    attributeBoardFee(state, fee);
     inspector.status = 'SCHEDULED';
     inspector.visitType = type;
     inspector.etaSec =
@@ -82,6 +93,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
       const upgradeDiff = COMPLIANCE_TUNING.emergencyFee - COMPLIANCE_TUNING.standardFee;
       if (state.cash < upgradeDiff) return false;
       state.cash -= upgradeDiff;
+      attributeBoardFee(state, upgradeDiff);
       inspector.visitType = 'EMERGENCY';
       inspector.etaSec = Math.min(inspector.etaSec, COMPLIANCE_TUNING.emergencyEtaSec);
       emitFloorEvent(state, entrance.x, entrance.y, 'BOARD UPGRADED', 'warn');
@@ -95,6 +107,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     type === 'EMERGENCY' ? COMPLIANCE_TUNING.extendFeeEmergency : COMPLIANCE_TUNING.extendFeeStandard;
   if (state.cash < extendFee) return false;
   state.cash -= extendFee;
+  attributeBoardFee(state, extendFee);
   inspector.onSiteRemainingSec += COMPLIANCE_TUNING.extendVisitSec;
   emitFloorEvent(
     state,

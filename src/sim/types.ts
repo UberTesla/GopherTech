@@ -91,6 +91,29 @@ export interface Ticket {
   escalatedByTechId?: string;
 }
 
+export type MealRole = StaffRole | 'inspector' | 'player';
+
+export interface MealEntry {
+  timestampSec: number;
+  initials: string;
+  role: MealRole;
+  reason: string;
+  faultId?: FaultId;
+  note?: string;
+  missedSignOff?: boolean;
+}
+
+export interface MachineMetrics {
+  uptimeSec: number;
+  downtimeSec: number;
+  totalRevenue: number;
+  totalRepairCost: number;
+  faultCount: number;
+  rootCauseFlagged?: boolean;
+  flaggedFaultId?: FaultId;
+  rootCauseShieldSec?: number;
+}
+
 export interface Machine {
   id: string;
   pos: GridPos;
@@ -107,6 +130,8 @@ export interface Machine {
   pendingInstall?: boolean;
   inspectorCleared?: boolean;
   missingPart?: PartType;
+  mealLog: MealEntry[];
+  metrics: MachineMetrics;
 }
 
 export type FloorJobKind = 'install' | 'remove' | 'restore_donor';

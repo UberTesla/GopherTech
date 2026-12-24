@@ -1,5 +1,6 @@
 import type { FaultDef, FaultId, Machine, MachineState } from './types';
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
+import { MEAL_TUNING, createDefaultMetrics } from './meal';
 
 export const MACHINE_TUNING = {
   revenuePerSec: 2.5,
@@ -52,6 +53,8 @@ export function createMachine(id: string, x: number, y: number): Machine {
     frustrationSec: 0,
     rebootRemainingSec: 0,
     totalRevenue: 0,
+    mealLog: [],
+    metrics: createDefaultMetrics(0),
   };
 }
 
@@ -80,6 +83,10 @@ export function triggerFault(machine: Machine, fault: FaultDef | FaultId): Machi
     faultRollElapsedSec: 0,
     frustrationSec: 0,
     rebootRemainingSec: 0,
+    metrics: {
+      ...(machine.metrics ?? createDefaultMetrics(machine.totalRevenue)),
+      faultCount: (machine.metrics?.faultCount ?? 0) + 1,
+    },
   };
 }
 
@@ -240,19 +247,31 @@ export function tickMachine(
       const revenueEarned = MACHINE_TUNING.revenuePerSec * dtSec;
       const wear = Math.min(MACHINE_TUNING.maxWear, machine.wear + MACHINE_TUNING.wearPerSec * dtSec);
       let faultRollElapsedSec = machine.faultRollElapsedSec + dtSec;
+      const nextTotalRevenue = machine.totalRevenue + revenueEarned;
+      const prevMetrics = machine.metrics ?? createDefaultMetrics(machine.totalRevenue);
+      const prevShield = prevMetrics.rootCauseShieldSec ?? 0;
+      const nextShield = Math.max(0, prevShield - dtSec);
 
       let updatedMachine: Machine = {
         ...machine,
         wear,
         faultRollElapsedSec,
-        totalRevenue: machine.totalRevenue + revenueEarned,
+        totalRevenue: nextTotalRevenue,
+        metrics: {
+          ...prevMetrics,
+          totalRevenue: nextTotalRevenue,
+          rootCauseShieldSec: nextShield,
+        },
       };
 
       while (faultRollElapsedSec >= MACHINE_TUNING.faultRollIntervalSec) {
         faultRollElapsedSec -= MACHINE_TUNING.faultRollIntervalSec;
-        const faultChance =
+        const rawFaultChance =
           MACHINE_TUNING.baseFaultChancePerRoll +
           (wear / MACHINE_TUNING.maxWear) * MACHINE_TUNING.maxWearFaultBonus;
+        const faultChance = prevShield > 0
+          ? rawFaultChance * MEAL_TUNING.rootCauseShieldFaultMultiplier
+          : rawFaultChance;
 
         if (rng() < faultChance) {
           const fault = pickWeightedFault(rng);

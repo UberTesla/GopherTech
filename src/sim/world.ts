@@ -21,6 +21,7 @@ export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './wor
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
+export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getStaffInitials } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export { completeManualDiagnosis } from './tech';
 export {
@@ -71,6 +72,15 @@ export function tickWorld(
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
     const result = tickMachine(state.machines[i], dtSec, rng);
+    const ms = result.machine.state;
+    if (ms === 'IDLE' || ms === 'IN_USE') {
+      result.machine.metrics = { ...result.machine.metrics, uptimeSec: result.machine.metrics.uptimeSec + dtSec };
+    } else if (
+      ms === 'FAULTED' || ms === 'DIAGNOSING' || ms === 'REPAIRING' ||
+      ms === 'AWAITING_PART' || ms === 'AWAITING_INSPECTOR' || ms === 'PARTS_DONOR'
+    ) {
+      result.machine.metrics = { ...result.machine.metrics, downtimeSec: result.machine.metrics.downtimeSec + dtSec };
+    }
     state.machines[i] = result.machine;
     if (result.revenueEarned > 0) {
       state.cash += result.revenueEarned;

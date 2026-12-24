@@ -1,6 +1,7 @@
 import type { Grid, GridPos, Machine, PartOrder, PartStock, PartType, SimState, SlotTech } from './types';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { appendMealEntry, getStaffInitials } from './meal';
 import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
@@ -297,7 +298,7 @@ export function swapPartFromDonor(
   if (!tech) return false;
 
   // Strip part from donor cabinet
-  state.machines[donorIdx] = {
+  const updatedDonor: Machine = {
     ...donor,
     state: 'PARTS_DONOR',
     missingPart: fault.requiredPart,
@@ -306,12 +307,22 @@ export function swapPartFromDonor(
     faultRollElapsedSec: 0,
     frustrationSec: 0,
   };
+  appendMealEntry(updatedDonor, {
+    timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+    role: tech.role, reason: 'DONOR_PULL', faultId: fault.id, note: `Pulled ${fault.requiredPart} for ${target.id.toUpperCase()}`,
+  });
+  state.machines[donorIdx] = updatedDonor;
 
   // Advance target cleanly to REPAIRING
   let ready: Machine = target;
   if (ready.state === 'FAULTED') ready = startDiagnosis(ready, tech.id);
   if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
-  state.machines[targetIdx] = startRepair(ready, tech.id);
+  const updatedTarget = startRepair(ready, tech.id);
+  appendMealEntry(updatedTarget, {
+    timestampSec: state.elapsedSec, initials: getStaffInitials(tech.name, tech.role),
+    role: tech.role, reason: 'SWAP_IN', faultId: fault.id, note: `From ${donor.id.toUpperCase()}`,
+  });
+  state.machines[targetIdx] = updatedTarget;
 
   ticket.status = 'ASSIGNED';
   ticket.assignedTechId = tech.id;
@@ -338,7 +349,7 @@ export function restoreDonorMachine(state: SimState, machineId: string): boolean
   if (!part || state.partsInventory[part].good <= 0) return false;
 
   state.partsInventory[part].good -= 1;
-  state.machines[idx] = {
+  const restored: Machine = {
     ...machine,
     state: 'IDLE',
     missingPart: undefined,
@@ -346,7 +357,16 @@ export function restoreDonorMachine(state: SimState, machineId: string): boolean
     assignedTechId: null,
     faultRollElapsedSec: 0,
     frustrationSec: 0,
+    metrics: {
+      ...machine.metrics,
+      totalRepairCost: machine.metrics.totalRepairCost + PART_COSTS[part],
+    },
   };
+  appendMealEntry(restored, {
+    timestampSec: state.elapsedSec, initials: 'OP', role: 'player',
+    reason: 'DONOR_RESTORE', note: `Restored ${part}`,
+  });
+  state.machines[idx] = restored;
   emitFloorEvent(state, machine.pos.x, machine.pos.y, 'RESTORED', 'repair');
   return true;
 }
