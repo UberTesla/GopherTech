@@ -9,6 +9,7 @@ export const TECH_TUNING = {
   baseWalkTilesPerSec: 1.5, maxSpeedWalkBonus: 2.0, tiredSpeedMultiplier: 0.65,
   lowStaminaThreshold: 20, restExitStamina: 90,
   walkStaminaDrainPerSec: 1.2, workStaminaDrainPerSec: 0.8, staminaRecoverPerSec: 12,
+  timerEpsilonSec: 1e-9,
 } as const;
 
 export const PART_COSTS: Readonly<Record<PartType, number>> = {
@@ -241,7 +242,8 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       }
       drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
       tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
-      if (tech.actionRemainingSec > 0) return tech;
+      if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
+      tech.actionRemainingSec = 0;
 
       const { ticket, machine, machineIndex } = ctx;
       const fault = FAULTS_BY_ID[ticket.faultId];
@@ -302,7 +304,8 @@ export function tickTech(tech: SlotTech, dtSec: number, state: SimState): SlotTe
       }
       drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
       tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
-      if (tech.actionRemainingSec > 0) return tech;
+      if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
+      tech.actionRemainingSec = 0;
 
       const fault = FAULTS_BY_ID[ctx.ticket.faultId];
       if (fault.requiredPart !== null && tech.carriedPart === fault.requiredPart) {

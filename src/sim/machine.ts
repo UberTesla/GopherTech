@@ -10,6 +10,7 @@ export const MACHINE_TUNING = {
   maxWearFaultBonus: 0.16,
   maxFrustrationSec: 45,
   wearRecoveryOnRepair: 25,
+  timerEpsilonSec: 1e-9,
 } as const;
 
 export interface MachineTickResult {
@@ -261,7 +262,7 @@ export function tickMachine(
       }
 
       const nextFrustration = machine.frustrationSec + dtSec;
-      if (nextFrustration >= MACHINE_TUNING.maxFrustrationSec) {
+      if (nextFrustration >= MACHINE_TUNING.maxFrustrationSec - MACHINE_TUNING.timerEpsilonSec) {
         return {
           machine: {
             ...machine,
@@ -289,7 +290,7 @@ export function tickMachine(
 
     case 'REBOOTING': {
       const rebootRemainingSec = Math.max(0, machine.rebootRemainingSec - dtSec);
-      if (rebootRemainingSec === 0) {
+      if (rebootRemainingSec <= MACHINE_TUNING.timerEpsilonSec) {
         return {
           machine: {
             ...machine,

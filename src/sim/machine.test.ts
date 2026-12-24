@@ -86,12 +86,12 @@ describe('machine state machine', () => {
     expect(machine.state).toBe('REBOOTING');
     expect(machine.rebootRemainingSec).toBe(expectedRebootSec);
 
-    const beforeDone = tickMachine(machine, expectedRebootSec - 0.25);
+    const beforeDone = tickMachine(machine, expectedRebootSec - 0.1);
     expect(beforeDone.rebootCompleted).toBe(false);
     expect(beforeDone.machine.state).toBe('REBOOTING');
-    expect(beforeDone.machine.rebootRemainingSec).toBeCloseTo(0.25, 5);
+    expect(beforeDone.machine.rebootRemainingSec).toBeCloseTo(0.1, 5);
 
-    const done = tickMachine(beforeDone.machine, 0.25);
+    const done = tickMachine(beforeDone.machine, 0.1);
     expect(done.rebootCompleted).toBe(true);
     expect(done.machine.state).toBe('IDLE');
     expect(done.machine.rebootRemainingSec).toBe(0);
