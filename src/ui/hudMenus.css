@@ -101,39 +101,67 @@
   grid-template-columns: repeat(2, 1fr);
 }
 
-.hud-ctrl-section {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.hud-control-strip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 3px;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(6px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
-.hud-ctrl-label {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--hud-muted);
+.hud-control-strip::-webkit-scrollbar {
+  display: none;
 }
 
-.hud-ctrl-grid-4,
-.hud-camera-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
-}
-
-.hud-ctrl-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-}
-
-.hud-ctrl-btn,
-.hud-ctrl-cam-btn {
-  min-inline-size: 0;
-  min-block-size: 2.15rem;
-  padding: 5px 6px;
+.hud-strip-btn {
+  flex-shrink: 0;
+  min-inline-size: 1.9rem;
+  min-block-size: 2rem;
+  padding: 3px 6px;
   font-size: 0.76rem;
+  line-height: 1;
+}
+
+.hud-strip-btn[data-mode='xray'] {
+  border-color: var(--hud-accent);
+  color: var(--hud-accent);
+}
+
+.hud-strip-btn[data-mode='outline'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-strip-btn[data-saved='true'] {
+  border-color: var(--hud-ok);
+  color: var(--hud-ok);
+}
+
+.hud-strip-sep {
+  flex-shrink: 0;
+  inline-size: 1px;
+  block-size: 1.35rem;
+  margin-inline: 2px;
+  background: var(--hud-border);
+  opacity: 0.75;
+}
+
+@media (pointer: coarse) {
+  .hud-strip-btn {
+    min-inline-size: 2.15rem;
+    min-block-size: 2.3rem;
+    padding: 4px 7px;
+  }
 }
 
 .hud-drawer-btn {
@@ -179,7 +207,8 @@
 
 @media (forced-colors: active) {
   .hud-drawer,
-  .hud-drawer-close {
+  .hud-drawer-close,
+  .hud-control-strip {
     background: Canvas;
     color: ButtonText;
     border-color: ButtonText;

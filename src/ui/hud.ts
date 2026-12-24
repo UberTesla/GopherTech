@@ -2,8 +2,8 @@ import type { ViewMode } from '../render/isoDraw';
 import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
-import { createCameraControls } from './cameraControls';
 import type { CameraCallbacks } from './cameraControls';
+import { createControlStrip } from './controlStrip';
 import { createDiagnosticModal } from './diagnosticModal';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
@@ -59,20 +59,9 @@ export interface HudController {
   destroy: () => void;
 }
 
-const SFX_MUTED_KEY = 'slot-tech-sim-sfx-muted';
-const VIEW_LABELS: Readonly<Record<ViewMode, string>> = { solid: 'Solid', xray: 'X-Ray', outline: 'Outline' };
-
 const HUD_CONFIG = {
-  speedOptions: [
-    { value: 0 as SimSpeed, label: 'Pause', badge: '⏸' },
-    { value: 1 as SimSpeed, label: '1x', badge: '1x' },
-    { value: 2 as SimSpeed, label: '2x', badge: '2x' },
-    { value: 3 as SimSpeed, label: '3x', badge: '3x' },
-  ],
   techNames: ['Casey', 'Riley', 'Jordan', 'Taylor', 'Quinn', 'Sam', 'Drew', 'Jamie'] as readonly string[],
   statusClearDelayMs: 3500,
-  saveFlashDurationMs: 1600,
-  resetConfirmWindowMs: 3500,
 } as const;
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -91,33 +80,16 @@ function createStatItem(label: string, initialValue: string): { root: HTMLDivEle
   return { root, valueEl };
 }
 
-function createCtrlSection(label: string): { section: HTMLDivElement; labelEl: HTMLSpanElement } {
-  const section = createEl('div', 'hud-ctrl-section');
-  const labelEl = createEl('span', 'hud-ctrl-label', label);
-  section.append(labelEl);
-  return { section, labelEl };
-}
-
-function loadSfxMuted(): boolean {
-  try { return globalThis.localStorage?.getItem(SFX_MUTED_KEY) === 'true'; } catch { return false; }
-}
-
 export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = document.body): HudController {
   let currentPlacementMode: PlacementMode = null;
-  let currentSpeed: SimSpeed = callbacks.initialSpeed ?? 1;
-  let currentViewMode: ViewMode = callbacks.initialViewMode ?? 'solid';
-  let sfxMuted = loadSfxMuted();
   let storedCount = 0;
   let hireCounter = 0;
   let statusTimer: number | undefined;
-  let saveFlashTimer: number | undefined;
-  let resetConfirmTimer: number | undefined;
-  let resetArmed = false;
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
 
-  // Top Bar: clean, single compact status strip only
+  // Top Bar: compact floor status strip + single-row unified control bar
   const topRow = createEl('div', 'hud-top-row');
   const topBar = createEl('header', 'hud-top-bar');
   topBar.setAttribute('aria-label', 'Floor status');
@@ -132,9 +104,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const boardChip = createEl('span', 'hud-board-chip', '');
   boardChip.hidden = true;
   topBar.append(statsWrap, boardChip);
-  topRow.append(topBar);
 
-  // Embedded panels reused inside consolidated drawers
   const diagnosticModal = createDiagnosticModal({
     onComplete: (machineId) => {
       if (callbacks.onCompleteManualDiagnosis?.(machineId)) {
@@ -143,6 +113,24 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     },
   });
 
+  const controlStrip = createControlStrip({
+    onSetSpeed: callbacks.onSetSpeed,
+    onSetViewMode: callbacks.onSetViewMode,
+    onCycleViewMode: callbacks.onCycleViewMode,
+    onRecenterCamera: callbacks.onRecenterCamera,
+    onToggleAudio: callbacks.onToggleAudio,
+    onSave: callbacks.onSave,
+    onReset: callbacks.onReset,
+    onBeforeReset: () => { diagnosticModal.close(); drawers.closeAll(); },
+    onAnnounce: (msg) => announce(msg),
+    camera: callbacks.camera,
+    initialSpeed: callbacks.initialSpeed ?? 1,
+    initialViewMode: callbacks.initialViewMode ?? 'solid',
+  });
+
+  topRow.append(topBar, controlStrip.element);
+
+  // Embedded panels reused inside the 3 management drawers
   const partsPanel = createPartsPanel({
     onOrderPart: (partType, qty, rush) => {
       if (callbacks.onOrderPart?.(partType, qty, rush)) announce(rush ? 'Rush parts order submitted' : 'Standard parts order submitted');
@@ -221,89 +209,6 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element);
   selectOpsTab('tickets');
 
-  // Drawer 4: Unified Controls (Speed, View Mode, Camera, System)
-  const controlsDrawer = drawers.createDrawer('hud-drawer-controls', 'Controls');
-  const controlsNavBadge = createEl('span', 'hud-nav-badge', '1x');
-
-  const speedSec = createCtrlSection('Speed');
-  const speedGrid = createEl('div', 'hud-ctrl-grid-4');
-  const speedButtons = new Map<SimSpeed, HTMLButtonElement>();
-  for (const option of HUD_CONFIG.speedOptions) {
-    const btn = createEl('button', 'hud-btn hud-ctrl-btn', option.label);
-    btn.type = 'button';
-    btn.setAttribute('aria-pressed', String(option.value === currentSpeed));
-    btn.addEventListener('click', () => { setSpeedDisplay(option.value); callbacks.onSetSpeed(option.value); });
-    speedButtons.set(option.value, btn);
-    speedGrid.append(btn);
-  }
-  speedSec.section.append(speedGrid);
-
-  const viewSec = createCtrlSection('View Mode');
-  const viewGrid = createEl('div', 'hud-ctrl-grid-3');
-  const viewButtons = new Map<ViewMode, HTMLButtonElement>();
-  for (const mode of ['solid', 'xray', 'outline'] as const) {
-    const btn = createEl('button', 'hud-btn hud-ctrl-btn', VIEW_LABELS[mode]);
-    btn.type = 'button';
-    btn.setAttribute('aria-pressed', String(mode === currentViewMode));
-    btn.addEventListener('click', () => { setViewModeDisplay(mode); callbacks.onSetViewMode?.(mode); announce(`View: ${VIEW_LABELS[mode]}`); });
-    viewButtons.set(mode, btn);
-    viewGrid.append(btn);
-  }
-  viewSec.section.append(viewGrid);
-
-  controlsDrawer.body.append(speedSec.section, viewSec.section);
-
-  if (callbacks.camera) {
-    const camSec = createCtrlSection('Camera');
-    camSec.section.append(createCameraControls({
-      ...callbacks.camera,
-      onRecenter: callbacks.onRecenterCamera ?? callbacks.camera.onReset,
-    }));
-    controlsDrawer.body.append(camSec.section);
-  }
-
-  const sysSec = createCtrlSection('System');
-  const sysGrid = createEl('div', 'hud-ctrl-grid-3');
-  const audioBtn = createEl('button', 'hud-btn hud-ctrl-btn', sfxMuted ? 'SFX: Off' : 'SFX: On');
-  audioBtn.type = 'button';
-  audioBtn.setAttribute('aria-pressed', String(!sfxMuted));
-  audioBtn.addEventListener('click', () => {
-    sfxMuted = !sfxMuted;
-    try { globalThis.localStorage?.setItem(SFX_MUTED_KEY, String(sfxMuted)); } catch { /* noop */ }
-    audioBtn.textContent = sfxMuted ? 'SFX: Off' : 'SFX: On';
-    audioBtn.setAttribute('aria-pressed', String(!sfxMuted));
-    callbacks.onToggleAudio?.(sfxMuted);
-  });
-
-  const saveBtn = createEl('button', 'hud-btn hud-ctrl-btn hud-util-btn', 'Save');
-  saveBtn.type = 'button';
-  saveBtn.addEventListener('click', () => {
-    if (callbacks.onSave?.()) {
-      if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
-      saveBtn.textContent = 'Saved ✓'; saveBtn.dataset.saved = 'true'; announce('Game saved');
-      saveFlashTimer = window.setTimeout(() => { saveBtn.textContent = 'Save'; saveBtn.dataset.saved = 'false'; saveFlashTimer = undefined; }, HUD_CONFIG.saveFlashDurationMs);
-    } else announce('Save failed (storage unavailable)');
-  });
-
-  const resetBtn = createEl('button', 'hud-btn hud-ctrl-btn hud-util-btn hud-reset-btn', 'Reset');
-  resetBtn.type = 'button';
-  const disarmReset = (): void => {
-    resetArmed = false; resetBtn.textContent = 'Reset'; resetBtn.dataset.confirm = 'false';
-    if (resetConfirmTimer !== undefined) { window.clearTimeout(resetConfirmTimer); resetConfirmTimer = undefined; }
-  };
-  resetBtn.addEventListener('click', () => {
-    if (!resetArmed) {
-      resetArmed = true; resetBtn.textContent = 'Confirm?'; resetBtn.dataset.confirm = 'true';
-      announce('Tap Confirm? again to wipe floor');
-      resetConfirmTimer = window.setTimeout(disarmReset, HUD_CONFIG.resetConfirmWindowMs);
-      return;
-    }
-    disarmReset(); diagnosticModal.close(); controlsDrawer.close(); callbacks.onReset?.(); announce('Floor reset to default');
-  });
-  sysGrid.append(audioBtn, saveBtn, resetBtn);
-  sysSec.section.append(sysGrid);
-  controlsDrawer.body.append(sysSec.section);
-
   // Cabinet Inspector & live status banner
   const statusEl = createEl('p', 'hud-status');
   statusEl.setAttribute('role', 'status'); statusEl.hidden = true;
@@ -319,10 +224,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
-  // Consolidated 4-button bottom navigation bar
+  // Bottom bar: lean 3-button management navigation
   const bottomWrap = createEl('div', 'hud-bottom-wrap');
   const bottomBar = createEl('nav', 'hud-bottom-bar');
-  bottomBar.setAttribute('aria-label', 'Main controls');
+  bottomBar.setAttribute('aria-label', 'Management controls');
 
   const buildNavBtn = createEl('button', 'hud-btn hud-nav-btn', 'Build');
   const staffNavBtn = createEl('button', 'hud-btn hud-nav-btn');
@@ -331,31 +236,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const opsNavBtn = createEl('button', 'hud-btn hud-nav-btn');
   const opsNavBadge = createEl('span', 'hud-nav-badge', '(0)');
   opsNavBtn.append(createEl('span', undefined, 'Ops'), opsNavBadge);
-  const controlsNavBtn = createEl('button', 'hud-btn hud-nav-btn');
-  controlsNavBtn.append(createEl('span', undefined, '⚙ Controls'), controlsNavBadge);
-  buildNavBtn.type = staffNavBtn.type = opsNavBtn.type = controlsNavBtn.type = 'button';
+  buildNavBtn.type = staffNavBtn.type = opsNavBtn.type = 'button';
 
   buildDrawer.bindTrigger(buildNavBtn);
   staffDrawer.bindTrigger(staffNavBtn);
   opsDrawer.bindTrigger(opsNavBtn);
-  controlsDrawer.bindTrigger(controlsNavBtn);
-  bottomBar.append(buildNavBtn, staffNavBtn, opsNavBtn, controlsNavBtn);
+  bottomBar.append(buildNavBtn, staffNavBtn, opsNavBtn);
 
   bottomWrap.append(inspector.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
-  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, controlsDrawer.element, diagnosticModal.element);
-
-  function setSpeedDisplay(speed: SimSpeed): void {
-    currentSpeed = speed;
-    for (const [value, btn] of speedButtons.entries()) btn.setAttribute('aria-pressed', String(value === speed));
-    const opt = HUD_CONFIG.speedOptions.find((o) => o.value === speed);
-    controlsNavBadge.textContent = opt ? opt.badge : `${speed}x`;
-  }
-
-  function setViewModeDisplay(mode: ViewMode): void {
-    currentViewMode = mode;
-    for (const [m, btn] of viewButtons.entries()) btn.setAttribute('aria-pressed', String(m === mode));
-  }
+  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, diagnosticModal.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string): void {
     currentPlacementMode = mode;
@@ -415,8 +305,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   function destroy(): void {
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
-    if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
-    if (resetConfirmTimer !== undefined) window.clearTimeout(resetConfirmTimer);
+    controlStrip.destroy();
     staffPanel.destroy();
     drawers.destroy();
     diagnosticModal.close();
@@ -424,6 +313,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     overlay.remove();
   }
 
-  setSpeedDisplay(currentSpeed);
-  return { updateHud, updateInspector: inspector.update, setSpeedDisplay, setViewModeDisplay, setPlacementMode, announce, destroy };
+  return {
+    updateHud,
+    updateInspector: inspector.update,
+    setSpeedDisplay: controlStrip.setSpeedDisplay,
+    setViewModeDisplay: controlStrip.setViewModeDisplay,
+    setPlacementMode,
+    announce,
+    destroy,
+  };
 }
