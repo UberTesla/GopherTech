@@ -27,6 +27,19 @@ export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSum
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export { completeManualDiagnosis } from './tech';
 export {
+  DIAGNOSTIC_CATALOG,
+  getDiagnosticActionsForFault,
+  getDiagnosticScript,
+} from './diagnosticCatalog';
+export type { FaultDiagnosticScript } from './diagnosticCatalog';
+export {
+  DIAGNOSTIC_TUNING,
+  completeDiagnosticRepair,
+  runDiagnosticAction,
+  startDiagnosticSession,
+} from './diagnostics';
+export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
+export {
   assignTechToMachine,
   cancelTechOverride,
   clearMachineOos,

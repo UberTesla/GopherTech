@@ -7,6 +7,7 @@ import {
   assignTechToMachine,
   cancelTechOverride,
   clearMachineOos,
+  completeDiagnosticRepair,
   completeManualDiagnosis,
   deployStoredMachine,
   hireTech,
@@ -17,9 +18,11 @@ import {
   recallTechToFloor,
   recycleBrokenPart,
   restoreDonorMachine,
+  runDiagnosticAction,
   scheduleInspector,
   setMachineOos,
   setSpeed,
+  startDiagnosticSession,
   storeMachine,
   swapPartFromDonor,
   toggleMachinePower,
@@ -142,6 +145,21 @@ export const hud = initHud({
     const ok = completeManualDiagnosis(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
     return ok;
+  },
+  onStartDiagnostic: (machineId, techId) => {
+    const session = startDiagnosticSession(gameScene.getSimState(), machineId, techId);
+    if (session) gameScene.notifyHud();
+    return session;
+  },
+  onRunDiagnosticAction: (machineId, actionId) => {
+    const result = runDiagnosticAction(gameScene.getSimState(), machineId, actionId);
+    gameScene.notifyHud();
+    return result;
+  },
+  onCompleteDiagnosticRepair: (machineId) => {
+    const result = completeDiagnosticRepair(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    return result;
   },
   onOrderPart: (partType, qty, rush) => {
     const order = orderPart(gameScene.getSimState(), partType, qty, rush);

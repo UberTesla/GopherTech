@@ -205,6 +205,7 @@ export function togglePower(machine: Machine): Machine {
       inspectorCleared: false,
       missingPart: undefined,
       oosReason: undefined,
+      diagnosticSession: undefined,
     };
   }
 
@@ -221,6 +222,7 @@ export function togglePower(machine: Machine): Machine {
       inspectorCleared: false,
       missingPart: undefined,
       oosReason: undefined,
+      diagnosticSession: undefined,
     };
   }
 
@@ -357,6 +359,7 @@ export function tickMachine(
             inspectorCleared: false,
             missingPart: undefined,
             oosReason: undefined,
+            diagnosticSession: undefined,
           },
           revenueEarned: 0,
           faultTriggered: null,

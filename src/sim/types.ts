@@ -124,6 +124,42 @@ export interface MachineMetrics {
   rootCauseShieldSec?: number;
 }
 
+export type DiagnosticActionStatus =
+  | 'ok'
+  | 'red_herring'
+  | 'root_cause'
+  | 'blocked_part'
+  | 'blocked_seal';
+
+export type DiagnosticBlockedReason = 'BLOCKED_NO_PART' | 'BLOCKED_SEAL';
+
+export interface DiagnosticAction {
+  readonly id: string;
+  readonly label: string;
+  readonly resultText: string;
+  readonly isRedHerring?: boolean;
+  readonly revealsRootCause?: boolean;
+  readonly requiresPart?: PartType;
+  readonly requiresGamingSeal?: boolean;
+}
+
+export interface DiagnosticActionLogEntry {
+  actionId: string;
+  label: string;
+  resultText: string;
+  status: DiagnosticActionStatus;
+}
+
+export interface DiagnosticSession {
+  machineId: string;
+  techId: string;
+  symptom: string;
+  actionsTaken: DiagnosticActionLogEntry[];
+  rootCauseConfirmed: boolean;
+  blockedReason?: DiagnosticBlockedReason;
+  startedAtSec: number;
+}
+
 export interface Machine {
   id: string;
   pos: GridPos;
@@ -141,6 +177,7 @@ export interface Machine {
   inspectorCleared?: boolean;
   missingPart?: PartType;
   oosReason?: OosReason;
+  diagnosticSession?: DiagnosticSession;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }

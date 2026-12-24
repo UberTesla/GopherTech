@@ -12,7 +12,9 @@ export interface CabinetInspectorData {
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
+  readonly assignedTechId: string | null;
   readonly assignedTechName: string | null;
+  readonly assignedTechMasteryPct: number;
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
   readonly dispatchableStaff: readonly DispatchableStaffItem[];
@@ -248,13 +250,13 @@ export function createCabinetInspector(
   complianceActions.append(standardBoardBtn, emergencyBoardBtn);
   complianceBox.append(complianceNote, complianceActions);
 
-  // Escalated green-tech diagnosis CTA
-  const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnose & Train');
+  // Interactive Diagnostic Workbench CTA
+  const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnostic Workbench');
   diagnoseBtn.type = 'button';
   diagnoseBtn.hidden = true;
   diagnoseBtn.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (lastData !== null && lastData.ticket?.needsEscalation) {
+    if (lastData !== null && lastData.fault !== null) {
       callbacks.onStartManualDiagnosis(lastData);
     }
   });
@@ -427,7 +429,15 @@ export function createCabinetInspector(
       }
     }
 
-    diagnoseBtn.hidden = !(ticket?.needsEscalation && machine.state === 'DIAGNOSING' && fault !== null);
+    const canOpenWorkbench = showFault && fault !== null;
+    diagnoseBtn.hidden = !canOpenWorkbench;
+    if (canOpenWorkbench) {
+      diagnoseBtn.textContent = machine.diagnosticSession
+        ? 'Resume Workbench'
+        : ticket?.needsEscalation
+          ? 'Diagnostic Workbench (Stumped)'
+          : 'Diagnostic Workbench';
+    }
 
     // Swaptronics donor picker
     const reqPart = fault?.requiredPart ?? null;

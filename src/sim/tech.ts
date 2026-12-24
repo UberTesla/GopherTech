@@ -28,6 +28,13 @@ import {
 } from './techHelpers';
 export { PART_COSTS, ROLE_DEFAULTS, TECH_TUNING, createTech, grantTipBoost } from './techHelpers';
 export type { TechStatsInput } from './techHelpers';
+export {
+  DIAGNOSTIC_TUNING,
+  completeDiagnosticRepair,
+  runDiagnosticAction,
+  startDiagnosticSession,
+} from './diagnostics';
+export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
 
 function resetTechToIdle(tech: SlotTech): void {
   tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; tech.actionRemainingSec = 0;

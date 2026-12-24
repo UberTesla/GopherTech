@@ -1,6 +1,7 @@
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
-import type { InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
+import type { DiagnosticSession, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -34,6 +35,9 @@ export interface HudCallbacks {
   onStoreMachine?: (machineId: string) => boolean;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
+  onStartDiagnostic?: (machineId: string, techId?: string) => DiagnosticSession | null;
+  onRunDiagnosticAction?: (machineId: string, actionId: string) => DiagnosticActionResult;
+  onCompleteDiagnosticRepair?: (machineId: string) => DiagnosticRepairResult;
   onOrderPart?: (partType: PartType, qty: number, rush: boolean) => boolean;
   onCancelPartOrder?: (orderId: string) => boolean;
   onRecyclePart?: (partType: PartType, qty: number) => boolean;
@@ -117,13 +121,18 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   topBar.append(statsWrap, boardChip);
 
   const diagnosticModal = createDiagnosticModal({
-    onComplete: (machineId) => {
-      if (callbacks.onCompleteManualDiagnosis?.(machineId)) {
-        announce(`Diagnosis complete on ${machineId.toUpperCase()} — tech trained!`);
-      } else {
-        announce('Diagnosis already resolved or taken over by Lead Tech');
-      }
+    onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
+    onRunAction: (machineId, actionId) =>
+      callbacks.onRunDiagnosticAction?.(machineId, actionId) ?? { ok: false, session: null },
+    onCompleteRepair: (machineId) =>
+      callbacks.onCompleteDiagnosticRepair?.(machineId) ?? { ok: false, rootCauseConfirmed: false, xpGranted: 0 },
+    onOrderPart: (partType, qty, rush) => callbacks.onOrderPart?.(partType, qty, rush) ?? false,
+    onScheduleInspector: (type) => callbacks.onScheduleInspector?.(type) ?? false,
+    onJumpToPartsCage: () => {
+      selectOpsTab('parts');
+      opsDrawer.open();
     },
+    onAnnounce: (msg) => announce(msg),
   });
 
   const controlStrip = createControlStrip({
@@ -350,7 +359,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   return {
     updateHud,
-    updateInspector: inspector.update,
+    updateInspector: (data) => {
+      inspector.update(data);
+      diagnosticModal.refresh(data);
+    },
     setSpeedDisplay: controlStrip.setSpeedDisplay,
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,

@@ -69,7 +69,9 @@ export interface MachineInspectionSnapshot {
   readonly fault: FaultDef | null;
   readonly ticket: Ticket | null;
   readonly inspector: InspectorState;
+  readonly assignedTechId: string | null;
   readonly assignedTechName: string | null;
+  readonly assignedTechMasteryPct: number;
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
   readonly dispatchableStaff: readonly { id: string; name: string; role: StaffRole; state: TechState }[];
@@ -523,15 +525,31 @@ export class GameScene extends Phaser.Scene {
     if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); return; }
     const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
     const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
-    const techId = ticket?.escalatedByTechId ?? ticket?.assignedTechId ?? machine.assignedTechId;
-    const assignedTechName = techId !== null ? this.simState.techs.find((t) => t.id === techId)?.name ?? null : null;
+    const rawTechId =
+      machine.diagnosticSession?.techId ??
+      ticket?.escalatedByTechId ??
+      ticket?.assignedTechId ??
+      machine.assignedTechId;
+    const resolvedTech =
+      (rawTechId !== null ? this.simState.techs.find((t) => t.id === rawTechId) : undefined) ??
+      this.simState.techs.find((t) => t.role !== 'bench_tech') ??
+      this.simState.techs[0];
+    const assignedTechId = resolvedTech?.id ?? null;
+    const assignedTechName = resolvedTech?.name ?? null;
+    const assignedTechMasteryPct =
+      resolvedTech && fault
+        ? resolvedTech.role === 'lead_tech'
+          ? 100
+          : Math.round(resolvedTech.knownFaults[fault.id] ?? 0)
+        : 0;
     const eligibleDonorIds = getEligibleDonorMachines(this.simState, machine.id).map((m) => m.id);
     const dispatchableStaff = this.simState.techs
       .filter((t) => t.role !== 'bench_tech')
       .map((t) => ({ id: t.id, name: t.name, role: t.role, state: t.state }));
     this.onSelectMachine({
       machine, fault, ticket, inspector: this.simState.inspector,
-      assignedTechName, partsInventory: this.simState.partsInventory, eligibleDonorIds, dispatchableStaff,
+      assignedTechId, assignedTechName, assignedTechMasteryPct,
+      partsInventory: this.simState.partsInventory, eligibleDonorIds, dispatchableStaff,
     });
   }
 

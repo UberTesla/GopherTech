@@ -1,16 +1,48 @@
 import './diagnosticModal.css';
-import { FAULT_META } from './inspector';
+import { playEventSfx } from '../audio/sfx';
+import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { getDiagnosticActionsForFault } from '../sim/diagnosticCatalog';
+import { DIAGNOSTIC_TUNING } from '../sim/diagnostics';
+import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
+import { getPartOrderCost } from '../sim/parts';
+import type { DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
 import type { CabinetInspectorData } from './inspector';
+import { PART_LABELS } from './partsPanel';
 
 export interface DiagnosticModalCallbacks {
-  onComplete: (machineId: string) => void;
+  onStartSession: (machineId: string, techId?: string) => DiagnosticSession | null;
+  onRunAction: (machineId: string, actionId: string) => DiagnosticActionResult;
+  onCompleteRepair: (machineId: string) => DiagnosticRepairResult;
+  onOrderPart: (partType: PartType, qty: number, rush: boolean) => boolean;
+  onScheduleInspector: (type: InspectorVisitType) => boolean;
+  onJumpToPartsCage: () => void;
+  onAnnounce: (message: string) => void;
 }
 
 export interface DiagnosticModalController {
   readonly element: HTMLDialogElement;
   open: (data: CabinetInspectorData) => void;
+  refresh: (data: CabinetInspectorData | null) => void;
   close: () => void;
 }
+
+const LOG_BADGE_LABELS: Readonly<Record<DiagnosticActionStatus, string>> = {
+  ok: 'OK',
+  red_herring: 'Red Herring',
+  root_cause: 'Root Cause Found',
+  blocked_part: 'Blocked: No Part',
+  blocked_seal: 'Blocked: Gaming Seal',
+};
+
+const ACTION_BADGE_LABELS: Readonly<Record<DiagnosticActionStatus, string>> = {
+  ok: 'Checked',
+  red_herring: 'Red Herring',
+  root_cause: 'Root Cause',
+  blocked_part: 'Blocked',
+  blocked_seal: 'Blocked',
+};
+
+const COMPLETED_STATUSES: readonly DiagnosticActionStatus[] = ['ok', 'red_herring', 'root_cause'];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -23,28 +55,21 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function createDiagnosticModal(
-  callbacks: DiagnosticModalCallbacks,
-): DiagnosticModalController {
+export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): DiagnosticModalController {
   let activeMachineId: string | null = null;
+  let lastData: CabinetInspectorData | null = null;
 
   const dialog = document.createElement('dialog');
   dialog.className = 'hud-diag-modal';
   dialog.setAttribute('closedby', 'any');
   dialog.setAttribute('aria-labelledby', 'hud-diag-title');
-
-  // Stop canvas taps from leaking while interacting with the modal
-  dialog.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-  });
-
-  // Reset returnValue on close so stale values never leak across opens
+  dialog.addEventListener('pointerdown', (e) => e.stopPropagation());
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
     activeMachineId = null;
+    lastData = null;
   });
 
-  // Fallback light-dismiss for browsers without <dialog closedby> support
   if (!('closedBy' in HTMLDialogElement.prototype)) {
     const isOutside = (e: PointerEvent): boolean => {
       if (e.target !== dialog) return false;
@@ -58,94 +83,311 @@ export function createDiagnosticModal(
     });
   }
 
+  // Header
   const header = createEl('div', 'hud-diag-header');
-  const titleEl = createEl('h1', 'hud-diag-title', 'Diagnose & Train');
+  const titleGroup = createEl('div', 'hud-diag-title-group');
+  const titleEl = createEl('h1', 'hud-diag-title', 'Diagnostic Workbench');
   titleEl.id = 'hud-diag-title';
+  const techBadge = createEl('span', 'hud-diag-tech-badge', '');
+  titleGroup.append(titleEl, techBadge);
 
   const closeBtn = createEl('button', 'hud-diag-close', '×');
   closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Close diagnostic checklist');
+  closeBtn.title = 'Pause & Close (session saved)';
+  closeBtn.setAttribute('aria-label', 'Pause and close diagnostic workbench');
   closeBtn.addEventListener('click', () => dialog.close());
-  header.append(titleEl, closeBtn);
+  header.append(titleGroup, closeBtn);
 
+  // Body
   const body = createEl('div', 'hud-diag-body');
-  const meta = createEl('div', 'hud-diag-meta');
-  const faultEl = createEl('span', 'hud-diag-fault', '');
-  const codeEl = createEl('span', 'hud-diag-code', '');
-  const symptomEl = createEl('p', 'hud-diag-symptom', '');
-  meta.append(faultEl, codeEl, symptomEl);
 
-  const hintEl = createEl('p', 'hud-diag-hint', 'Complete each floor check in order to train the technician.');
-  const stepList = createEl('ol', 'hud-diag-steps');
-  body.append(meta, hintEl, stepList);
-  dialog.append(header, body);
+  const meta = createEl('div', 'hud-diag-meta');
+  const metaTop = createEl('div', 'hud-diag-meta-top');
+  const symptomLabel = createEl('span', 'hud-diag-section-label', 'Reported Symptom');
+  const confirmedChip = createEl('span', 'hud-diag-confirmed-chip', '');
+  confirmedChip.hidden = true;
+  metaTop.append(symptomLabel, confirmedChip);
+  const symptomEl = createEl('p', 'hud-diag-symptom', '');
+  meta.append(metaTop, symptomEl);
+
+  const actionsSection = createEl('div', 'hud-diag-section');
+  actionsSection.append(createEl('span', 'hud-diag-section-label', 'Diagnostic Checks'));
+  const actionList = createEl('div', 'hud-diag-actions');
+  actionsSection.append(actionList);
+
+  const recoveryBox = createEl('div', 'hud-diag-recovery');
+  recoveryBox.hidden = true;
+  const recoveryText = createEl('p', 'hud-diag-recovery-text', '');
+  const recoveryActions = createEl('div', 'hud-diag-recovery-actions');
+  recoveryBox.append(recoveryText, recoveryActions);
+
+  const logSection = createEl('div', 'hud-diag-section');
+  logSection.append(createEl('span', 'hud-diag-section-label', 'Live Diagnostic Log'));
+  const logList = createEl('ul', 'hud-diag-log');
+  logSection.append(logList);
+
+  body.append(meta, actionsSection, recoveryBox, logSection);
+
+  // Footer
+  const footer = createEl('div', 'hud-diag-footer');
+  const pauseBtn = createEl('button', 'hud-btn hud-diag-pause-btn', 'Pause & Close');
+  pauseBtn.type = 'button';
+  pauseBtn.addEventListener('click', () => dialog.close());
+
+  const repairBtn = createEl('button', 'hud-btn hud-diag-repair-btn', '');
+  repairBtn.type = 'button';
+  repairBtn.addEventListener('click', () => {
+    if (activeMachineId === null) return;
+    const idLabel = activeMachineId.toUpperCase();
+    const result = callbacks.onCompleteRepair(activeMachineId);
+    if (!result.ok) {
+      playEventSfx('error');
+      if (result.blockedReason === 'BLOCKED_NO_PART' && result.missingPart) {
+        callbacks.onAnnounce(`Blocked: need ${PART_LABELS[result.missingPart]} in stock`);
+      } else if (result.blockedReason === 'BLOCKED_SEAL') {
+        callbacks.onAnnounce('Blocked: Gaming inspector must be on-site');
+      } else {
+        callbacks.onAnnounce('Cannot complete repair right now');
+      }
+      if (lastData) render(lastData);
+      return;
+    }
+    playEventSfx('repair');
+    dialog.close('repaired');
+    callbacks.onAnnounce(
+      result.rootCauseConfirmed
+        ? `Repaired ${idLabel} — root cause confirmed (+${result.xpGranted} XP)`
+        : `Repaired ${idLabel} blindly (+${result.xpGranted} XP)`,
+    );
+  });
+  footer.append(pauseBtn, repairBtn);
+
+  dialog.append(header, body, footer);
+
+  function renderRecovery(data: CabinetInspectorData, session: DiagnosticSession): void {
+    recoveryActions.replaceChildren();
+    const reason = session.blockedReason;
+    if (!reason || !data.fault) {
+      recoveryBox.hidden = true;
+      return;
+    }
+    recoveryBox.hidden = false;
+    recoveryBox.dataset.reason = reason;
+
+    if (reason === 'BLOCKED_NO_PART') {
+      const part = data.fault.requiredPart;
+      if (!part) {
+        recoveryBox.hidden = true;
+        return;
+      }
+      const stock = data.partsInventory[part].good;
+      const stdCost = getPartOrderCost(part, 1, false);
+      const rushCost = getPartOrderCost(part, 1, true);
+      recoveryText.textContent = `Blocked: No ${PART_LABELS[part]} in stock (${stock} good). Order stock or visit Parts Cage.`;
+
+      const orderStdBtn = createEl('button', 'hud-btn hud-diag-rec-btn', `Order Std ($${stdCost})`);
+      const orderRushBtn = createEl('button', 'hud-btn hud-diag-rec-btn hud-diag-rec-rush', `Rush Order ($${rushCost})`);
+      const cageBtn = createEl('button', 'hud-btn hud-diag-rec-btn', 'Open Parts Cage');
+      orderStdBtn.type = orderRushBtn.type = cageBtn.type = 'button';
+
+      orderStdBtn.addEventListener('click', () => {
+        if (callbacks.onOrderPart(part, 1, false)) {
+          playEventSfx('warn');
+          callbacks.onAnnounce(`Standard ${PART_LABELS[part]} order placed`);
+        } else {
+          playEventSfx('error');
+          callbacks.onAnnounce('Insufficient cash to order part');
+        }
+      });
+      orderRushBtn.addEventListener('click', () => {
+        if (callbacks.onOrderPart(part, 1, true)) {
+          playEventSfx('warn');
+          callbacks.onAnnounce(`Rush ${PART_LABELS[part]} order placed`);
+        } else {
+          playEventSfx('error');
+          callbacks.onAnnounce('Insufficient cash for rush order');
+        }
+      });
+      cageBtn.addEventListener('click', () => {
+        dialog.close('parts_cage');
+        callbacks.onJumpToPartsCage();
+      });
+      recoveryActions.append(orderStdBtn, orderRushBtn, cageBtn);
+      return;
+    }
+
+    // BLOCKED_SEAL
+    const insp = data.inspector;
+    if (insp.status === 'ON_SITE') {
+      recoveryText.textContent = `Gaming inspector is ON-SITE (${Math.ceil(insp.onSiteRemainingSec)}s left). Retry the sealed check now.`;
+      return;
+    }
+    if (insp.status === 'SCHEDULED') {
+      recoveryText.textContent = `Gaming inspector scheduled (${insp.visitType}): ETA ${Math.ceil(insp.etaSec)}s.`;
+      if (insp.visitType === 'STANDARD') {
+        const upgradeBtn = createEl(
+          'button',
+          'hud-btn hud-diag-rec-btn hud-diag-rec-rush',
+          `Upgrade Emergency Gaming ($${COMPLIANCE_TUNING.emergencyFee - COMPLIANCE_TUNING.standardFee})`,
+        );
+        upgradeBtn.type = 'button';
+        upgradeBtn.addEventListener('click', () => {
+          if (callbacks.onScheduleInspector('EMERGENCY')) {
+            playEventSfx('warn');
+            callbacks.onAnnounce('Upgraded Gaming inspector to Emergency');
+          } else {
+            playEventSfx('error');
+            callbacks.onAnnounce('Cannot upgrade Gaming inspector');
+          }
+        });
+        recoveryActions.append(upgradeBtn);
+      }
+      return;
+    }
+
+    recoveryText.textContent = 'Blocked: Sealed CPU cage requires Gaming inspector on-site.';
+    const stdBtn = createEl('button', 'hud-btn hud-diag-rec-btn', `Call Gaming (Std · ${COMPLIANCE_TUNING.standardEtaSec}s)`);
+    const emgBtn = createEl(
+      'button',
+      'hud-btn hud-diag-rec-btn hud-diag-rec-rush',
+      `Emergency Gaming ($${COMPLIANCE_TUNING.emergencyFee})`,
+    );
+    stdBtn.type = emgBtn.type = 'button';
+    stdBtn.addEventListener('click', () => {
+      if (callbacks.onScheduleInspector('STANDARD')) {
+        playEventSfx('warn');
+        callbacks.onAnnounce('Standard Gaming inspector scheduled');
+      } else {
+        playEventSfx('error');
+        callbacks.onAnnounce('Cannot schedule Gaming inspector');
+      }
+    });
+    emgBtn.addEventListener('click', () => {
+      if (callbacks.onScheduleInspector('EMERGENCY')) {
+        playEventSfx('warn');
+        callbacks.onAnnounce('Emergency Gaming inspector called');
+      } else {
+        playEventSfx('error');
+        callbacks.onAnnounce('Insufficient cash for Emergency Gaming');
+      }
+    });
+    recoveryActions.append(stdBtn, emgBtn);
+  }
+
+  function render(data: CabinetInspectorData): void {
+    const { machine, fault, assignedTechName, assignedTechMasteryPct } = data;
+    const session = machine.diagnosticSession;
+    if (!fault || !session) return;
+
+    titleEl.textContent = `Workbench · ${machine.id.toUpperCase()}`;
+    techBadge.textContent = assignedTechName
+      ? `${assignedTechName} · ${assignedTechMasteryPct}% Mastery`
+      : `Operator · ${assignedTechMasteryPct}% Mastery`;
+
+    symptomEl.textContent = session.symptom;
+    if (session.rootCauseConfirmed) {
+      confirmedChip.hidden = false;
+      confirmedChip.textContent = `Confirmed: ${fault.id}`;
+    } else {
+      confirmedChip.hidden = true;
+      confirmedChip.textContent = '';
+    }
+
+    // Actions list
+    const latestStatusByAction = new Map<string, DiagnosticActionStatus>();
+    for (const entry of session.actionsTaken) {
+      latestStatusByAction.set(entry.actionId, entry.status);
+    }
+
+    actionList.replaceChildren();
+    const actions = getDiagnosticActionsForFault(fault.id);
+    for (const action of actions) {
+      const priorStatus = latestStatusByAction.get(action.id);
+      const isDone = priorStatus !== undefined && COMPLETED_STATUSES.includes(priorStatus);
+
+      const btn = createEl('button', 'hud-diag-action-btn');
+      btn.type = 'button';
+      btn.disabled = isDone;
+      if (priorStatus) btn.dataset.status = priorStatus;
+
+      const labelSpan = createEl('span', 'hud-diag-action-label', action.label);
+      btn.append(labelSpan);
+
+      if (priorStatus) {
+        const badge = createEl('span', 'hud-diag-action-badge', ACTION_BADGE_LABELS[priorStatus]);
+        badge.dataset.status = priorStatus;
+        btn.append(badge);
+      }
+
+      btn.addEventListener('click', () => {
+        if (activeMachineId === null) return;
+        const result = callbacks.onRunAction(activeMachineId, action.id);
+        if (result.status === 'blocked_part' || result.status === 'blocked_seal') {
+          playEventSfx('error');
+        } else if (result.status === 'red_herring') {
+          playEventSfx('warn');
+        } else if (result.status === 'root_cause') {
+          playEventSfx('cash');
+        } else if (result.status === 'ok') {
+          playEventSfx('repair');
+        }
+        if (lastData) render(lastData);
+      });
+
+      actionList.append(btn);
+    }
+
+    renderRecovery(data, session);
+
+    // Live Diagnostic Log
+    logList.replaceChildren();
+    if (session.actionsTaken.length === 0) {
+      logList.append(createEl('li', 'hud-diag-log-empty', 'No checks performed yet. Pick an action above to investigate.'));
+    } else {
+      for (const entry of [...session.actionsTaken].reverse()) {
+        const li = createEl('li', 'hud-diag-log-item');
+        li.dataset.status = entry.status;
+        const head = createEl('div', 'hud-diag-log-head');
+        const tag = createEl('span', 'hud-diag-log-tag', LOG_BADGE_LABELS[entry.status]);
+        tag.dataset.status = entry.status;
+        head.append(createEl('span', 'hud-diag-log-label', entry.label), tag);
+        li.append(head, createEl('p', 'hud-diag-log-text', entry.resultText));
+        logList.append(li);
+      }
+    }
+
+    // Footer repair button
+    repairBtn.dataset.confirmed = String(session.rootCauseConfirmed);
+    repairBtn.textContent = session.rootCauseConfirmed
+      ? `Confirm Repair (+${DIAGNOSTIC_TUNING.confirmedBonusXp} Bonus XP)`
+      : `Blind Repair (+${DIAGNOSTIC_TUNING.blindRepairXp} XP)`;
+  }
 
   function open(data: CabinetInspectorData): void {
-    const { machine, fault, assignedTechName } = data;
+    const { machine, fault, assignedTechId } = data;
     if (!fault) return;
+    const session = callbacks.onStartSession(machine.id, assignedTechId ?? undefined);
+    if (!session) return;
+
     activeMachineId = machine.id;
-
-    const metaInfo = FAULT_META[fault.id];
-    const techLabel = assignedTechName ? ` · Stumped: ${assignedTechName}` : '';
-    titleEl.textContent = `Diagnose ${machine.id.toUpperCase()}`;
-    faultEl.textContent = metaInfo.label;
-    codeEl.textContent = `${fault.id} · SEV ${fault.severity}${techLabel}`;
-    symptomEl.textContent = metaInfo.symptom;
-
-    const steps = fault.diagnosticSteps && fault.diagnosticSteps.length > 0
-      ? fault.diagnosticSteps
-      : ['Verify fault code', 'Inspect cabinet assembly', 'Confirm repair path'];
-
-    stepList.replaceChildren();
-    const inputs: HTMLInputElement[] = [];
-    const labels: HTMLLabelElement[] = [];
-
-    steps.forEach((stepText, index) => {
-      const li = document.createElement('li');
-      const label = createEl('label', 'hud-diag-step');
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.className = 'hud-diag-checkbox';
-      input.disabled = index > 0;
-      label.dataset.locked = String(index > 0);
-      label.dataset.done = 'false';
-
-      const textSpan = createEl('span', undefined, `${index + 1}. ${stepText}`);
-      label.append(input, textSpan);
-      li.append(label);
-      stepList.append(li);
-      inputs.push(input);
-      labels.push(label);
-
-      input.addEventListener('change', () => {
-        if (!input.checked) return;
-        input.disabled = true;
-        label.dataset.done = 'true';
-        label.dataset.locked = 'false';
-
-        const nextInput = inputs[index + 1];
-        const nextLabel = labels[index + 1];
-        if (nextInput && nextLabel) {
-          nextInput.disabled = false;
-          nextLabel.dataset.locked = 'false';
-          nextInput.focus();
-          return;
-        }
-
-        const completedId = activeMachineId;
-        dialog.close('completed');
-        if (completedId !== null) callbacks.onComplete(completedId);
-      });
-    });
-
-    if (inputs[0]) inputs[0].setAttribute('autofocus', '');
+    lastData = { ...data, machine: { ...machine, diagnosticSession: session } };
+    render(lastData);
     if (!dialog.open) dialog.showModal();
-    inputs[0]?.focus();
+  }
+
+  function refresh(data: CabinetInspectorData | null): void {
+    if (!dialog.open || activeMachineId === null) return;
+    if (!data || data.machine.id !== activeMachineId || !data.fault || !data.machine.diagnosticSession) {
+      dialog.close();
+      return;
+    }
+    lastData = data;
+    render(data);
   }
 
   function close(): void {
     if (dialog.open) dialog.close();
   }
 
-  return { element: dialog, open, close };
+  return { element: dialog, open, refresh, close };
 }
