@@ -1,5 +1,9 @@
 import Phaser from 'phaser';
+import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
+import { hireTech, placeTile, setSpeed } from './sim/world';
+import { initHud } from './ui/hud';
+import type { PlacementMode } from './ui/hud';
 
 const root = document.getElementById('app');
 if (root) {
@@ -19,6 +23,38 @@ document.body.style.overflow = 'hidden';
 document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
 export const gameScene = new GameScene();
+
+let placementMode: PlacementMode = null;
+
+export const hud = initHud({
+  initialSpeed: gameScene.getSimState().speed,
+  onSetSpeed: (speed) => {
+    setSpeed(gameScene.getSimState(), speed);
+    gameScene.notifyHud();
+  },
+  onPlacementModeChange: (mode) => {
+    placementMode = mode;
+  },
+  onHireTech: (name) => {
+    const hired = hireTech(gameScene.getSimState(), name);
+    gameScene.notifyHud();
+    return hired !== null;
+  },
+});
+
+gameScene.setStatsUpdateHandler((snapshot) => {
+  hud.updateHud(snapshot, gameScene.getSimState().tickets);
+});
+
+gameScene.setTileClickHandler((pos) => {
+  if (placementMode === null) return;
+  const placed = placeTile(gameScene.getSimState(), pos.x, pos.y, placementMode);
+  if (placed) {
+    gameScene.notifyHud();
+  } else {
+    hud.announce('Cannot place there (occupied or insufficient cash)');
+  }
+});
 
 export const game = new Phaser.Game({
   type: Phaser.AUTO,

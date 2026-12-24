@@ -4,9 +4,11 @@ import { createDefaultWorld, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 
 export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
+export type TileClickHandler = (pos: GridPos) => void;
 
 export interface GameSceneOptions {
   onStatsUpdate?: StatsUpdateHandler;
+  onTileClick?: TileClickHandler;
 }
 
 export const RENDER_CONFIG = {
@@ -59,6 +61,7 @@ export class GameScene extends Phaser.Scene {
 
   private readonly simState: SimState;
   private onStatsUpdate?: StatsUpdateHandler;
+  private onTileClick?: TileClickHandler;
   private gridGraphics!: Phaser.GameObjects.Graphics;
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
@@ -70,6 +73,7 @@ export class GameScene extends Phaser.Scene {
     super({ key: GameScene.SCENE_KEY });
     this.simState = createDefaultWorld();
     this.onStatsUpdate = options.onStatsUpdate;
+    this.onTileClick = options.onTileClick;
   }
 
   public getSimState(): SimState {
@@ -81,6 +85,14 @@ export class GameScene extends Phaser.Scene {
     if (handler) {
       this.emitStatsSnapshot();
     }
+  }
+
+  public setTileClickHandler(handler?: TileClickHandler): void {
+    this.onTileClick = handler;
+  }
+
+  public notifyHud(): void {
+    this.emitStatsSnapshot();
   }
 
   public screenToGrid(screenX: number, screenY: number): GridPos | null {
@@ -106,6 +118,7 @@ export class GameScene extends Phaser.Scene {
 
     this.updateLayout(this.scale.width, this.scale.height);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+    this.input.on('pointerdown', this.handlePointerDown, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
 
     this.renderWorld();
@@ -129,8 +142,19 @@ export class GameScene extends Phaser.Scene {
     this.renderWorld();
   }
 
+  private handlePointerDown(pointer: Phaser.Input.Pointer): void {
+    if (!this.onTileClick) {
+      return;
+    }
+    const gridPos = this.screenToGrid(pointer.x, pointer.y);
+    if (gridPos !== null) {
+      this.onTileClick(gridPos);
+    }
+  }
+
   private handleShutdown(): void {
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
+    this.input.off('pointerdown', this.handlePointerDown, this);
     for (const label of this.techLabels.values()) {
       label.destroy();
     }

@@ -1,0 +1,342 @@
+:root {
+  color-scheme: dark;
+  --hud-bg: rgba(15, 23, 42, 0.88);
+  --hud-surface: #1e293b;
+  --hud-surface-strong: #0f172a;
+  --hud-border: #475569;
+  --hud-text: #f8fafc;
+  --hud-muted: #cbd5e1;
+  --hud-accent: #38bdf8;
+  --hud-accent-bg: #0369a1;
+  --hud-danger: #f87171;
+  --hud-danger-bg: #7f1d1d;
+  --hud-warn: #fbbf24;
+  --hud-warn-bg: #78350f;
+  --hud-ok: #4ade80;
+}
+
+.hud-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding:
+    calc(10px + env(safe-area-inset-top, 0px))
+    calc(12px + env(safe-area-inset-right, 0px))
+    calc(10px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--hud-text);
+  box-sizing: border-box;
+}
+
+.hud-overlay *,
+.hud-overlay *::before,
+.hud-overlay *::after {
+  box-sizing: border-box;
+}
+
+.hud-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hud-top-bar,
+.hud-ticket-area,
+.hud-bottom-bar,
+.hud-status {
+  pointer-events: auto;
+}
+
+.hud-top-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(6px);
+}
+
+.hud-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hud-stat {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.hud-stat-label {
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-stat-value {
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-stat[data-alert='true'] .hud-stat-value {
+  color: var(--hud-danger);
+}
+
+.hud-toolbar,
+.hud-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hud-btn {
+  appearance: none;
+  min-inline-size: 2.5rem;
+  min-block-size: 2.25rem;
+  padding: 6px 10px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hud-btn:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+.hud-btn[aria-pressed='true'] {
+  background: var(--hud-accent-bg);
+  border-color: var(--hud-accent);
+  border-width: 2px;
+  color: #ffffff;
+}
+
+@media (hover: hover) {
+  .hud-btn:hover {
+    border-color: var(--hud-accent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hud-btn {
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+}
+
+.hud-ticket-area {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.hud-ticket-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--hud-bg);
+}
+
+.hud-ticket-toggle[data-alert='true'] {
+  border-color: var(--hud-danger);
+  border-width: 2px;
+}
+
+.hud-ticket-badge {
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-warn);
+}
+
+.hud-ticket-panel {
+  inline-size: min(300px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-block-size: min(45vh, 320px);
+  overflow-y: auto;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(6px);
+  padding: 6px;
+}
+
+.hud-ticket-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-ticket-empty {
+  padding: 10px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--hud-muted);
+}
+
+.hud-ticket-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+  font-size: 0.8rem;
+}
+
+.hud-ticket-item[data-severity='1'] {
+  border-color: var(--hud-danger);
+  border-width: 2px;
+}
+
+.hud-ticket-sev {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--hud-border);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-ticket-item[data-severity='1'] .hud-ticket-sev {
+  background: var(--hud-danger-bg);
+  border-color: var(--hud-danger);
+  color: #fee2e2;
+}
+
+.hud-ticket-item[data-severity='2'] .hud-ticket-sev {
+  background: var(--hud-warn-bg);
+  border-color: var(--hud-warn);
+  color: #fef3c7;
+}
+
+.hud-ticket-info {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.hud-ticket-fault {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-ticket-meta {
+  font-size: 0.72rem;
+  color: var(--hud-muted);
+}
+
+.hud-ticket-state {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--hud-warn);
+}
+
+.hud-ticket-state[data-claimed='true'] {
+  color: var(--hud-ok);
+}
+
+.hud-bottom-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-status {
+  margin: 0;
+  padding: 5px 12px;
+  border: 1px solid var(--hud-accent);
+  border-radius: 999px;
+  background: var(--hud-bg);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.hud-bottom-bar {
+  justify-content: center;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 12px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(6px);
+}
+
+.hud-hire-btn {
+  border-color: #22c55e;
+}
+
+@media (pointer: coarse) {
+  .hud-btn {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding: 8px 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .hud-top-bar {
+    inline-size: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .hud-bottom-bar {
+    inline-size: 100%;
+  }
+
+  .hud-action-btn {
+    flex: 1 1 auto;
+    font-size: 0.78rem;
+    padding-inline: 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .hud-top-bar,
+  .hud-bottom-bar,
+  .hud-ticket-panel,
+  .hud-ticket-item,
+  .hud-status,
+  .hud-btn {
+    background: Canvas;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+
+  .hud-btn[aria-pressed='true'] {
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+}
