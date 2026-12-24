@@ -1,0 +1,271 @@
+import './staffPanel.css';
+import { FAULT_CATALOG } from '../sim/faults';
+import type { FaultId, StaffRole, TechState } from '../sim/types';
+import type { StaffSnapshot } from '../sim/world';
+
+export interface StaffPanelCallbacks {
+  onFireTech: (techId: string) => void;
+  onSendToRest: (techId: string) => void;
+  onFocusTech: (techId: string) => void;
+}
+
+export interface StaffPanelController {
+  readonly element: HTMLElement;
+  update: (staff: readonly StaffSnapshot[]) => void;
+  destroy: () => void;
+}
+
+const ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
+  attendant: 'Attendant',
+  green_tech: 'Green Tech',
+  lead_tech: 'Lead Tech',
+  bench_tech: 'Bench Tech',
+};
+
+const STATE_LABELS: Readonly<Record<TechState, string>> = {
+  IDLE: 'IDLE',
+  WALKING_TO_CABINET: 'WALKING',
+  DIAGNOSING: 'DIAGNOSING',
+  WALKING_TO_PARTS: 'FETCHING PART',
+  REPAIRING: 'REPAIRING',
+  RESTING: 'RESTING',
+};
+
+const SHORT_FAULT_NAMES: Readonly<Record<FaultId, string>> = {
+  TITO_PAPER_OUT: 'Paper',
+  TITO_JAM: 'TITO Jam',
+  BILL_VAL_JAM: 'BV Jam',
+  BILL_VAL_FAIL: 'BV Fail',
+  DOOR_OPEN_TILT: 'Door Tilt',
+  BUTTON_STUCK: 'Button',
+  TOUCH_DRIFT: 'Touch Drift',
+  TOUCH_DEAD: 'Touch Dead',
+  PSU_FAULT: 'PSU',
+  RAM_CLEAR_TILT: 'RAM Clear',
+};
+
+const FIRE_CONFIRM_WINDOW_MS = 3500;
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+interface StaffRowRefs {
+  row: HTMLLIElement;
+  stateEl: HTMLSpanElement;
+  staminaBar: HTMLProgressElement;
+  staminaVal: HTMLSpanElement;
+  wageEl: HTMLSpanElement;
+  summaryEl: HTMLElement;
+  pills: Map<FaultId, HTMLSpanElement>;
+  restBtn: HTMLButtonElement;
+  fireBtn: HTMLButtonElement;
+  fireArmed: boolean;
+  fireTimer: number | undefined;
+  currentState: TechState;
+  canFire: boolean;
+}
+
+export function createStaffPanel(callbacks: StaffPanelCallbacks): StaffPanelController {
+  let expanded = false;
+  const rows = new Map<string, StaffRowRefs>();
+
+  const area = createEl('div', 'hud-staff-area');
+  const toggle = createEl('button', 'hud-btn hud-staff-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'hud-staff-panel');
+  const toggleText = createEl('span', undefined, 'Staff');
+  const badge = createEl('span', 'hud-staff-badge', '(0)');
+  toggle.append(toggleText, badge);
+
+  const panel = createEl('section', 'hud-staff-panel');
+  panel.id = 'hud-staff-panel';
+  panel.setAttribute('aria-label', 'Staff roster');
+  panel.hidden = true;
+  panel.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+  toggle.addEventListener('click', () => {
+    expanded = !expanded;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    panel.hidden = !expanded;
+  });
+
+  const list = createEl('ul', 'hud-staff-list');
+  list.setAttribute('role', 'list');
+
+  const footer = createEl('div', 'hud-staff-footer');
+  const payrollLabel = createEl('span', undefined, 'Payroll / cycle');
+  const payrollVal = createEl('span', undefined, '$0');
+  footer.append(payrollLabel, payrollVal);
+
+  panel.append(list, footer);
+  area.append(toggle, panel);
+
+  function disarmFire(ref: StaffRowRefs): void {
+    ref.fireArmed = false;
+    ref.fireBtn.textContent = 'Fire';
+    ref.fireBtn.dataset.confirm = 'false';
+    if (ref.fireTimer !== undefined) {
+      window.clearTimeout(ref.fireTimer);
+      ref.fireTimer = undefined;
+    }
+  }
+
+  function createRow(member: StaffSnapshot): StaffRowRefs {
+    const row = createEl('li', 'hud-staff-row');
+    const head = createEl('div', 'hud-staff-head');
+    const focusBtn = createEl('button', 'hud-staff-focus');
+    focusBtn.type = 'button';
+    focusBtn.title = `Locate ${member.name} on floor`;
+    const nameEl = createEl('span', 'hud-staff-name', member.name);
+    const roleEl = createEl('span', 'hud-staff-role', ROLE_LABELS[member.role]);
+    roleEl.dataset.role = member.role;
+    focusBtn.append(nameEl, roleEl);
+    focusBtn.addEventListener('click', () => callbacks.onFocusTech(member.id));
+
+    const wageEl = createEl('span', 'hud-staff-wage', `$${member.wage}/cyc`);
+    head.append(focusBtn, wageEl);
+
+    const statusLine = createEl('div', 'hud-staff-status-line');
+    const stateEl = createEl('span', 'hud-staff-state', STATE_LABELS[member.state]);
+    const staminaWrap = createEl('div', 'hud-staff-stamina-wrap');
+    const staminaBar = document.createElement('progress');
+    staminaBar.className = 'hud-staff-stamina';
+    staminaBar.max = 100;
+    staminaBar.value = Math.round(member.stamina);
+    staminaBar.setAttribute('aria-label', `${member.name} stamina`);
+    const staminaVal = createEl('span', 'hud-staff-stamina-val', `${Math.round(member.stamina)}%`);
+    staminaWrap.append(staminaBar, staminaVal);
+    statusLine.append(stateEl, staminaWrap);
+
+    const details = createEl('details', 'hud-staff-mastery');
+    const summaryEl = createEl('summary', undefined, 'Mastery');
+    const grid = createEl('div', 'hud-staff-mastery-grid');
+    const pills = new Map<FaultId, HTMLSpanElement>();
+    for (const f of FAULT_CATALOG) {
+      const pill = createEl('span', 'hud-mastery-pill', SHORT_FAULT_NAMES[f.id]);
+      pills.set(f.id, pill);
+      grid.append(pill);
+    }
+    details.append(summaryEl, grid);
+
+    const actions = createEl('div', 'hud-staff-actions');
+    const restBtn = createEl('button', 'hud-btn hud-staff-btn', 'Rest');
+    restBtn.type = 'button';
+    const fireBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-fire', 'Fire');
+    fireBtn.type = 'button';
+
+    const ref: StaffRowRefs = {
+      row, stateEl, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
+      fireArmed: false, fireTimer: undefined, currentState: member.state, canFire: true,
+    };
+
+    restBtn.addEventListener('click', () => {
+      if (ref.currentState === 'RESTING') return;
+      callbacks.onSendToRest(member.id);
+    });
+    fireBtn.addEventListener('click', () => {
+      if (!ref.canFire) return;
+      if (!ref.fireArmed) {
+        ref.fireArmed = true;
+        fireBtn.textContent = 'Confirm?';
+        fireBtn.dataset.confirm = 'true';
+        ref.fireTimer = window.setTimeout(() => disarmFire(ref), FIRE_CONFIRM_WINDOW_MS);
+        return;
+      }
+      disarmFire(ref);
+      callbacks.onFireTech(member.id);
+    });
+
+    actions.append(restBtn, fireBtn);
+    row.append(head, statusLine, details, actions);
+    return ref;
+  }
+
+  function update(staff: readonly StaffSnapshot[]): void {
+    badge.textContent = `(${staff.length})`;
+    const activeIds = new Set<string>();
+    let totalPayroll = 0;
+    let tiredCount = 0;
+    const canFireAny = staff.length > 1;
+
+    for (const member of staff) {
+      activeIds.add(member.id);
+      totalPayroll += member.wage;
+      const pct = Math.max(0, Math.min(100, Math.round(member.stamina)));
+      if (pct < 25) tiredCount += 1;
+
+      let ref = rows.get(member.id);
+      if (!ref) {
+        ref = createRow(member);
+        rows.set(member.id, ref);
+        list.append(ref.row);
+      }
+
+      ref.currentState = member.state;
+      ref.canFire = canFireAny;
+      ref.wageEl.textContent = `$${member.wage}/cyc`;
+
+      const boosted = member.tipBoostTimer > 0;
+      ref.stateEl.textContent = boosted ? 'TIP BOOST!' : STATE_LABELS[member.state];
+      ref.stateEl.dataset.boost = String(boosted);
+
+      ref.staminaBar.value = pct;
+      ref.staminaBar.dataset.tone = pct < 25 ? 'low' : pct < 55 ? 'warn' : 'ok';
+      ref.staminaVal.textContent = `${pct}%`;
+
+      let masteredCount = 0;
+      for (const f of FAULT_CATALOG) {
+        const pill = ref.pills.get(f.id)!;
+        const val = member.role === 'lead_tech' ? 100 : Math.round(member.knownFaults[f.id] ?? 0);
+        if (val >= 100) {
+          masteredCount += 1;
+          pill.dataset.level = 'mastered';
+          pill.textContent = `✓ ${SHORT_FAULT_NAMES[f.id]}`;
+        } else if (val > 0) {
+          pill.dataset.level = 'training';
+          pill.textContent = `${SHORT_FAULT_NAMES[f.id]} ${val}%`;
+        } else {
+          pill.dataset.level = 'unlearned';
+          pill.textContent = `${SHORT_FAULT_NAMES[f.id]} 0%`;
+        }
+      }
+
+      ref.summaryEl.textContent = member.role === 'lead_tech'
+        ? 'Mastery (All)'
+        : member.role === 'bench_tech'
+          ? 'Bench Specialist'
+          : `Mastery (${masteredCount}/${FAULT_CATALOG.length})`;
+
+      ref.restBtn.setAttribute('aria-disabled', String(member.state === 'RESTING'));
+      ref.fireBtn.setAttribute('aria-disabled', String(!canFireAny));
+      if (!canFireAny && ref.fireArmed) disarmFire(ref);
+    }
+
+    for (const [id, ref] of rows.entries()) {
+      if (!activeIds.has(id)) {
+        disarmFire(ref);
+        ref.row.remove();
+        rows.delete(id);
+      }
+    }
+
+    toggle.dataset.alert = String(tiredCount > 0);
+    payrollVal.textContent = `$${totalPayroll}`;
+  }
+
+  function destroy(): void {
+    for (const ref of rows.values()) disarmFire(ref);
+    rows.clear();
+  }
+
+  return { element: area, update, destroy };
+}

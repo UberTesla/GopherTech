@@ -2,8 +2,16 @@ import Phaser from 'phaser';
 import { FAULTS_BY_ID } from '../sim/faults';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, Patron, SimEvent, SimState, SlotTech, Ticket } from '../sim/types';
-import { createDefaultWorld, getEligibleDonorMachines, getStatsSnapshot, tickWorld } from '../sim/world';
-import type { WorldStatsSnapshot } from '../sim/world';
+import {
+  createDefaultWorld,
+  fireTech,
+  getEligibleDonorMachines,
+  getStaffSnapshot,
+  getStatsSnapshot,
+  sendTechToRest,
+  tickWorld,
+} from '../sim/world';
+import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import { CAMERA_LIMITS, DEFAULT_CAMERA, TILE_W, computeIsoLayout, getIsoDepth, gridToIso, isoToGrid } from './iso';
 import type { IsoCameraState, IsoLayout, IsoRotation } from './iso';
@@ -21,7 +29,7 @@ export interface MachineInspectionSnapshot {
   readonly eligibleDonorIds: readonly string[];
 }
 
-export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
+export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot, staff: readonly StaffSnapshot[]) => void;
 export type TileClickHandler = (pos: GridPos) => void;
 export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
 
@@ -48,6 +56,8 @@ export class GameScene extends Phaser.Scene {
   private onTileClick?: TileClickHandler;
   private onSelectMachine?: SelectMachineHandler;
   private selectedMachineId: string | null = null;
+  private focusedTechId: string | null = null;
+  private focusedTechTimerMs = 0;
   private isPlacementActive = false;
   private gridGraphics!: Phaser.GameObjects.Graphics;
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
@@ -100,6 +110,8 @@ export class GameScene extends Phaser.Scene {
     clearSave();
     this.simState = createDefaultWorld();
     this.selectedMachineId = null;
+    this.focusedTechId = null;
+    this.focusedTechTimerMs = 0;
     this.statsAccumulatorMs = 0;
     this.autoSaveAccumulatorMs = 0;
     this.destroyPooledVisuals();
@@ -107,6 +119,35 @@ export class GameScene extends Phaser.Scene {
     this.renderWorld();
     this.emitSelectedMachine();
     this.emitStatsSnapshot();
+  }
+
+  public fireTech(techId: string): boolean {
+    const ok = fireTech(this.simState, techId);
+    if (ok) {
+      if (this.focusedTechId === techId) {
+        this.focusedTechId = null;
+        this.focusedTechTimerMs = 0;
+      }
+      this.renderWorld();
+      this.emitStatsSnapshot();
+    }
+    return ok;
+  }
+
+  public sendTechToRest(techId: string): boolean {
+    const ok = sendTechToRest(this.simState, techId);
+    if (ok) {
+      this.renderWorld();
+      this.emitStatsSnapshot();
+    }
+    return ok;
+  }
+
+  public focusTech(techId: string): void {
+    if (!this.simState.techs.some((t) => t.id === techId)) return;
+    this.focusedTechId = techId;
+    this.focusedTechTimerMs = 2400;
+    this.renderWorld();
   }
 
   public setStatsUpdateHandler(handler?: StatsUpdateHandler): void {
@@ -197,6 +238,10 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput?.update(dtSec);
     tickWorld(this.simState, dtSec);
     this.flashElapsedMs += delta;
+    if (this.focusedTechTimerMs > 0) {
+      this.focusedTechTimerMs = Math.max(0, this.focusedTechTimerMs - delta);
+      if (this.focusedTechTimerMs === 0) this.focusedTechId = null;
+    }
     this.drainEvents();
     this.updatePopups(delta);
     this.renderWorld();
@@ -422,7 +467,9 @@ export class GameScene extends Phaser.Scene {
         }
       } else {
         activeTechIds.add(item.tech.id);
-        const { sx, labelY } = drawTechBody(g, item.tech, this.layout, flashBright);
+        const { sx, labelY } = drawTechBody(
+          g, item.tech, this.layout, flashBright, item.tech.id === this.focusedTechId,
+        );
         const initial = item.tech.name.charAt(0).toUpperCase();
         const color = RENDER_CONFIG.roleLabelColors[item.tech.role];
         let label = this.techLabels.get(item.tech.id);
@@ -470,7 +517,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   private emitStatsSnapshot(): void {
-    if (this.onStatsUpdate) this.onStatsUpdate(getStatsSnapshot(this.simState));
+    if (this.onStatsUpdate) {
+      this.onStatsUpdate(getStatsSnapshot(this.simState), getStaffSnapshot(this.simState));
+    }
     if (this.selectedMachineId !== null) this.emitSelectedMachine();
   }
 }

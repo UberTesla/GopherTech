@@ -66,6 +66,9 @@ export const hud = initHud({
     gameScene.notifyHud();
     return hired !== null;
   },
+  onFireTech: (techId) => gameScene.fireTech(techId),
+  onSendToRest: (techId) => gameScene.sendTechToRest(techId),
+  onFocusTech: (techId) => gameScene.focusTech(techId),
   onPrioritizeMachine: (machineId) => {
     const prioritized = prioritizeTicket(gameScene.getSimState(), machineId);
     gameScene.notifyHud();
@@ -136,9 +139,9 @@ export const hud = initHud({
   },
 });
 
-gameScene.setStatsUpdateHandler((snapshot) => {
+gameScene.setStatsUpdateHandler((snapshot, staff) => {
   const state = gameScene.getSimState();
-  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders);
+  hud.updateHud(snapshot, state.tickets, state.partsInventory, state.partOrders, staff);
 });
 
 gameScene.setSelectMachineHandler((inspection) => {

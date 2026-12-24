@@ -298,6 +298,7 @@ export function drawTechBody(
   tech: SlotTech,
   layout: IsoLayout,
   flashBright: boolean,
+  isFocused = false,
 ): { sx: number; labelY: number } {
   const { scale, verticalScale } = layout;
   const { sx, sy } = gridToIso(tech.pos.x, tech.pos.y, layout);
@@ -306,6 +307,14 @@ export function drawTechBody(
   const roleColor = RENDER_CONFIG.roleColors[tech.role];
   const stateColor = RENDER_CONFIG.techColors[tech.state];
   const tipBoosted = tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0;
+
+  if (isFocused) {
+    const focusColor = flashBright ? 0x38bdf8 : 0xe0f2fe;
+    g.lineStyle(2.5, focusColor, 0.95);
+    g.fillStyle(0x38bdf8, 0.22);
+    g.fillEllipse(sx, sy + 1.5 * scale, r * 3.6, r * 1.9);
+    g.strokeEllipse(sx, sy + 1.5 * scale, r * 3.6, r * 1.9);
+  }
 
   if (tipBoosted) {
     const auraColor = flashBright ? 0xfbbf24 : 0xf472b6;

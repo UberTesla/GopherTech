@@ -1,4 +1,4 @@
-import type { SimSpeed, SimState, SlotTech, StaffRole } from './types';
+import type { FaultId, SimSpeed, SimState, SlotTech, StaffRole, TechState } from './types';
 import { tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
@@ -6,6 +6,7 @@ import { isInBounds, manhattanDistance } from './pathfinding';
 import { tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
+import { findNearestTilePath } from './techHelpers';
 import {
   BUILD_COSTS,
   HIRE_COSTS,
@@ -260,6 +261,107 @@ export function prioritizeTicket(state: SimState, machineId: string): boolean {
   if (!ticket || ticket.priorityBoost) return false;
   ticket.priorityBoost = true;
   return true;
+}
+
+export interface StaffSnapshot {
+  readonly id: string;
+  readonly name: string;
+  readonly role: StaffRole;
+  readonly state: TechState;
+  readonly stamina: number;
+  readonly wage: number;
+  readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
+  readonly tipBoostTimer: number;
+  readonly currentTicketId: string | null;
+}
+
+function releaseTechAssignments(state: SimState, tech: SlotTech): void {
+  if (tech.carriedPart !== null) {
+    state.partsInventory[tech.carriedPart].good += 1;
+    tech.carriedPart = null;
+  }
+  if (tech.role === 'bench_tech' && tech.state === 'REPAIRING' && tech.refurbPart) {
+    state.partsInventory[tech.refurbPart].broken += 1;
+  }
+
+  for (const ticket of state.tickets) {
+    if (
+      ticket.status !== 'RESOLVED' &&
+      (ticket.id === tech.assignedTicketId || ticket.assignedTechId === tech.id)
+    ) {
+      ticket.status = 'OPEN';
+      ticket.assignedTechId = null;
+      ticket.needsEscalation = false;
+      const mIdx = state.machines.findIndex((m) => m.id === ticket.machineId);
+      if (mIdx !== -1) {
+        const m = state.machines[mIdx];
+        if (m.state === 'DIAGNOSING' || m.state === 'REPAIRING') {
+          state.machines[mIdx] = {
+            ...m,
+            state: 'FAULTED',
+            assignedTechId: null,
+            inspectorCleared: false,
+          };
+        } else if (m.assignedTechId === tech.id) {
+          state.machines[mIdx] = { ...m, assignedTechId: null };
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < state.machines.length; i += 1) {
+    const m = state.machines[i];
+    if (m.assignedTechId !== tech.id) continue;
+    state.machines[i] = m.state === 'DIAGNOSING' || m.state === 'REPAIRING'
+      ? { ...m, state: 'FAULTED', assignedTechId: null, inspectorCleared: false }
+      : { ...m, assignedTechId: null };
+  }
+
+  tech.assignedTicketId = null;
+  tech.floorJob = null;
+  tech.refurbPart = null;
+  tech.path = [];
+  tech.actionRemainingSec = 0;
+}
+
+/** Dismisses a staff member and releases active jobs. Keeps at least 1 staff member on the floor. */
+export function fireTech(state: SimState, techId: string): boolean {
+  if (state.techs.length <= 1) return false;
+  const idx = state.techs.findIndex((t) => t.id === techId);
+  if (idx === -1) return false;
+
+  const [tech] = state.techs.splice(idx, 1);
+  releaseTechAssignments(state, tech);
+  pushEvent(state, tech.pos.x, tech.pos.y, 'DISMISSED', 'warn');
+  return true;
+}
+
+export function sendTechToRest(state: SimState, techId: string): boolean {
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech || tech.state === 'RESTING') return false;
+
+  const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
+  if (path === null) return false;
+
+  releaseTechAssignments(state, tech);
+  tech.path = path;
+  tech.state = 'RESTING';
+  pushEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
+  return true;
+}
+
+export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
+  return state.techs.map((tech) => ({
+    id: tech.id,
+    name: tech.name,
+    role: tech.role,
+    state: tech.state,
+    stamina: tech.stamina,
+    wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,
+    knownFaults: { ...tech.knownFaults },
+    tipBoostTimer: tech.tipBoostTimer ?? 0,
+    currentTicketId: tech.assignedTicketId,
+  }));
 }
 
 export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {

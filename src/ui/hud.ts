@@ -1,12 +1,13 @@
 import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
-import type { WorldStatsSnapshot } from '../sim/world';
+import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createCameraControls } from './cameraControls';
 import type { CameraCallbacks } from './cameraControls';
 import { createDiagnosticModal } from './diagnosticModal';
 import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
+import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | 'deploy_stored' | 'move_machine' | null;
@@ -15,6 +16,9 @@ export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onPlacementModeChange: (mode: PlacementMode) => void;
   onHireTech: (name: string, role: StaffRole) => boolean;
+  onFireTech?: (techId: string) => boolean;
+  onSendToRest?: (techId: string) => boolean;
+  onFocusTech?: (techId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
   onTogglePower?: (machineId: string) => boolean;
   onMoveMachine?: (machineId: string) => void;
@@ -38,6 +42,7 @@ export interface HudController {
     tickets: readonly Ticket[],
     partsInventory?: Readonly<Record<PartType, PartStock>>,
     partOrders?: readonly PartOrder[],
+    staff?: readonly StaffSnapshot[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
@@ -221,8 +226,24 @@ export function initHud(
   });
   saveControls.append(saveBtn, resetBtn);
 
+  const staffPanel = createStaffPanel({
+    onFireTech: (techId) => {
+      if (callbacks.onFireTech?.(techId)) {
+        announce('Staff member dismissed');
+      } else {
+        announce('Cannot dismiss the last staff member');
+      }
+    },
+    onSendToRest: (techId) => {
+      if (callbacks.onSendToRest?.(techId)) {
+        announce('Sent staff member to break room');
+      }
+    },
+    onFocusTech: (techId) => callbacks.onFocusTech?.(techId),
+  });
+
   const ticketQueue = createTicketQueue();
-  topActions.append(partsPanel.element, ticketQueue.element, saveControls);
+  topActions.append(staffPanel.element, partsPanel.element, ticketQueue.element, saveControls);
   topRow.append(topBar, topActions);
 
   let storedCount = 0;
@@ -421,6 +442,7 @@ export function initHud(
     tickets: readonly Ticket[],
     partsInventory?: Readonly<Record<PartType, PartStock>>,
     partOrders?: readonly PartOrder[],
+    staff?: readonly StaffSnapshot[],
   ): void {
     cashStat.valueEl.textContent = currencyFormatter.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -443,6 +465,7 @@ export function initHud(
     }
 
     if (partsInventory) partsPanel.update(partsInventory, partOrders ?? []);
+    if (staff) staffPanel.update(staff);
     ticketQueue.update(tickets);
   }
 
@@ -459,6 +482,7 @@ export function initHud(
       window.clearTimeout(resetConfirmTimer);
       resetConfirmTimer = undefined;
     }
+    staffPanel.destroy();
     diagnosticModal.close();
     diagnosticModal.element.remove();
     overlay.remove();
