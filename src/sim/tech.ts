@@ -11,6 +11,7 @@ import {
   shouldFlagMissedSignOff,
 } from './meal';
 import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech } from './parts';
+import { setMachineOos } from './overrides';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 import {
   PART_COSTS,
@@ -30,6 +31,7 @@ export type { TechStatsInput } from './techHelpers';
 
 function resetTechToIdle(tech: SlotTech): void {
   tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; tech.actionRemainingSec = 0;
+  if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
 }
 
 function findTicketAndMachine(
@@ -130,7 +132,7 @@ export function tickTech(
 
   switch (tech.state) {
     case 'IDLE': {
-      if (tech.stamina < TECH_TUNING.lowStaminaThreshold) {
+      if (tech.stamina < TECH_TUNING.lowStaminaThreshold && tech.override?.kind !== 'RETURN_TO_FLOOR') {
         const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
         if (path !== null) {
           tech.path = path;
@@ -138,8 +140,10 @@ export function tickTech(
         }
         return tech;
       }
-      if (!claimNextTicket(tech, state.tickets, state.machines, state.grid, state.inspector.status === 'ON_SITE')) {
-        claimNextFloorJob(tech, state);
+      const claimedTicket = claimNextTicket(tech, state.tickets, state.machines, state.grid, state.inspector.status === 'ON_SITE');
+      const claimedJob = claimedTicket ? false : claimNextFloorJob(tech, state);
+      if ((claimedTicket || claimedJob) && tech.override?.kind === 'RETURN_TO_FLOOR') {
+        tech.override = undefined;
       }
       return tech;
     }
@@ -229,8 +233,7 @@ export function tickTech(
           tech.state = 'REPAIRING';
           tech.actionRemainingSec = getEffectiveRepairTime(fault, tech.speed);
         } else {
-          ticket.status = 'OPEN';
-          ticket.assignedTechId = null;
+          setMachineOos(state, machine.id, 'AWAITING_BOARD', tech);
           resetTechToIdle(tech);
         }
       } else {
@@ -285,9 +288,14 @@ export function tickTech(
           resetTechToIdle(tech);
         }
       } else if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
-        state.machines[machineIndex] = setAwaitingPart(machine);
-        tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
-        tech.state = 'WALKING_TO_PARTS';
+        if (state.partsInventory[fault.requiredPart].good <= 0) {
+          setMachineOos(state, machine.id, 'NO_PARTS', tech);
+          resetTechToIdle(tech);
+        } else {
+          state.machines[machineIndex] = setAwaitingPart(machine);
+          tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
+          tech.state = 'WALKING_TO_PARTS';
+        }
       } else {
         const ready = fault.requiredPart !== null ? setAwaitingPart(machine) : machine;
         state.machines[machineIndex] = startRepair(ready, tech.id);
@@ -318,7 +326,8 @@ export function tickTech(
       if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         const part = fault.requiredPart;
         if (state.partsInventory[part].good <= 0) {
-          // Hold at the Parts Cage until restocked, refurbished, or swapped from a donor
+          setMachineOos(state, ctx.machine.id, 'NO_PARTS', tech);
+          resetTechToIdle(tech);
           return tech;
         }
         state.partsInventory[part].good -= 1;
@@ -430,7 +439,10 @@ export function tickTech(
       }
       if (isOnBreakRoom(state.grid, tech.pos)) {
         tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + TECH_TUNING.staminaRecoverPerSec * dtSec);
-        if (tech.stamina >= TECH_TUNING.restExitStamina) tech.state = 'IDLE';
+        if (tech.stamina >= TECH_TUNING.restExitStamina) {
+          if (tech.override?.kind === 'FORCE_REST') tech.override = undefined;
+          tech.state = 'IDLE';
+        }
       } else {
         tech.path = findNearestTilePath(state.grid, tech.pos, 'break_room', false) ?? [];
       }

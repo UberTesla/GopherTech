@@ -240,6 +240,33 @@
   opacity: 1;
 }
 
+.hud-staff-override-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid #8b5cf6;
+  border-radius: 6px;
+  background: rgba(76, 29, 149, 0.32);
+}
+
+.hud-staff-override-badge {
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #ddd6fe;
+}
+
+.hud-staff-auto-btn {
+  min-inline-size: 0;
+  min-block-size: 1.45rem;
+  padding: 2px 7px;
+  font-size: 0.64rem;
+  border-color: #a78bfa;
+  color: #ede9fe;
+}
+
 .hud-staff-actions {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

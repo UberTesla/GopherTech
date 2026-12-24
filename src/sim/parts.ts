@@ -3,6 +3,7 @@ import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
+import { autoClearOosForPart } from './overrides';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
 import {
@@ -118,6 +119,7 @@ export function tickPartOrders(state: SimState, dtSec: number): void {
     if (order.etaSec <= PARTS_TUNING.timerEpsilonSec) {
       state.partsInventory[order.partType].good += order.qty;
       emitFloorEvent(state, cage.x, cage.y, 'PARTS ARRIVED', 'repair');
+      autoClearOosForPart(state, order.partType);
     } else {
       remaining.push(order);
     }
@@ -165,7 +167,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
 
   switch (tech.state) {
     case 'IDLE': {
-      if (tech.stamina < TECH_TUNING.lowStaminaThreshold) {
+      if (tech.stamina < TECH_TUNING.lowStaminaThreshold && tech.override?.kind !== 'RETURN_TO_FLOOR') {
         const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
         if (path !== null) {
           tech.path = path;
@@ -176,13 +178,16 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       const part = findNextRefurbCandidate(state);
       if (part === null) return tech;
       if (isAdjacentToPartsCage(state.grid, tech.pos)) {
-        startBenchRefurb(tech, state, part);
+        if (startBenchRefurb(tech, state, part) && tech.override?.kind === 'RETURN_TO_FLOOR') {
+          tech.override = undefined;
+        }
       } else {
         const path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true);
         if (path !== null) {
           tech.refurbPart = part;
           tech.path = path;
           tech.state = 'WALKING_TO_PARTS';
+          if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
         }
       }
       return tech;
@@ -219,6 +224,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
 
       state.partsInventory[part].good += 1;
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REFURBISHED!', 'repair');
+      autoClearOosForPart(state, part);
       tech.refurbPart = null;
       tech.actionRemainingSec = 0;
       tech.state = 'IDLE';
@@ -232,7 +238,10 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       }
       if (isOnBreakRoom(state.grid, tech.pos)) {
         tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + TECH_TUNING.staminaRecoverPerSec * dtSec);
-        if (tech.stamina >= TECH_TUNING.restExitStamina) tech.state = 'IDLE';
+        if (tech.stamina >= TECH_TUNING.restExitStamina) {
+          if (tech.override?.kind === 'FORCE_REST') tech.override = undefined;
+          tech.state = 'IDLE';
+        }
       } else {
         tech.path = findNearestTilePath(state.grid, tech.pos, 'break_room', false) ?? [];
       }
@@ -272,7 +281,12 @@ export function swapPartFromDonor(
   const target = state.machines[targetIdx];
   const donor = state.machines[donorIdx];
   if (target.activeFaultId === null) return false;
-  if (target.state !== 'FAULTED' && target.state !== 'DIAGNOSING' && target.state !== 'AWAITING_PART') {
+  if (
+    target.state !== 'FAULTED' &&
+    target.state !== 'DIAGNOSING' &&
+    target.state !== 'AWAITING_PART' &&
+    target.state !== 'OUT_OF_SERVICE'
+  ) {
     return false;
   }
 
@@ -315,6 +329,7 @@ export function swapPartFromDonor(
 
   // Advance target cleanly to REPAIRING
   let ready: Machine = target;
+  if (ready.state === 'OUT_OF_SERVICE') ready = { ...ready, state: 'FAULTED', oosReason: undefined };
   if (ready.state === 'FAULTED') ready = startDiagnosis(ready, tech.id);
   if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
   const updatedTarget = startRepair(ready, tech.id);

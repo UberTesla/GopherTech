@@ -32,6 +32,10 @@ export function drawTechBody(
       g.lineStyle(2, auraColor, 0.9); g.fillStyle(auraColor, 0.28);
       g.fillCircle(sx, sy, tokenR * 1.38); g.strokeCircle(sx, sy, tokenR * 1.38);
     }
+    if (tech.override !== undefined) {
+      g.lineStyle(1.8, 0xa78bfa, 0.92);
+      g.strokeCircle(sx, sy, tokenR * 1.24);
+    }
     g.fillStyle(0x020617, 0.34);
     g.fillCircle(sx + 1 * scale, sy + 1.5 * scale, tokenR * 1.05);
     g.fillStyle(roleColor, 1);
@@ -56,6 +60,11 @@ export function drawTechBody(
     g.fillStyle(auraColor, 0.28);
     g.fillEllipse(sx, sy + 1.5 * scale, r * 3.2, r * 1.7);
     g.strokeEllipse(sx, sy + 1.5 * scale, r * 3.2, r * 1.7);
+  }
+
+  if (tech.override !== undefined) {
+    g.lineStyle(1.8, 0xa78bfa, 0.92);
+    g.strokeEllipse(sx, sy + 1.5 * scale, r * 2.85, r * 1.5);
   }
 
   // Soft ambient contact shadow

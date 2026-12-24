@@ -1,7 +1,8 @@
-import type { FaultId, SimSpeed, SimState, SlotTech, StaffRole, TechState } from './types';
+import type { FaultId, SimSpeed, SimState, StaffRole, TechOverride, TechState, SlotTech } from './types';
 import { tickInspector } from './compliance';
 import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
+import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
 import { tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
@@ -25,6 +26,13 @@ export { MEAL_TUNING, appendMealEntry, ensureMachineMealAndMetrics, getMachineAn
 export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export { completeManualDiagnosis } from './tech';
+export {
+  assignTechToMachine,
+  cancelTechOverride,
+  clearMachineOos,
+  recallTechToFloor,
+  setMachineOos,
+} from './overrides';
 export {
   PARTS_TUNING,
   PART_TYPES,
@@ -78,7 +86,7 @@ export function tickWorld(
       result.machine.metrics = { ...result.machine.metrics, uptimeSec: result.machine.metrics.uptimeSec + dtSec };
     } else if (
       ms === 'FAULTED' || ms === 'DIAGNOSING' || ms === 'REPAIRING' ||
-      ms === 'AWAITING_PART' || ms === 'AWAITING_INSPECTOR' || ms === 'PARTS_DONOR'
+      ms === 'AWAITING_PART' || ms === 'AWAITING_INSPECTOR' || ms === 'PARTS_DONOR' || ms === 'OUT_OF_SERVICE'
     ) {
       result.machine.metrics = { ...result.machine.metrics, downtimeSec: result.machine.metrics.downtimeSec + dtSec };
     }
@@ -284,55 +292,7 @@ export interface StaffSnapshot {
   readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
   readonly tipBoostTimer: number;
   readonly currentTicketId: string | null;
-}
-
-function releaseTechAssignments(state: SimState, tech: SlotTech): void {
-  if (tech.carriedPart !== null) {
-    state.partsInventory[tech.carriedPart].good += 1;
-    tech.carriedPart = null;
-  }
-  if (tech.role === 'bench_tech' && tech.state === 'REPAIRING' && tech.refurbPart) {
-    state.partsInventory[tech.refurbPart].broken += 1;
-  }
-
-  for (const ticket of state.tickets) {
-    if (
-      ticket.status !== 'RESOLVED' &&
-      (ticket.id === tech.assignedTicketId || ticket.assignedTechId === tech.id)
-    ) {
-      ticket.status = 'OPEN';
-      ticket.assignedTechId = null;
-      ticket.needsEscalation = false;
-      const mIdx = state.machines.findIndex((m) => m.id === ticket.machineId);
-      if (mIdx !== -1) {
-        const m = state.machines[mIdx];
-        if (m.state === 'DIAGNOSING' || m.state === 'REPAIRING') {
-          state.machines[mIdx] = {
-            ...m,
-            state: 'FAULTED',
-            assignedTechId: null,
-            inspectorCleared: false,
-          };
-        } else if (m.assignedTechId === tech.id) {
-          state.machines[mIdx] = { ...m, assignedTechId: null };
-        }
-      }
-    }
-  }
-
-  for (let i = 0; i < state.machines.length; i += 1) {
-    const m = state.machines[i];
-    if (m.assignedTechId !== tech.id) continue;
-    state.machines[i] = m.state === 'DIAGNOSING' || m.state === 'REPAIRING'
-      ? { ...m, state: 'FAULTED', assignedTechId: null, inspectorCleared: false }
-      : { ...m, assignedTechId: null };
-  }
-
-  tech.assignedTicketId = null;
-  tech.floorJob = null;
-  tech.refurbPart = null;
-  tech.path = [];
-  tech.actionRemainingSec = 0;
+  readonly override?: TechOverride;
 }
 
 /** Dismisses a staff member and releases active jobs. Keeps at least 1 staff member on the floor. */
@@ -355,6 +315,7 @@ export function sendTechToRest(state: SimState, techId: string): boolean {
   if (path === null) return false;
 
   releaseTechAssignments(state, tech);
+  tech.override = { kind: 'FORCE_REST' };
   tech.path = path;
   tech.state = 'RESTING';
   pushEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
@@ -372,6 +333,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
     knownFaults: { ...tech.knownFaults },
     tipBoostTimer: tech.tipBoostTimer ?? 0,
     currentTicketId: tech.assignedTicketId,
+    ...(tech.override ? { override: { ...tech.override } } : {}),
   }));
 }
 
@@ -391,7 +353,8 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       machine.state === 'DIAGNOSING' ||
       machine.state === 'AWAITING_PART' ||
       machine.state === 'AWAITING_INSPECTOR' ||
-      machine.state === 'REPAIRING'
+      machine.state === 'REPAIRING' ||
+      (machine.state === 'OUT_OF_SERVICE' && machine.activeFaultId !== null)
     ) {
       faultedMachines += 1;
     }

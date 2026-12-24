@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { FAULTS_BY_ID } from '../sim/faults';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
-import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, SimState, Ticket } from '../sim/types';
+import type { FaultDef, GridPos, InspectorState, Machine, PartStock, PartType, SimState, StaffRole, TechState, Ticket } from '../sim/types';
 import {
   createDefaultWorld,
   fireTech,
@@ -70,6 +70,7 @@ export interface MachineInspectionSnapshot {
   readonly assignedTechName: string | null;
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
+  readonly dispatchableStaff: readonly { id: string; name: string; role: StaffRole; state: TechState }[];
 }
 
 export type StatsUpdateHandler = (
@@ -504,9 +505,12 @@ export class GameScene extends Phaser.Scene {
     const techId = ticket?.escalatedByTechId ?? ticket?.assignedTechId ?? machine.assignedTechId;
     const assignedTechName = techId !== null ? this.simState.techs.find((t) => t.id === techId)?.name ?? null : null;
     const eligibleDonorIds = getEligibleDonorMachines(this.simState, machine.id).map((m) => m.id);
+    const dispatchableStaff = this.simState.techs
+      .filter((t) => t.role !== 'bench_tech')
+      .map((t) => ({ id: t.id, name: t.name, role: t.role, state: t.state }));
     this.onSelectMachine({
       machine, fault, ticket, inspector: this.simState.inspector,
-      assignedTechName, partsInventory: this.simState.partsInventory, eligibleDonorIds,
+      assignedTechName, partsInventory: this.simState.partsInventory, eligibleDonorIds, dispatchableStaff,
     });
   }
 

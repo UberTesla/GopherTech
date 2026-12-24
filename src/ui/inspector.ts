@@ -1,7 +1,9 @@
 import './inspector.css';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, PartStock, PartType, Ticket } from '../sim/types';
+import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import { createInspectorOos } from './inspectorOos';
+import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
 import { PART_LABELS } from './partsPanel';
 
@@ -13,6 +15,7 @@ export interface CabinetInspectorData {
   readonly assignedTechName: string | null;
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
+  readonly dispatchableStaff: readonly DispatchableStaffItem[];
 }
 
 export interface InspectorCallbacks {
@@ -24,6 +27,9 @@ export interface InspectorCallbacks {
   onStartManualDiagnosis: (data: CabinetInspectorData) => void;
   onSwapFromDonor: (targetMachineId: string, donorMachineId: string) => void;
   onRestoreDonor: (machineId: string) => void;
+  onTagOos: (machineId: string, reason: OosReason) => void;
+  onClearOos: (machineId: string) => void;
+  onDispatchTech: (techId: string, machineId: string) => void;
   onClose: () => void;
 }
 
@@ -81,6 +87,7 @@ const FAULT_VISIBLE_STATES: readonly MachineState[] = [
   'AWAITING_PART',
   'AWAITING_INSPECTOR',
   'REPAIRING',
+  'OUT_OF_SERVICE',
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -315,8 +322,26 @@ export function createCabinetInspector(
     callbacks.onStore(currentMachineId);
   });
 
-  actions.append(priorityBtn, powerBtn, moveBtn, storeBtn);
-  overviewPane.append(metricsStrip, repeatBadge, faultBox, diagnoseBtn, swapBox, donorBox, complianceBox, meters, actions);
+  const inspectorOos = createInspectorOos({
+    onTagOos: callbacks.onTagOos,
+    onClearOos: callbacks.onClearOos,
+    onDispatchTech: callbacks.onDispatchTech,
+  });
+
+  actions.append(priorityBtn, powerBtn, moveBtn, storeBtn, inspectorOos.tagOosBtn);
+  overviewPane.append(
+    metricsStrip,
+    repeatBadge,
+    inspectorOos.oosElement,
+    faultBox,
+    diagnoseBtn,
+    inspectorOos.dispatchElement,
+    swapBox,
+    donorBox,
+    complianceBox,
+    meters,
+    actions,
+  );
   panel.append(header, tabBar, overviewPane, mealLogView.element);
 
   function update(data: CabinetInspectorData | null): void {
@@ -333,11 +358,13 @@ export function createCabinetInspector(
       diagnoseBtn.hidden = true;
       swapBox.hidden = true;
       donorBox.hidden = true;
+      inspectorOos.update(null, []);
       panel.hidden = true;
       return;
     }
 
-    const { machine, fault, ticket, inspector, partsInventory, eligibleDonorIds } = data;
+    const { machine, fault, ticket, inspector, partsInventory, eligibleDonorIds, dispatchableStaff } = data;
+    inspectorOos.update(machine, dispatchableStaff);
     lastData = data;
     currentMachineId = machine.id;
     panel.hidden = false;
@@ -405,7 +432,10 @@ export function createCabinetInspector(
     const showSwap =
       reqPart !== null &&
       (machine.state === 'AWAITING_PART' ||
-        ((machine.state === 'FAULTED' || machine.state === 'DIAGNOSING') && partsInventory[reqPart].good === 0)) &&
+        ((machine.state === 'FAULTED' ||
+          machine.state === 'DIAGNOSING' ||
+          (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'NO_PARTS')) &&
+          partsInventory[reqPart].good === 0)) &&
       !(fault?.requiresGamingBoard && !machine.inspectorCleared);
     swapBox.hidden = !showSwap;
     if (showSwap && reqPart !== null) {
@@ -459,7 +489,9 @@ export function createCabinetInspector(
       frustBar.dataset.tone = frustPct >= 70 ? 'high' : frustPct >= 35 ? 'warn' : 'ok';
     }
 
-    const isAwaitingBoard = machine.state === 'AWAITING_INSPECTOR';
+    const isAwaitingBoard =
+      machine.state === 'AWAITING_INSPECTOR' ||
+      (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'AWAITING_BOARD');
     complianceBox.hidden = !isAwaitingBoard;
     if (isAwaitingBoard) {
       if (inspector.status === 'IDLE') {

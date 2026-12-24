@@ -1,6 +1,6 @@
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
-import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -21,10 +21,15 @@ export interface HudCallbacks {
   onHireTech: (name: string, role: StaffRole) => boolean;
   onFireTech?: (techId: string) => boolean;
   onSendToRest?: (techId: string) => boolean;
+  onCancelOverride?: (techId: string) => boolean;
+  onRecallTech?: (techId: string) => boolean;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
   onTogglePower?: (machineId: string) => boolean;
+  onTagOos?: (machineId: string, reason: OosReason) => boolean;
+  onClearOos?: (machineId: string) => boolean;
+  onDispatchTech?: (techId: string, machineId: string) => boolean;
   onMoveMachine?: (machineId: string) => void;
   onStoreMachine?: (machineId: string) => boolean;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
@@ -153,6 +158,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onFireTech: (id) => announce(callbacks.onFireTech?.(id) ? 'Staff member dismissed' : 'Cannot dismiss the last staff member'),
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
     onFocusTech: (id) => { drawers.closeAll(); callbacks.onFocusTech?.(id); },
+    onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
+    onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -239,6 +246,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onStartManualDiagnosis: (d) => diagnosticModal.open(d),
     onSwapFromDonor: (t, d) => announce(callbacks.onSwapFromDonor?.(t, d) ? `Swaptronics: ${d.toUpperCase()} → ${t.toUpperCase()}` : 'Swaptronics failed'),
     onRestoreDonor: (id) => announce(callbacks.onRestoreDonor?.(id) ? `Restored ${id.toUpperCase()}` : 'Missing stock'),
+    onTagOos: (id, reason) => announce(callbacks.onTagOos?.(id, reason) ? `Tagged ${id.toUpperCase()} Out of Service` : `Cannot tag ${id.toUpperCase()} OOS`),
+    onClearOos: (id) => announce(callbacks.onClearOos?.(id) ? `Returned ${id.toUpperCase()} to service` : `Cannot clear OOS on ${id.toUpperCase()}`),
+    onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
     onClose: () => callbacks.onCloseInspector?.(),
   });
 

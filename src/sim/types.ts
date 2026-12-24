@@ -29,7 +29,17 @@ export type MachineState =
   | 'REPAIRING'
   | 'REBOOTING'
   | 'PARTS_DONOR'
+  | 'OUT_OF_SERVICE'
   | 'POWERED_OFF';
+
+export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR';
+
+export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR';
+
+export interface TechOverride {
+  kind: TechOverrideKind;
+  targetMachineId?: string;
+}
 
 export type TechState =
   | 'IDLE'
@@ -130,6 +140,7 @@ export interface Machine {
   pendingInstall?: boolean;
   inspectorCleared?: boolean;
   missingPart?: PartType;
+  oosReason?: OosReason;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }
@@ -159,6 +170,7 @@ export interface SlotTech {
   tipBoostTimer?: number;
   floorJob?: TechFloorJob | null;
   refurbPart?: PartType | null;
+  override?: TechOverride;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 

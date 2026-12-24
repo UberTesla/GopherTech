@@ -3,6 +3,9 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
 import {
+  assignTechToMachine,
+  cancelTechOverride,
+  clearMachineOos,
   completeManualDiagnosis,
   deployStoredMachine,
   hireTech,
@@ -10,9 +13,11 @@ import {
   orderPart,
   placeTile,
   prioritizeTicket,
+  recallTechToFloor,
   recycleBrokenPart,
   restoreDonorMachine,
   scheduleInspector,
+  setMachineOos,
   setSpeed,
   storeMachine,
   swapPartFromDonor,
@@ -74,6 +79,16 @@ export const hud = initHud({
   },
   onFireTech: (techId) => gameScene.fireTech(techId),
   onSendToRest: (techId) => gameScene.sendTechToRest(techId),
+  onCancelOverride: (techId) => {
+    const ok = cancelTechOverride(gameScene.getSimState(), techId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onRecallTech: (techId) => {
+    const ok = recallTechToFloor(gameScene.getSimState(), techId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
   onFocusTech: (techId) => gameScene.focusTech(techId),
   onFocusMachine: (machineId) => gameScene.focusMachine(machineId),
   onPrioritizeMachine: (machineId) => {
@@ -85,6 +100,21 @@ export const hud = initHud({
     const toggled = toggleMachinePower(gameScene.getSimState(), machineId);
     gameScene.notifyHud();
     return toggled;
+  },
+  onTagOos: (machineId, reason) => {
+    const ok = setMachineOos(gameScene.getSimState(), machineId, reason);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onClearOos: (machineId) => {
+    const ok = clearMachineOos(gameScene.getSimState(), machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onDispatchTech: (techId, machineId) => {
+    const ok = assignTechToMachine(gameScene.getSimState(), techId, machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
   },
   onMoveMachine: (machineId) => {
     movingMachineId = machineId;

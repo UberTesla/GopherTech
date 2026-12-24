@@ -129,25 +129,32 @@ export class WorldRenderer {
         );
         if (marker.badgeY !== null && marker.badgeText !== null) {
           activeBadgeIds.add(item.machine.id);
-          const isDonor = marker.badgeText === 'DONOR';
-          const bSize = isDonor ? 10 : 13;
+          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS';
+          const isOos = marker.badgeText === 'OOS';
+          const bSize = isPill ? 10 : 13;
+          const badgeColor = isOos ? '#fef3c7' : marker.badgeText === 'DONOR' ? '#fed7aa' : '#fde68a';
+          const badgeBg = isOos
+            ? 'rgba(127, 29, 29, 0.94)'
+            : marker.badgeText === 'DONOR'
+              ? 'rgba(124, 45, 18, 0.92)'
+              : undefined;
           let badge = this.cabinetBadges.get(item.machine.id);
           if (!badge) {
             badge = this.scene.add.text(marker.sx, marker.badgeY, marker.badgeText, {
               fontFamily: 'system-ui, sans-serif', fontSize: `${bSize}px`, fontStyle: 'bold',
-              color: isDonor ? '#fed7aa' : '#fde68a',
-              backgroundColor: isDonor ? 'rgba(124, 45, 18, 0.92)' : undefined,
-              padding: isDonor ? { x: 3, y: 1 } : undefined,
-            }).setOrigin(0.5, isDonor ? 1 : 0.72).setResolution(this.textRes).setDepth(50);
+              color: badgeColor,
+              backgroundColor: badgeBg,
+              padding: isPill ? { x: 3, y: 1 } : undefined,
+            }).setOrigin(0.5, isPill ? 1 : 0.72).setResolution(this.textRes).setDepth(50);
             this.cabinetBadges.set(item.machine.id, badge);
           } else {
             badge
               .setText(marker.badgeText)
               .setFontSize(`${bSize}px`)
-              .setColor(isDonor ? '#fed7aa' : '#fde68a')
-              .setBackgroundColor(isDonor ? 'rgba(124, 45, 18, 0.92)' : 'transparent')
-              .setPadding(isDonor ? { x: 3, y: 1 } : { x: 0, y: 0 })
-              .setOrigin(0.5, isDonor ? 1 : 0.72)
+              .setColor(badgeColor)
+              .setBackgroundColor(badgeBg ?? 'transparent')
+              .setPadding(isPill ? { x: 3, y: 1 } : { x: 0, y: 0 })
+              .setOrigin(0.5, isPill ? 1 : 0.72)
               .setPosition(marker.sx, marker.badgeY);
           }
         }

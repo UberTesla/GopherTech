@@ -7,6 +7,8 @@ export interface StaffPanelCallbacks {
   onFireTech: (techId: string) => void;
   onSendToRest: (techId: string) => void;
   onFocusTech: (techId: string) => void;
+  onCancelOverride?: (techId: string) => void;
+  onRecallTech?: (techId: string) => void;
 }
 
 export interface StaffPanelController {
@@ -60,6 +62,9 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 interface StaffRowRefs {
   row: HTMLLIElement;
   stateEl: HTMLSpanElement;
+  overrideRow: HTMLDivElement;
+  overrideBadge: HTMLSpanElement;
+  autoBtn: HTMLButtonElement;
   staminaBar: HTMLProgressElement;
   staminaVal: HTMLSpanElement;
   wageEl: HTMLSpanElement;
@@ -161,6 +166,14 @@ export function createStaffPanel(
     }
     details.append(summaryEl, grid);
 
+    const overrideRow = createEl('div', 'hud-staff-override-row');
+    overrideRow.hidden = true;
+    const overrideBadge = createEl('span', 'hud-staff-override-badge', 'OVERRIDE');
+    const autoBtn = createEl('button', 'hud-btn hud-staff-auto-btn', 'Auto');
+    autoBtn.type = 'button';
+    autoBtn.addEventListener('click', () => callbacks.onCancelOverride?.(member.id));
+    overrideRow.append(overrideBadge, autoBtn);
+
     const actions = createEl('div', 'hud-staff-actions');
     const restBtn = createEl('button', 'hud-btn hud-staff-btn', 'Rest');
     restBtn.type = 'button';
@@ -168,12 +181,15 @@ export function createStaffPanel(
     fireBtn.type = 'button';
 
     const ref: StaffRowRefs = {
-      row, stateEl, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
+      row, stateEl, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, restBtn, fireBtn,
       fireArmed: false, fireTimer: undefined, currentState: member.state, canFire: true,
     };
 
     restBtn.addEventListener('click', () => {
-      if (ref.currentState === 'RESTING') return;
+      if (ref.currentState === 'RESTING') {
+        callbacks.onRecallTech?.(member.id);
+        return;
+      }
       callbacks.onSendToRest(member.id);
     });
     fireBtn.addEventListener('click', () => {
@@ -190,7 +206,7 @@ export function createStaffPanel(
     });
 
     actions.append(restBtn, fireBtn);
-    row.append(head, statusLine, details, actions);
+    row.append(head, statusLine, overrideRow, details, actions);
     return ref;
   }
 
@@ -249,7 +265,19 @@ export function createStaffPanel(
           ? 'Bench Specialist'
           : `Mastery (${masteredCount}/${FAULT_CATALOG.length})`;
 
-      ref.restBtn.setAttribute('aria-disabled', String(member.state === 'RESTING'));
+      ref.overrideRow.hidden = !member.override;
+      if (member.override) {
+        ref.overrideBadge.textContent =
+          member.override.kind === 'ASSIGN_MACHINE'
+            ? `OVERRIDE · ${(member.override.targetMachineId ?? '').toUpperCase()}`
+            : member.override.kind === 'FORCE_REST'
+              ? 'OVERRIDE · REST'
+              : 'OVERRIDE · FLOOR';
+      }
+
+      const isResting = member.state === 'RESTING';
+      ref.restBtn.textContent = isResting ? 'Recall' : 'Rest';
+      ref.restBtn.setAttribute('aria-disabled', 'false');
       ref.fireBtn.setAttribute('aria-disabled', String(!canFireAny));
       if (!canFireAny && ref.fireArmed) disarmFire(ref);
     }

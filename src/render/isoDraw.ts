@@ -37,12 +37,12 @@ export const RENDER_CONFIG = {
   machineColors: {
     IDLE: 0x64748b, IN_USE: 0x22c55e, FAULTED: 0xef4444, DIAGNOSING: 0xfacc15,
     AWAITING_PART: 0xf97316, AWAITING_INSPECTOR: 0x475569, REPAIRING: 0xeab308, REBOOTING: 0x38bdf8,
-    PARTS_DONOR: 0x7c2d12, POWERED_OFF: 0x334155,
+    PARTS_DONOR: 0x7c2d12, OUT_OF_SERVICE: 0x451a1a, POWERED_OFF: 0x334155,
   } as Readonly<Record<MachineState, number>>,
   beaconColors: {
     IDLE: 0x94a3b8, IN_USE: 0x4ade80, FAULTED: 0xff3b30, DIAGNOSING: 0xfde047,
     AWAITING_PART: 0xfb923c, AWAITING_INSPECTOR: 0xf59e0b, REPAIRING: 0xfacc15, REBOOTING: 0x38bdf8,
-    PARTS_DONOR: 0xf97316, POWERED_OFF: 0x1e293b,
+    PARTS_DONOR: 0xf97316, OUT_OF_SERVICE: 0xf59e0b, POWERED_OFF: 0x1e293b,
   } as Readonly<Record<MachineState, number>>,
   techColors: {
     IDLE: 0xf8fafc, WALKING_TO_CABINET: 0x84cc16, DIAGNOSING: 0xfacc15,
@@ -209,11 +209,12 @@ export function drawCabinet(
   isEscalated = false,
   viewMode: ViewMode = 'solid',
   elapsedMs = 0,
-): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | null } {
+): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | null } {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const isFaulted = machine.state === 'FAULTED';
   const isDonor = machine.state === 'PARTS_DONOR';
+  const isOos = machine.state === 'OUT_OF_SERVICE';
   const isAwaitingInspector = machine.state === 'AWAITING_INSPECTOR';
   const color = isFaulted && !flashBright ? RENDER_CONFIG.faultFlashDimColor : RENDER_CONFIG.machineColors[machine.state];
   const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
@@ -223,7 +224,7 @@ export function drawCabinet(
   const strokeColor = isTranslucent ? shadeHex(color, 1.38) : undefined;
 
   const isTopDown = layout.projection === 'topdown';
-  const screenColor = machine.state === 'POWERED_OFF' || isDonor ? 0x0f172a
+  const screenColor = machine.state === 'POWERED_OFF' || isDonor || isOos ? 0x0f172a
     : machine.state === 'IN_USE' ? (Math.floor(elapsedMs / 320) % 2 === 0 ? 0x4ade80 : 0x38bdf8)
       : isFaulted ? (flashBright ? 0xff453a : 0x450a0a) : shadeHex(color, 1.35);
 
@@ -240,6 +241,9 @@ export function drawCabinet(
     tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isDonor) {
     g.lineStyle(2, 0xf97316, 0.9);
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
+  } else if (isOos) {
+    g.lineStyle(2, 0xdc2626, 0.85);
     tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isEscalated) {
     g.lineStyle(2.5, flashBright ? 0xc084fc : 0xfbbf24, 0.55 + 0.45 * slowPulseAlpha);
@@ -269,6 +273,9 @@ export function drawCabinet(
       g.lineStyle(1.4, 0xf97316, 0.95);
       g.beginPath(); g.moveTo(sx - bw * 0.6, sy - bh * 0.6); g.lineTo(sx + bw * 0.6, sy + bh * 0.6);
       g.moveTo(sx - bw * 0.6, sy + bh * 0.6); g.lineTo(sx + bw * 0.6, sy - bh * 0.6); g.strokePath();
+    } else if (isOos) {
+      g.lineStyle(2.2, 0xf59e0b, 0.9);
+      g.beginPath(); g.moveTo(sx - bw * 0.68, sy + bh * 0.45); g.lineTo(sx + bw * 0.68, sy - bh * 0.45); g.strokePath();
     }
   } else {
     drawIsoBox(g, sx, sy, hw * k, hh * k, h, color, fillAlpha, isTranslucent ? 0.96 : 0.78, strokeColor);
@@ -294,6 +301,12 @@ export function drawCabinet(
       g.beginPath();
       g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.68); g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.36);
       g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.36); g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.68);
+      g.strokePath();
+    } else if (isOos) {
+      g.lineStyle(2.4, 0xf59e0b, 0.9);
+      g.beginPath();
+      g.moveTo(sx + hw * k * 0.14, sy + hh * k * 0.86 - h * 0.26);
+      g.lineTo(sx + hw * k * 0.86, sy + hh * k * 0.14 - h * 0.7);
       g.strokePath();
     }
   }
@@ -333,7 +346,7 @@ export function drawCabinet(
   }
 
   let badgeY: number | null = null;
-  let badgeText: '?' | 'DONOR' | null = null;
+  let badgeText: '?' | 'DONOR' | 'OOS' | null = null;
   if (isEscalated && !isAwaitingInspector) {
     badgeY = stemTopY - br - Math.max(5, 7 * scale);
     badgeText = '?';
@@ -345,6 +358,9 @@ export function drawCabinet(
   } else if (isDonor) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'DONOR';
+  } else if (isOos) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'OOS';
   }
   return { sx, badgeY, badgeText };
 }

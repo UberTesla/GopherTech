@@ -1,6 +1,7 @@
 import type { InspectorState, InspectorVisitType, SimState } from './types';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { autoClearOosForInspector } from './overrides';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
 
@@ -43,7 +44,11 @@ function getInspectorAnchor(state: SimState): { x: number; y: number } {
         m.activeFaultId !== null &&
         Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard),
     ) ??
-    state.machines.find((m) => m.state === 'AWAITING_INSPECTOR') ??
+    state.machines.find(
+      (m) =>
+        m.state === 'AWAITING_INSPECTOR' ||
+        (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+    ) ??
     state.machines.find(
       (m) =>
         m.state === 'DIAGNOSING' &&
@@ -56,7 +61,11 @@ function getInspectorAnchor(state: SimState): { x: number; y: number } {
 
 function attributeBoardFee(state: SimState, fee: number): void {
   if (fee <= 0) return;
-  const waiting = state.machines.filter((m) => m.state === 'AWAITING_INSPECTOR');
+  const waiting = state.machines.filter(
+    (m) =>
+      m.state === 'AWAITING_INSPECTOR' ||
+      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+  );
   if (waiting.length === 0) return;
   const share = fee / waiting.length;
   for (const m of waiting) {
@@ -133,6 +142,7 @@ export function tickInspector(state: SimState, dtSec: number): void {
       inspector.x = anchor.x;
       inspector.y = anchor.y;
       emitFloorEvent(state, anchor.x, anchor.y, 'BOARD ON-SITE', 'warn');
+      autoClearOosForInspector(state);
     }
     return;
   }
