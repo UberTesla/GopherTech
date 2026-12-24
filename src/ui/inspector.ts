@@ -444,7 +444,7 @@ export function createCabinetInspector(
       }
     }
 
-    const canOpenWorkbench = showFault && fault !== null;
+    const canOpenWorkbench = showFault && fault !== null && machine.state !== 'REPAIRING';
     diagnoseBtn.hidden = !canOpenWorkbench;
     if (canOpenWorkbench) {
       diagnoseBtn.textContent = machine.diagnosticSession

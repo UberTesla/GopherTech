@@ -59,6 +59,9 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): DiagnosticModalController {
   let activeMachineId: string | null = null;
   let lastData: CabinetInspectorData | null = null;
+  let lastActionSig = '';
+  let lastRecoverySig = '';
+  let lastLogSig = '';
 
   const dialog = document.createElement('dialog');
   dialog.className = 'hud-diag-modal';
@@ -69,6 +72,9 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     dialog.returnValue = '';
     activeMachineId = null;
     lastData = null;
+    lastActionSig = '';
+    lastRecoverySig = '';
+    lastLogSig = '';
   });
 
   if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -170,27 +176,39 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   dialog.append(header, body, footer);
 
   function renderRecovery(data: CabinetInspectorData, session: DiagnosticSession): void {
-    recoveryActions.replaceChildren();
     const reason = session.blockedReason;
     if (!reason || !data.fault) {
       recoveryBox.hidden = true;
+      if (lastRecoverySig !== '') {
+        lastRecoverySig = '';
+        recoveryActions.replaceChildren();
+      }
       return;
     }
+    const part = reason === 'BLOCKED_NO_PART' ? data.fault.requiredPart : null;
+    const insp = data.inspector;
+    const recoverySig = `${data.machine.id}|${reason}|${part ?? ''}|${insp.status}|${insp.visitType ?? ''}`;
+    const shouldRebuildActions = recoverySig !== lastRecoverySig;
+    if (shouldRebuildActions) {
+      lastRecoverySig = recoverySig;
+      recoveryActions.replaceChildren();
+    }
+
     recoveryBox.hidden = false;
     recoveryBox.dataset.reason = reason;
 
     if (reason === 'BLOCKED_NO_PART') {
       recoveryRing.element.hidden = true;
-      const part = data.fault.requiredPart;
       if (!part) {
         recoveryBox.hidden = true;
         return;
       }
       const stock = data.partsInventory[part].good;
+      recoveryText.textContent = `Blocked: No ${PART_LABELS[part]} in stock (${stock} good). Order stock or visit Parts Cage.`;
+      if (!shouldRebuildActions) return;
+
       const stdCost = getPartOrderCost(part, 1, false);
       const rushCost = getPartOrderCost(part, 1, true);
-      recoveryText.textContent = `Blocked: No ${PART_LABELS[part]} in stock (${stock} good). Order stock or visit Parts Cage.`;
-
       const orderStdBtn = createEl('button', 'hud-btn hud-diag-rec-btn', `Order Std ($${stdCost})`);
       const orderRushBtn = createEl('button', 'hud-btn hud-diag-rec-btn hud-diag-rec-rush', `Rush Order ($${rushCost})`);
       const cageBtn = createEl('button', 'hud-btn hud-diag-rec-btn', 'Open Parts Cage');
@@ -223,7 +241,6 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     }
 
     // BLOCKED_SEAL
-    const insp = data.inspector;
     if (insp.status === 'ON_SITE') {
       const total = insp.onSiteTotalSec && insp.onSiteTotalSec > 0
         ? insp.onSiteTotalSec
@@ -242,7 +259,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       recoveryRing.element.hidden = false;
       recoveryRing.update(insp.etaSec, total, 'warn');
       recoveryText.textContent = `Gaming inspector scheduled (${insp.visitType}): ETA ${Math.ceil(insp.etaSec)}s.`;
-      if (insp.visitType === 'STANDARD') {
+      if (shouldRebuildActions && insp.visitType === 'STANDARD') {
         const upgradeBtn = createEl(
           'button',
           'hud-btn hud-diag-rec-btn hud-diag-rec-rush',
@@ -265,6 +282,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
 
     recoveryRing.element.hidden = true;
     recoveryText.textContent = 'Blocked: Sealed CPU cage requires Gaming inspector on-site.';
+    if (!shouldRebuildActions) return;
     const stdBtn = createEl('button', 'hud-btn hud-diag-rec-btn', `Call Gaming (Std · ${COMPLIANCE_TUNING.standardEtaSec}s)`);
     const emgBtn = createEl(
       'button',
@@ -312,66 +330,75 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       confirmedChip.textContent = '';
     }
 
-    // Actions list
-    const latestStatusByAction = new Map<string, DiagnosticActionStatus>();
-    for (const entry of session.actionsTaken) {
-      latestStatusByAction.set(entry.actionId, entry.status);
-    }
-
-    actionList.replaceChildren();
-    const actions = getDiagnosticActionsForFault(fault.id);
-    for (const action of actions) {
-      const priorStatus = latestStatusByAction.get(action.id);
-      const isDone = priorStatus !== undefined && COMPLETED_STATUSES.includes(priorStatus);
-
-      const btn = createEl('button', 'hud-diag-action-btn');
-      btn.type = 'button';
-      btn.disabled = isDone;
-      if (priorStatus) btn.dataset.status = priorStatus;
-
-      const labelSpan = createEl('span', 'hud-diag-action-label', action.label);
-      btn.append(labelSpan);
-
-      if (priorStatus) {
-        const badge = createEl('span', 'hud-diag-action-badge', ACTION_BADGE_LABELS[priorStatus]);
-        badge.dataset.status = priorStatus;
-        btn.append(badge);
+    // Actions list (only rebuild when statuses change so clicks are never dropped on 100ms refresh)
+    const actionSig = `${machine.id}|${fault.id}|${session.actionsTaken.map((e) => `${e.actionId}:${e.status}`).join(',')}`;
+    if (actionSig !== lastActionSig) {
+      lastActionSig = actionSig;
+      const latestStatusByAction = new Map<string, DiagnosticActionStatus>();
+      for (const entry of session.actionsTaken) {
+        latestStatusByAction.set(entry.actionId, entry.status);
       }
 
-      btn.addEventListener('click', () => {
-        if (activeMachineId === null) return;
-        const result = callbacks.onRunAction(activeMachineId, action.id);
-        if (result.status === 'blocked_part' || result.status === 'blocked_seal') {
-          playEventSfx('error');
-        } else if (result.status === 'red_herring') {
-          playEventSfx('warn');
-        } else if (result.status === 'root_cause') {
-          playEventSfx('cash');
-        } else if (result.status === 'ok') {
-          playEventSfx('repair');
-        }
-        if (lastData) render(lastData);
-      });
+      actionList.replaceChildren();
+      const actions = getDiagnosticActionsForFault(fault.id);
+      for (const action of actions) {
+        const priorStatus = latestStatusByAction.get(action.id);
+        const isDone = priorStatus !== undefined && COMPLETED_STATUSES.includes(priorStatus);
 
-      actionList.append(btn);
+        const btn = createEl('button', 'hud-diag-action-btn');
+        btn.type = 'button';
+        btn.disabled = isDone;
+        if (priorStatus) btn.dataset.status = priorStatus;
+
+        const labelSpan = createEl('span', 'hud-diag-action-label', action.label);
+        btn.append(labelSpan);
+
+        if (priorStatus) {
+          const badge = createEl('span', 'hud-diag-action-badge', ACTION_BADGE_LABELS[priorStatus]);
+          badge.dataset.status = priorStatus;
+          btn.append(badge);
+        }
+
+        btn.addEventListener('click', () => {
+          if (activeMachineId === null) return;
+          const result = callbacks.onRunAction(activeMachineId, action.id);
+          if (result.status === 'blocked_part' || result.status === 'blocked_seal') {
+            playEventSfx('error');
+          } else if (result.status === 'red_herring') {
+            playEventSfx('warn');
+          } else if (result.status === 'root_cause') {
+            playEventSfx('cash');
+          } else if (result.status === 'ok') {
+            playEventSfx('repair');
+          }
+          if (lastData) render(lastData);
+        });
+
+        actionList.append(btn);
+      }
     }
 
     renderRecovery(data, session);
 
-    // Live Diagnostic Log
-    logList.replaceChildren();
-    if (session.actionsTaken.length === 0) {
-      logList.append(createEl('li', 'hud-diag-log-empty', 'No checks performed yet. Pick an action above to investigate.'));
-    } else {
-      for (const entry of [...session.actionsTaken].reverse()) {
-        const li = createEl('li', 'hud-diag-log-item');
-        li.dataset.status = entry.status;
-        const head = createEl('div', 'hud-diag-log-head');
-        const tag = createEl('span', 'hud-diag-log-tag', LOG_BADGE_LABELS[entry.status]);
-        tag.dataset.status = entry.status;
-        head.append(createEl('span', 'hud-diag-log-label', entry.label), tag);
-        li.append(head, createEl('p', 'hud-diag-log-text', entry.resultText));
-        logList.append(li);
+    // Live Diagnostic Log (only rebuild when log changes)
+    const lastEntry = session.actionsTaken.at(-1);
+    const logSig = `${machine.id}|${session.actionsTaken.length}|${lastEntry?.actionId ?? ''}:${lastEntry?.status ?? ''}`;
+    if (logSig !== lastLogSig) {
+      lastLogSig = logSig;
+      logList.replaceChildren();
+      if (session.actionsTaken.length === 0) {
+        logList.append(createEl('li', 'hud-diag-log-empty', 'No checks performed yet. Pick an action above to investigate.'));
+      } else {
+        for (const entry of [...session.actionsTaken].reverse()) {
+          const li = createEl('li', 'hud-diag-log-item');
+          li.dataset.status = entry.status;
+          const head = createEl('div', 'hud-diag-log-head');
+          const tag = createEl('span', 'hud-diag-log-tag', LOG_BADGE_LABELS[entry.status]);
+          tag.dataset.status = entry.status;
+          head.append(createEl('span', 'hud-diag-log-label', entry.label), tag);
+          li.append(head, createEl('p', 'hud-diag-log-text', entry.resultText));
+          logList.append(li);
+        }
       }
     }
 
