@@ -2,7 +2,7 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
-import { hireTech, placeTile, setSpeed } from './sim/world';
+import { hireTech, placeTile, prioritizeTicket, setSpeed, toggleMachinePower } from './sim/world';
 import { initHud } from './ui/hud';
 import type { PlacementMode } from './ui/hud';
 
@@ -35,16 +35,34 @@ export const hud = initHud({
   },
   onPlacementModeChange: (mode) => {
     placementMode = mode;
+    gameScene.setPlacementActive(mode !== null);
   },
   onHireTech: (name) => {
     const hired = hireTech(gameScene.getSimState(), name);
     gameScene.notifyHud();
     return hired !== null;
   },
+  onPrioritizeMachine: (machineId) => {
+    const prioritized = prioritizeTicket(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    return prioritized;
+  },
+  onTogglePower: (machineId) => {
+    const toggled = toggleMachinePower(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    return toggled;
+  },
+  onCloseInspector: () => {
+    gameScene.clearSelection();
+  },
 });
 
 gameScene.setStatsUpdateHandler((snapshot) => {
   hud.updateHud(snapshot, gameScene.getSimState().tickets);
+});
+
+gameScene.setSelectMachineHandler((inspection) => {
+  hud.updateInspector(inspection);
 });
 
 gameScene.setTileClickHandler((pos) => {

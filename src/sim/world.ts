@@ -1,6 +1,6 @@
 import type { Grid, GridPos, GridTile, Machine, PartType, SimSpeed, SimState, SlotTech } from './types';
 import { FAULTS_BY_ID } from './faults';
-import { assignPatron, createMachine, tickMachine } from './machine';
+import { assignPatron, createMachine, tickMachine, togglePower } from './machine';
 import { isInBounds, isWalkableTile } from './pathfinding';
 import { createTech, tickTech } from './tech';
 
@@ -280,6 +280,39 @@ export function hireTech(state: SimState, name: string): SlotTech | null {
   const tech = createTech(`tech-${counters.tech}`, trimmedName, spawn.x, spawn.y);
   state.techs.push(tech);
   return tech;
+}
+
+export function toggleMachinePower(state: SimState, machineId: string): boolean {
+  const machineIndex = state.machines.findIndex((m) => m.id === machineId);
+  if (machineIndex === -1) return false;
+
+  const machine = state.machines[machineIndex];
+  const hasAssignedTech =
+    machine.assignedTechId !== null ||
+    state.tickets.some((t) => t.machineId === machineId && t.status === 'ASSIGNED');
+  if (hasAssignedTech) return false;
+
+  try {
+    const nextMachine = togglePower(machine);
+    state.machines[machineIndex] = nextMachine;
+    if (nextMachine.state === 'POWERED_OFF') {
+      state.tickets = state.tickets.filter(
+        (t) => !(t.machineId === machineId && t.status === 'OPEN' && t.assignedTechId === null),
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function prioritizeTicket(state: SimState, machineId: string): boolean {
+  const ticket = state.tickets.find(
+    (t) => t.machineId === machineId && t.status === 'OPEN' && t.assignedTechId === null,
+  );
+  if (!ticket || ticket.priorityBoost) return false;
+  ticket.priorityBoost = true;
+  return true;
 }
 
 export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {

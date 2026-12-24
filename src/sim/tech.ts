@@ -156,6 +156,8 @@ export function claimNextTicket(
       return m !== undefined && (m.state === 'FAULTED' || m.state === 'AWAITING_PART');
     })
     .sort((a, b) => {
+      const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
+      if (boostDiff !== 0) return boostDiff;
       if (a.severity !== b.severity) return a.severity - b.severity;
       const distDiff =
         manhattanDistance(tech.pos, machineById.get(a.machineId)!.pos) -

@@ -1,6 +1,8 @@
-import type { FaultId, SimSpeed, Ticket } from '../sim/types';
+import type { SimSpeed, Ticket } from '../sim/types';
 import { BUILD_COSTS, WORLD_TUNING } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
+import { createCabinetInspector, FAULT_META } from './inspector';
+import type { CabinetInspectorData } from './inspector';
 
 export type PlacementMode = 'cabinet' | 'parts_cage' | null;
 
@@ -8,11 +10,15 @@ export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onPlacementModeChange: (mode: PlacementMode) => void;
   onHireTech: (name: string) => boolean;
+  onPrioritizeMachine?: (machineId: string) => boolean;
+  onTogglePower?: (machineId: string) => boolean;
+  onCloseInspector?: () => void;
   initialSpeed?: SimSpeed;
 }
 
 export interface HudController {
   updateHud: (snapshot: WorldStatsSnapshot, tickets: readonly Ticket[]) => void;
+  updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
   setPlacementMode: (mode: PlacementMode) => void;
   announce: (message: string) => void;
@@ -27,18 +33,6 @@ const HUD_CONFIG = {
     { value: 3 as SimSpeed, label: '3x' },
   ],
   techNames: ['Casey', 'Riley', 'Jordan', 'Taylor', 'Quinn', 'Sam', 'Drew', 'Jamie'] as readonly string[],
-  faultLabels: {
-    TITO_PAPER_OUT: 'TITO Paper Out',
-    TITO_JAM: 'TITO Jam',
-    BILL_VAL_JAM: 'Bill Val Jam',
-    BILL_VAL_FAIL: 'Bill Val Fail',
-    DOOR_OPEN_TILT: 'Door Open Tilt',
-    BUTTON_STUCK: 'Button Stuck',
-    TOUCH_DRIFT: 'Touch Drift',
-    TOUCH_DEAD: 'Touch Dead',
-    PSU_FAULT: 'PSU Fault',
-    RAM_CLEAR_TILT: 'RAM Clear Tilt',
-  } as Readonly<Record<FaultId, string>>,
   statusClearDelayMs: 3500,
 } as const;
 
@@ -239,9 +233,25 @@ export function initHud(
     }
   });
 
+  const inspector = createCabinetInspector({
+    onPrioritize: (machineId) => {
+      if (callbacks.onPrioritizeMachine?.(machineId)) {
+        announce(`Priority dispatch queued for ${machineId}`);
+      }
+    },
+    onTogglePower: (machineId) => {
+      if (callbacks.onTogglePower?.(machineId)) {
+        announce(`Toggled power on ${machineId}`);
+      } else {
+        announce(`Cannot toggle power on ${machineId} right now`);
+      }
+    },
+    onClose: () => callbacks.onCloseInspector?.(),
+  });
+
   bottomBar.append(cabinetBtn, partsBtn, hireBtn);
   installRovingTabindexFallback(bottomBar);
-  bottomWrap.append(statusEl, bottomBar);
+  bottomWrap.append(inspector.element, statusEl, bottomBar);
 
   overlay.append(topRow, bottomWrap);
   mountTarget.append(overlay);
@@ -288,12 +298,16 @@ export function initHud(
   function updateTicketList(tickets: readonly Ticket[]): void {
     const open = tickets
       .filter((t) => t.status !== 'RESOLVED')
-      .sort((a, b) => (a.severity !== b.severity ? a.severity - b.severity : a.createdAtSec - b.createdAtSec));
+      .sort((a, b) => {
+        const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
+        if (boostDiff !== 0) return boostDiff;
+        return a.severity !== b.severity ? a.severity - b.severity : a.createdAtSec - b.createdAtSec;
+      });
 
     ticketBadge.textContent = `(${open.length})`;
-    ticketToggle.dataset.alert = open.some((t) => t.severity === 1) ? 'true' : 'false';
+    ticketToggle.dataset.alert = open.some((t) => t.severity === 1 || t.priorityBoost) ? 'true' : 'false';
 
-    const signature = open.map((t) => `${t.id}:${t.status}`).join('|');
+    const signature = open.map((t) => `${t.id}:${t.status}:${t.priorityBoost ? 1 : 0}`).join('|');
     if (signature === lastTicketSignature) return;
     lastTicketSignature = signature;
 
@@ -310,14 +324,12 @@ export function initHud(
       const sev = createEl('span', 'hud-ticket-sev', `SEV ${ticket.severity}`);
       const info = createEl('div', 'hud-ticket-info');
       info.append(
-        createEl('span', 'hud-ticket-fault', HUD_CONFIG.faultLabels[ticket.faultId]),
+        createEl('span', 'hud-ticket-fault', FAULT_META[ticket.faultId].label),
         createEl('span', 'hud-ticket-meta', ticket.machineId),
       );
-      const status = createEl(
-        'span',
-        'hud-ticket-state',
-        ticket.status === 'ASSIGNED' ? 'CLAIMED' : 'OPEN',
-      );
+      const statusText =
+        ticket.status === 'ASSIGNED' ? 'CLAIMED' : ticket.priorityBoost ? 'PRIORITY' : 'OPEN';
+      const status = createEl('span', 'hud-ticket-state', statusText);
       status.dataset.claimed = String(ticket.status === 'ASSIGNED');
 
       item.append(sev, info, status);
@@ -343,5 +355,12 @@ export function initHud(
   }
 
   updateTicketList([]);
-  return { updateHud, setSpeedDisplay, setPlacementMode, announce, destroy };
+  return {
+    updateHud,
+    updateInspector: inspector.update,
+    setSpeedDisplay,
+    setPlacementMode,
+    announce,
+    destroy,
+  };
 }

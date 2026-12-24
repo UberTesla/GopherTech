@@ -1,14 +1,23 @@
 import Phaser from 'phaser';
-import type { GridPos, MachineState, SimState, TechState } from '../sim/types';
+import { FAULTS_BY_ID } from '../sim/faults';
+import type { FaultDef, GridPos, Machine, MachineState, SimState, TechState, Ticket } from '../sim/types';
 import { createDefaultWorld, getStatsSnapshot, tickWorld } from '../sim/world';
 import type { WorldStatsSnapshot } from '../sim/world';
 
+export interface MachineInspectionSnapshot {
+  readonly machine: Machine;
+  readonly fault: FaultDef | null;
+  readonly ticket: Ticket | null;
+}
+
 export type StatsUpdateHandler = (snapshot: WorldStatsSnapshot) => void;
 export type TileClickHandler = (pos: GridPos) => void;
+export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
 
 export interface GameSceneOptions {
   onStatsUpdate?: StatsUpdateHandler;
   onTileClick?: TileClickHandler;
+  onSelectMachine?: SelectMachineHandler;
 }
 
 export const RENDER_CONFIG = {
@@ -38,6 +47,8 @@ export const RENDER_CONFIG = {
   } as Readonly<Record<MachineState, number>>,
   faultFlashDimColor: 0x7f1d1d,
   faultFlashBorderColor: 0xfca5a5,
+  selectionAccentColor: 0x38bdf8,
+  selectionStrokeColor: 0xe0f2fe,
   techStrokeColor: 0x0f172a,
   techLabelColor: '#f8fafc',
   techColors: {
@@ -62,6 +73,9 @@ export class GameScene extends Phaser.Scene {
   private readonly simState: SimState;
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
+  private onSelectMachine?: SelectMachineHandler;
+  private selectedMachineId: string | null = null;
+  private isPlacementActive = false;
   private gridGraphics!: Phaser.GameObjects.Graphics;
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
@@ -74,6 +88,7 @@ export class GameScene extends Phaser.Scene {
     this.simState = createDefaultWorld();
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
+    this.onSelectMachine = options.onSelectMachine;
   }
 
   public getSimState(): SimState {
@@ -89,6 +104,28 @@ export class GameScene extends Phaser.Scene {
 
   public setTileClickHandler(handler?: TileClickHandler): void {
     this.onTileClick = handler;
+  }
+
+  public setSelectMachineHandler(handler?: SelectMachineHandler): void {
+    this.onSelectMachine = handler;
+    if (handler) {
+      this.emitSelectedMachine();
+    }
+  }
+
+  public setPlacementActive(active: boolean): void {
+    this.isPlacementActive = active;
+    if (active && this.selectedMachineId !== null) {
+      this.clearSelection();
+    }
+  }
+
+  public clearSelection(): void {
+    this.selectedMachineId = null;
+    this.emitSelectedMachine();
+    if (this.gridGraphics && this.dynamicGraphics) {
+      this.renderWorld();
+    }
   }
 
   public notifyHud(): void {
@@ -119,6 +156,7 @@ export class GameScene extends Phaser.Scene {
     this.updateLayout(this.scale.width, this.scale.height);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
     this.input.on('pointerdown', this.handlePointerDown, this);
+    this.input.keyboard?.on('keydown-ESC', this.handleEscapeKey, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.handleShutdown, this);
 
     this.renderWorld();
@@ -142,19 +180,42 @@ export class GameScene extends Phaser.Scene {
     this.renderWorld();
   }
 
+  private handleEscapeKey(): void {
+    if (this.selectedMachineId !== null) {
+      this.clearSelection();
+    }
+  }
+
   private handlePointerDown(pointer: Phaser.Input.Pointer): void {
-    if (!this.onTileClick) {
+    const gridPos = this.screenToGrid(pointer.x, pointer.y);
+    if (gridPos === null) {
+      if (!this.isPlacementActive && this.selectedMachineId !== null) {
+        this.clearSelection();
+      }
       return;
     }
-    const gridPos = this.screenToGrid(pointer.x, pointer.y);
-    if (gridPos !== null) {
-      this.onTileClick(gridPos);
+
+    if (this.isPlacementActive) {
+      this.onTileClick?.(gridPos);
+      return;
     }
+
+    const tile = this.simState.grid.tiles[gridPos.y]?.[gridPos.x];
+    if (tile?.type === 'cabinet' && tile.entityId !== null) {
+      this.selectedMachineId = tile.entityId;
+      this.emitSelectedMachine();
+      this.renderWorld();
+    } else if (this.selectedMachineId !== null) {
+      this.clearSelection();
+    }
+
+    this.onTileClick?.(gridPos);
   }
 
   private handleShutdown(): void {
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleResize, this);
     this.input.off('pointerdown', this.handlePointerDown, this);
+    this.input.keyboard?.off('keydown-ESC', this.handleEscapeKey, this);
     for (const label of this.techLabels.values()) {
       label.destroy();
     }
@@ -236,6 +297,13 @@ export class GameScene extends Phaser.Scene {
         g.lineStyle(2, RENDER_CONFIG.faultFlashBorderColor, 1);
         g.strokeRect(px, py, cabinetSize, cabinetSize);
       }
+
+      if (machine.id === this.selectedMachineId) {
+        g.lineStyle(3, RENDER_CONFIG.selectionAccentColor, 1);
+        g.strokeRect(px - 2, py - 2, cabinetSize + 4, cabinetSize + 4);
+        g.lineStyle(1, RENDER_CONFIG.selectionStrokeColor, 1);
+        g.strokeRect(px - 3, py - 3, cabinetSize + 6, cabinetSize + 6);
+      }
     }
 
     // Render SlotTech markers and sync floating name labels
@@ -279,9 +347,30 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private emitSelectedMachine(): void {
+    if (!this.onSelectMachine) return;
+    if (this.selectedMachineId === null) {
+      this.onSelectMachine(null);
+      return;
+    }
+    const machine = this.simState.machines.find((m) => m.id === this.selectedMachineId);
+    if (!machine) {
+      this.selectedMachineId = null;
+      this.onSelectMachine(null);
+      return;
+    }
+    const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
+    const ticket =
+      this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
+    this.onSelectMachine({ machine, fault, ticket });
+  }
+
   private emitStatsSnapshot(): void {
     if (this.onStatsUpdate) {
       this.onStatsUpdate(getStatsSnapshot(this.simState));
+    }
+    if (this.selectedMachineId !== null) {
+      this.emitSelectedMachine();
     }
   }
 }

@@ -77,6 +77,7 @@ export interface Ticket {
   status: TicketStatus;
   assignedTechId: string | null;
   createdAtSec: number;
+  priorityBoost?: boolean;
 }
 
 export interface Machine {

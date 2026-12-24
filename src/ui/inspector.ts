@@ -1,0 +1,250 @@
+import './inspector.css';
+import { MACHINE_TUNING } from '../sim/machine';
+import type { FaultDef, FaultId, Machine, MachineState, Ticket } from '../sim/types';
+
+export interface CabinetInspectorData {
+  readonly machine: Machine;
+  readonly fault: FaultDef | null;
+  readonly ticket: Ticket | null;
+}
+
+export interface InspectorCallbacks {
+  onPrioritize: (machineId: string) => void;
+  onTogglePower: (machineId: string) => void;
+  onClose: () => void;
+}
+
+export interface CabinetInspectorController {
+  readonly element: HTMLElement;
+  update: (data: CabinetInspectorData | null) => void;
+}
+
+export const FAULT_META: Readonly<Record<FaultId, { label: string; symptom: string }>> = {
+  TITO_PAPER_OUT: {
+    label: 'TITO Paper Out',
+    symptom: 'Ticket printer out of thermal stock.',
+  },
+  TITO_JAM: {
+    label: 'TITO Jam',
+    symptom: 'Voucher jammed in printer chute.',
+  },
+  BILL_VAL_JAM: {
+    label: 'Bill Val Jam',
+    symptom: 'Currency stuck in validator transport.',
+  },
+  BILL_VAL_FAIL: {
+    label: 'Bill Val Fail',
+    symptom: 'Acceptor sensor failed diagnostics.',
+  },
+  DOOR_OPEN_TILT: {
+    label: 'Door Open Tilt',
+    symptom: 'Main cabinet door latch triggered tilt.',
+  },
+  BUTTON_STUCK: {
+    label: 'Button Stuck',
+    symptom: 'Play deck switch stuck engaged.',
+  },
+  TOUCH_DRIFT: {
+    label: 'Touch Drift',
+    symptom: 'Screen calibration offset detected.',
+  },
+  TOUCH_DEAD: {
+    label: 'Touch Dead',
+    symptom: 'Touch panel unresponsive to input.',
+  },
+  PSU_FAULT: {
+    label: 'PSU Fault',
+    symptom: 'Power rail dropped out of spec.',
+  },
+  RAM_CLEAR_TILT: {
+    label: 'RAM Clear Tilt',
+    symptom: 'Critical NVRAM fault; reset required.',
+  },
+};
+
+const FAULT_VISIBLE_STATES: readonly MachineState[] = [
+  'FAULTED',
+  'DIAGNOSING',
+  'AWAITING_PART',
+  'REPAIRING',
+];
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function wearTone(pct: number): string {
+  if (pct >= 80) return 'high';
+  if (pct >= 55) return 'warn';
+  return 'ok';
+}
+
+export function createCabinetInspector(
+  callbacks: InspectorCallbacks,
+): CabinetInspectorController {
+  let currentMachineId: string | null = null;
+  let canPrioritize = false;
+  let canTogglePower = false;
+
+  const panel = createEl('aside', 'hud-inspector');
+  panel.setAttribute('aria-label', 'Cabinet inspector');
+  panel.hidden = true;
+
+  // Header
+  const header = createEl('div', 'hud-inspector-header');
+  const titleWrap = createEl('div', 'hud-inspector-title-wrap');
+  const idEl = createEl('span', 'hud-inspector-id', '');
+  const stateBadge = createEl('span', 'hud-inspector-state', '');
+  titleWrap.append(idEl, stateBadge);
+
+  const closeBtn = createEl('button', 'hud-inspector-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Close cabinet inspector');
+  closeBtn.addEventListener('click', () => callbacks.onClose());
+  header.append(titleWrap, closeBtn);
+
+  // Fault detail block
+  const faultBox = createEl('div', 'hud-inspector-fault');
+  faultBox.hidden = true;
+  const faultTop = createEl('div', 'hud-inspector-fault-top');
+  const faultNameEl = createEl('span', 'hud-inspector-fault-name', '');
+  const faultTicketEl = createEl('span', 'hud-inspector-ticket-tag', '');
+  faultTop.append(faultNameEl, faultTicketEl);
+  const faultCodeEl = createEl('span', 'hud-inspector-fault-code', '');
+  const faultSymptomEl = createEl('p', 'hud-inspector-fault-symptom', '');
+  faultBox.append(faultTop, faultCodeEl, faultSymptomEl);
+
+  // Progress meters
+  const meters = createEl('div', 'hud-inspector-meters');
+
+  const wearRow = createEl('div', 'hud-meter-row');
+  const wearHeader = createEl('div', 'hud-meter-header');
+  const wearLabel = createEl('label', 'hud-meter-label', 'Wear');
+  wearLabel.htmlFor = 'hud-wear-progress';
+  const wearVal = createEl('span', 'hud-meter-value', '0%');
+  wearHeader.append(wearLabel, wearVal);
+  const wearBar = document.createElement('progress');
+  wearBar.id = 'hud-wear-progress';
+  wearBar.className = 'hud-progress';
+  wearBar.max = 100;
+  wearBar.value = 0;
+  wearRow.append(wearHeader, wearBar);
+
+  const frustRow = createEl('div', 'hud-meter-row');
+  frustRow.hidden = true;
+  const frustHeader = createEl('div', 'hud-meter-header');
+  const frustLabel = createEl('label', 'hud-meter-label', 'Patron Frustration');
+  frustLabel.htmlFor = 'hud-frust-progress';
+  const frustVal = createEl('span', 'hud-meter-value', '0%');
+  frustHeader.append(frustLabel, frustVal);
+  const frustBar = document.createElement('progress');
+  frustBar.id = 'hud-frust-progress';
+  frustBar.className = 'hud-progress hud-progress-frust';
+  frustBar.max = 100;
+  frustBar.value = 0;
+  frustRow.append(frustHeader, frustBar);
+
+  meters.append(wearRow, frustRow);
+
+  // Action buttons
+  const actions = createEl('div', 'hud-inspector-actions');
+  const priorityBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Priority Dispatch');
+  priorityBtn.type = 'button';
+  priorityBtn.setAttribute('aria-disabled', 'true');
+  priorityBtn.addEventListener('click', () => {
+    if (!canPrioritize || currentMachineId === null) return;
+    callbacks.onPrioritize(currentMachineId);
+  });
+
+  const powerBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Power Off');
+  powerBtn.type = 'button';
+  powerBtn.setAttribute('aria-disabled', 'true');
+  powerBtn.addEventListener('click', () => {
+    if (!canTogglePower || currentMachineId === null) return;
+    callbacks.onTogglePower(currentMachineId);
+  });
+
+  actions.append(priorityBtn, powerBtn);
+  panel.append(header, faultBox, meters, actions);
+
+  function update(data: CabinetInspectorData | null): void {
+    if (data === null) {
+      currentMachineId = null;
+      canPrioritize = false;
+      canTogglePower = false;
+      panel.hidden = true;
+      return;
+    }
+
+    const { machine, fault, ticket } = data;
+    currentMachineId = machine.id;
+    panel.hidden = false;
+
+    idEl.textContent = machine.id.toUpperCase();
+    stateBadge.textContent = machine.state.replaceAll('_', ' ');
+    stateBadge.dataset.state = machine.state;
+
+    const showFault = fault !== null && FAULT_VISIBLE_STATES.includes(machine.state);
+    faultBox.hidden = !showFault;
+    if (showFault && fault !== null) {
+      const meta = FAULT_META[fault.id];
+      faultNameEl.textContent = meta.label;
+      faultCodeEl.textContent = `${fault.id} · SEV ${fault.severity}`;
+      faultSymptomEl.textContent = meta.symptom;
+      if (ticket?.status === 'ASSIGNED') {
+        faultTicketEl.textContent = 'CLAIMED';
+        faultTicketEl.dataset.tone = 'ok';
+      } else if (ticket?.priorityBoost) {
+        faultTicketEl.textContent = 'PRIORITY';
+        faultTicketEl.dataset.tone = 'priority';
+      } else if (ticket !== null) {
+        faultTicketEl.textContent = 'OPEN';
+        faultTicketEl.dataset.tone = 'warn';
+      } else {
+        faultTicketEl.textContent = '';
+        faultTicketEl.dataset.tone = '';
+      }
+    }
+
+    const wearPct = Math.max(0, Math.min(100, Math.round(machine.wear)));
+    wearVal.textContent = `${wearPct}%`;
+    wearBar.value = wearPct;
+    wearBar.dataset.tone = wearTone(wearPct);
+
+    const showFrust = machine.patronId !== null || machine.state === 'FAULTED';
+    frustRow.hidden = !showFrust;
+    if (showFrust) {
+      const frustPct = Math.max(
+        0,
+        Math.min(100, Math.round((machine.frustrationSec / MACHINE_TUNING.maxFrustrationSec) * 100)),
+      );
+      frustVal.textContent = `${frustPct}%`;
+      frustBar.value = frustPct;
+      frustBar.dataset.tone = frustPct >= 70 ? 'high' : frustPct >= 35 ? 'warn' : 'ok';
+    }
+
+    const hasOpenUnclaimed =
+      ticket !== null && ticket.status === 'OPEN' && ticket.assignedTechId === null;
+    canPrioritize = hasOpenUnclaimed && !ticket.priorityBoost;
+    priorityBtn.textContent = ticket?.priorityBoost ? 'Priority Queued' : 'Priority Dispatch';
+    priorityBtn.setAttribute('aria-disabled', String(!canPrioritize));
+
+    const isOff = machine.state === 'POWERED_OFF';
+    canTogglePower =
+      isOff ||
+      ((machine.state === 'IDLE' || machine.state === 'IN_USE') &&
+        machine.assignedTechId === null &&
+        ticket?.status !== 'ASSIGNED');
+    powerBtn.textContent = isOff ? 'Power On' : 'Power Off';
+    powerBtn.setAttribute('aria-disabled', String(!canTogglePower));
+  }
+
+  return { element: panel, update };
+}
