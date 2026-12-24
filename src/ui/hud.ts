@@ -1,8 +1,8 @@
+import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { InspectorVisitType, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
-import type { CameraCallbacks } from './cameraControls';
 import { createControlStrip } from './controlStrip';
 import { createDiagnosticModal } from './diagnosticModal';
 import { DrawerManager } from './hudMenus';
@@ -33,14 +33,15 @@ export interface HudCallbacks {
   onRestoreDonor?: (machineId: string) => boolean;
   onSetViewMode?: (mode: ViewMode) => void;
   onCycleViewMode?: () => ViewMode;
+  onToggleProjection?: () => ProjectionMode;
   onRecenterCamera?: () => void;
   onToggleAudio?: (muted: boolean) => void;
   onSave?: () => boolean;
   onReset?: () => void;
   onCloseInspector?: () => void;
-  camera?: CameraCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
+  initialProjection?: ProjectionMode;
 }
 
 export interface HudController {
@@ -54,6 +55,7 @@ export interface HudController {
   updateInspector: (data: CabinetInspectorData | null) => void;
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
+  setProjectionDisplay: (mode: ProjectionMode) => void;
   setPlacementMode: (mode: PlacementMode, message?: string) => void;
   announce: (message: string) => void;
   destroy: () => void;
@@ -117,15 +119,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetSpeed: callbacks.onSetSpeed,
     onSetViewMode: callbacks.onSetViewMode,
     onCycleViewMode: callbacks.onCycleViewMode,
+    onToggleProjection: callbacks.onToggleProjection,
     onRecenterCamera: callbacks.onRecenterCamera,
     onToggleAudio: callbacks.onToggleAudio,
     onSave: callbacks.onSave,
     onReset: callbacks.onReset,
     onBeforeReset: () => { diagnosticModal.close(); drawers.closeAll(); },
     onAnnounce: (msg) => announce(msg),
-    camera: callbacks.camera,
     initialSpeed: callbacks.initialSpeed ?? 1,
     initialViewMode: callbacks.initialViewMode ?? 'solid',
+    initialProjection: callbacks.initialProjection ?? 'iso',
   });
 
   topRow.append(topBar, controlStrip.element);
@@ -318,6 +321,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     updateInspector: inspector.update,
     setSpeedDisplay: controlStrip.setSpeedDisplay,
     setViewModeDisplay: controlStrip.setViewModeDisplay,
+    setProjectionDisplay: controlStrip.setProjectionDisplay,
     setPlacementMode,
     announce,
     destroy,

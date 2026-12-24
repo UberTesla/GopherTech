@@ -2,8 +2,10 @@ import type { GridPos } from '../sim/types';
 
 export const TILE_W = 64;
 export const TILE_H = 32;
+export const TOP_TILE_SIZE = 44;
 
 export type IsoRotation = 0 | 1 | 2 | 3;
+export type ProjectionMode = 'iso' | 'topdown';
 
 export interface IsoCameraState {
   zoom: number;
@@ -58,6 +60,7 @@ export interface IsoLayout {
   readonly verticalScale: number;
   readonly tilt: number;
   readonly rotation: IsoRotation;
+  readonly projection: ProjectionMode;
   readonly gridW: number;
   readonly gridH: number;
 }
@@ -105,17 +108,28 @@ export function getIsoDepth(x: number, y: number, layout: IsoLayout): { depth: n
   return { depth: rx + ry, rx };
 }
 
-/** Projects grid coordinates (x, y) to screen center using current zoom, pan, tilt, and rotation. */
+/** Projects grid coordinates (x, y) to screen/world center for isometric or top-down mode. */
 export function gridToIso(x: number, y: number, layout: IsoLayout): IsoPoint {
   const { rx, ry } = rotateGrid(x, y, layout.gridW, layout.gridH, layout.rotation);
+  if (layout.projection === 'topdown') {
+    return {
+      sx: layout.originX + rx * (layout.halfW * 2),
+      sy: layout.originY + ry * (layout.halfH * 2),
+    };
+  }
   return {
     sx: layout.originX + (rx - ry) * layout.halfW,
     sy: layout.originY + (rx + ry) * layout.halfH,
   };
 }
 
-/** Maps screen coordinates back to the integer grid tile containing (sx, sy). */
+/** Maps screen/world coordinates back to the integer grid tile containing (sx, sy). */
 export function isoToGrid(sx: number, sy: number, layout: IsoLayout): GridPos {
+  if (layout.projection === 'topdown') {
+    const rx = Math.floor((sx - layout.originX) / (layout.halfW * 2) + 0.5);
+    const ry = Math.floor((sy - layout.originY) / (layout.halfH * 2) + 0.5);
+    return unrotateGrid(rx, ry, layout.gridW, layout.gridH, layout.rotation);
+  }
   const dx = (sx - layout.originX) / layout.halfW;
   const dy = (sy - layout.originY) / layout.halfH;
   const rx = Math.floor((dx + dy) / 2 + 0.5);
@@ -134,24 +148,39 @@ export interface IsoWorldBounds {
   readonly centerY: number;
 }
 
-/** Computes a stable world-space isometric layout (scale=1, origin=0,0) for native Phaser camera pan/zoom. */
+/** Computes a stable world-space layout (scale=1, origin=0,0) for native Phaser camera pan/zoom. */
 export function computeIsoWorldLayout(
   gridW: number,
   gridH: number,
-  tilt: number = DEFAULT_CAMERA.tilt,
+  projection: ProjectionMode = 'iso',
   rotation: IsoRotation = DEFAULT_CAMERA.rotation,
 ): IsoLayout {
-  const clampedTilt = Math.max(CAMERA_LIMITS.minTilt, Math.min(CAMERA_LIMITS.maxTilt, tilt));
-  const verticalScale = Math.sqrt(Math.max(0.15, 1 - clampedTilt * clampedTilt)) / Math.sqrt(0.75);
+  if (projection === 'topdown') {
+    const half = TOP_TILE_SIZE / 2;
+    return {
+      originX: 0,
+      originY: 0,
+      scale: 1,
+      halfW: half,
+      halfH: half,
+      verticalScale: 0,
+      tilt: 1,
+      rotation,
+      projection: 'topdown',
+      gridW,
+      gridH,
+    };
+  }
   return {
     originX: 0,
     originY: 0,
     scale: 1,
     halfW: TILE_W / 2,
-    halfH: (TILE_W * clampedTilt) / 2,
-    verticalScale,
-    tilt: clampedTilt,
+    halfH: TILE_H / 2,
+    verticalScale: 1,
+    tilt: 0.5,
     rotation,
+    projection: 'iso',
     gridW,
     gridH,
   };
@@ -250,6 +279,7 @@ export function computeIsoLayout(
     verticalScale,
     tilt,
     rotation: camera.rotation,
+    projection: 'iso',
     gridW,
     gridH,
   };

@@ -20,6 +20,28 @@ export function drawTechBody(
   const stateColor = RENDER_CONFIG.techColors[tech.state];
   const tipBoosted = tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0;
 
+  if (layout.projection === 'topdown') {
+    const tokenR = Math.max(6, r * 0.95);
+    if (isFocused) {
+      g.lineStyle(2.5, flashBright ? 0x38bdf8 : 0xe0f2fe, 0.95);
+      g.fillStyle(0x38bdf8, 0.22);
+      g.fillCircle(sx, sy, tokenR * 1.55); g.strokeCircle(sx, sy, tokenR * 1.55);
+    }
+    if (tipBoosted) {
+      const auraColor = flashBright ? 0xfbbf24 : 0xf472b6;
+      g.lineStyle(2, auraColor, 0.9); g.fillStyle(auraColor, 0.28);
+      g.fillCircle(sx, sy, tokenR * 1.38); g.strokeCircle(sx, sy, tokenR * 1.38);
+    }
+    g.fillStyle(0x020617, 0.34);
+    g.fillCircle(sx + 1 * scale, sy + 1.5 * scale, tokenR * 1.05);
+    g.fillStyle(roleColor, 1);
+    g.lineStyle(1.4, RENDER_CONFIG.techStrokeColor, 0.95);
+    g.fillCircle(sx, sy, tokenR); g.strokeCircle(sx, sy, tokenR);
+    g.fillStyle(stateColor, 1);
+    g.fillCircle(sx, sy, tokenR * 0.44); g.strokeCircle(sx, sy, tokenR * 0.44);
+    return { sx, labelY: sy - tokenR - Math.max(2, 3 * scale) };
+  }
+
   if (isFocused) {
     const focusColor = flashBright ? 0x38bdf8 : 0xe0f2fe;
     g.lineStyle(2.5, focusColor, 0.95);
@@ -74,6 +96,17 @@ export function drawPatronBody(
   const headR = Math.max(2.1, r * 0.55);
   const color = RENDER_CONFIG.patronColors[patron.state];
 
+  if (layout.projection === 'topdown') {
+    const tokenR = Math.max(4.5, r * 0.85);
+    g.fillStyle(0x020617, 0.3);
+    g.fillCircle(sx + 0.8 * scale, sy + 1 * scale, tokenR * 1.05);
+    g.fillStyle(shadeHex(color, 0.9), 1); g.lineStyle(1, 0x0f172a, 0.9);
+    g.fillCircle(sx, sy, tokenR); g.strokeCircle(sx, sy, tokenR);
+    g.fillStyle(shadeHex(color, 1.18), 1);
+    g.fillCircle(sx, sy, tokenR * 0.48);
+    return;
+  }
+
   // Soft ambient contact shadow
   g.fillStyle(0x020617, 0.3);
   g.fillEllipse(sx, sy + 1.5 * scale, r * 2.1, r * 1.08);
@@ -104,6 +137,20 @@ export function drawComplianceInspector(
   const r = Math.max(4.5, TILE_W * scale * (RENDER_CONFIG.techRadiusRatio * 1.08));
   const torsoH = Math.max(8, TILE_W * scale * RENDER_CONFIG.techHeightRatio * 0.62 * verticalScale);
   const headR = Math.max(2.8, r * 0.54);
+
+  if (layout.projection === 'topdown') {
+    const tokenR = Math.max(7, r * 1.0);
+    g.lineStyle(2, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
+    g.fillStyle(0xfbbf24, 0.16);
+    g.fillCircle(sx, sy, tokenR * 1.45); g.strokeCircle(sx, sy, tokenR * 1.45);
+    g.fillStyle(0x020617, 0.36);
+    g.fillCircle(sx + 1 * scale, sy + 1.5 * scale, tokenR * 1.08);
+    g.fillStyle(0x1e3a8a, 1); g.lineStyle(1.6, 0xfbbf24, 0.95);
+    g.fillCircle(sx, sy, tokenR); g.strokeCircle(sx, sy, tokenR);
+    g.fillStyle(0xfbbf24, 1);
+    g.fillCircle(sx, sy, tokenR * 0.42);
+    return { sx, labelY: sy - tokenR - Math.max(3, 4 * scale) };
+  }
 
   // Gold authority halo + contact shadow
   g.lineStyle(2, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);

@@ -68,10 +68,11 @@ export class WorldRenderer {
 
     const gGrid = this.gridGraphics;
     gGrid.clear();
+    const isTopDown = layout.projection === 'topdown';
     for (let y = 0; y < state.grid.height; y += 1) {
       for (let x = 0; x < state.grid.width; x += 1) {
         const { sx, sy } = gridToIso(x, y, layout);
-        drawFloorTile(gGrid, state.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH);
+        drawFloorTile(gGrid, state.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH, isTopDown);
       }
     }
 
@@ -208,7 +209,9 @@ export class WorldRenderer {
 
   private spawnEventPopup(ev: SimEvent, layout: IsoLayout): void {
     const { sx, sy } = gridToIso(ev.x, ev.y, layout);
-    const startY = sy - TILE_W * layout.scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 10 * layout.scale;
+    const startY = layout.verticalScale === 0
+      ? sy - 16 * layout.scale
+      : sy - TILE_W * layout.scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 10 * layout.scale;
     const text = this.scene.add.text(sx, startY, ev.text, {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: 'bold',
       color: RENDER_CONFIG.eventColors[ev.kind], stroke: '#020617', strokeThickness: 3,

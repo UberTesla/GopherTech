@@ -6,6 +6,7 @@ import type { IsoLayout } from './iso';
 export type ViewMode = 'solid' | 'xray' | 'outline';
 
 export const VIEW_MODE_STORAGE_KEY = 'slot-tech-sim-viewmode';
+export const PROJECTION_STORAGE_KEY = 'slot-tech-sim-projection';
 
 export const RENDER_CONFIG = {
   backgroundHex: '#0f172a',
@@ -74,12 +75,12 @@ export function shadeHex(color: number, factor: number): number {
 }
 
 export function diamondPath(g: Phaser.GameObjects.Graphics, cx: number, cy: number, hw: number, hh: number): void {
-  g.beginPath();
-  g.moveTo(cx, cy - hh);
-  g.lineTo(cx + hw, cy);
-  g.lineTo(cx, cy + hh);
-  g.lineTo(cx - hw, cy);
-  g.closePath();
+  g.beginPath(); g.moveTo(cx, cy - hh); g.lineTo(cx + hw, cy); g.lineTo(cx, cy + hh); g.lineTo(cx - hw, cy); g.closePath();
+}
+
+function tilePath(g: Phaser.GameObjects.Graphics, cx: number, cy: number, hw: number, hh: number, isTopDown: boolean): void {
+  if (!isTopDown) { diamondPath(g, cx, cy, hw, hh); return; }
+  g.beginPath(); g.moveTo(cx - hw, cy - hh); g.lineTo(cx + hw, cy - hh); g.lineTo(cx + hw, cy + hh); g.lineTo(cx - hw, cy + hh); g.closePath();
 }
 
 export function drawIsoBox(
@@ -113,55 +114,30 @@ export function drawIsoBox(
 }
 
 export function drawFloorTile(
-  g: Phaser.GameObjects.Graphics,
-  type: TileType,
-  x: number,
-  y: number,
-  sx: number,
-  sy: number,
-  hw: number,
-  hh: number,
+  g: Phaser.GameObjects.Graphics, type: TileType, x: number, y: number,
+  sx: number, sy: number, hw: number, hh: number, isTopDown = false,
 ): void {
   const colors = RENDER_CONFIG.tileColors;
-  const fill = type === 'break_room'
-    ? colors.break_room
-    : type === 'entrance'
-      ? colors.entrance
-      : (x + y) % 2 === 0 ? colors.floor : colors.floorAlt;
+  const fill = type === 'break_room' ? colors.break_room : type === 'entrance' ? colors.entrance
+    : (x + y) % 2 === 0 ? colors.floor : colors.floorAlt;
 
   g.fillStyle(fill, 1);
   g.lineStyle(1, type === 'entrance' ? colors.entranceBorder : colors.border, type === 'entrance' ? 0.95 : 0.75);
-  diamondPath(g, sx, sy, hw, hh);
-  g.fillPath();
-  g.strokePath();
+  tilePath(g, sx, sy, hw, hh, isTopDown); g.fillPath(); g.strokePath();
 
   if (type === 'floor') {
-    // Subtle recessed bevel highlight inside each floor tile
     g.lineStyle(0.8, colors.bevelLight, 0.45);
-    diamondPath(g, sx, sy, hw * 0.9, hh * 0.9);
-    g.strokePath();
+    tilePath(g, sx, sy, hw * 0.9, hh * 0.9, isTopDown); g.strokePath();
   } else if (type === 'break_room') {
-    g.fillStyle(colors.break_room_rug, 0.92);
-    g.lineStyle(1.1, 0x38bdf8, 0.48);
-    diamondPath(g, sx, sy, hw * 0.76, hh * 0.76);
-    g.fillPath();
-    g.strokePath();
+    g.fillStyle(colors.break_room_rug, 0.92); g.lineStyle(1.1, 0x38bdf8, 0.48);
+    tilePath(g, sx, sy, hw * 0.76, hh * 0.76, isTopDown); g.fillPath(); g.strokePath();
     g.lineStyle(0.8, 0x7dd3fc, 0.25);
-    diamondPath(g, sx, sy, hw * 0.52, hh * 0.52);
-    g.strokePath();
+    tilePath(g, sx, sy, hw * 0.52, hh * 0.52, isTopDown); g.strokePath();
   } else if (type === 'entrance') {
-    // Gold/amber doormat threshold + entry chevron
-    g.fillStyle(colors.entranceAccent, 0.34);
-    g.lineStyle(1.5, colors.entranceAccent, 0.95);
-    diamondPath(g, sx, sy, hw * 0.72, hh * 0.72);
-    g.fillPath();
-    g.strokePath();
+    g.fillStyle(colors.entranceAccent, 0.34); g.lineStyle(1.5, colors.entranceAccent, 0.95);
+    tilePath(g, sx, sy, hw * 0.72, hh * 0.72, isTopDown); g.fillPath(); g.strokePath();
     g.lineStyle(2, colors.entranceBorder, 1);
-    g.beginPath();
-    g.moveTo(sx - hw * 0.22, sy + hh * 0.14);
-    g.lineTo(sx, sy - hh * 0.18);
-    g.lineTo(sx + hw * 0.22, sy + hh * 0.14);
-    g.strokePath();
+    g.beginPath(); g.moveTo(sx - hw * 0.22, sy + hh * 0.14); g.lineTo(sx, sy - hh * 0.18); g.lineTo(sx + hw * 0.22, sy + hh * 0.14); g.strokePath();
   }
 }
 
@@ -178,6 +154,26 @@ export function drawPartsCage(
   const fillAlpha = viewMode === 'outline' ? 0.06 : viewMode === 'xray' ? 0.32 : 1;
   const strokeAlpha = viewMode === 'solid' ? 0.8 : 0.95;
   const strokeColor = viewMode === 'solid' ? undefined : 0xfbbf24;
+
+  if (layout.projection === 'topdown') {
+    const ch = halfH * k;
+    const cw = halfW * k;
+    g.fillStyle(0x020617, viewMode === 'outline' ? 0.18 : 0.32);
+    tilePath(g, sx + 1.5 * scale, sy + 1.5 * scale, halfW * 0.9, halfH * 0.9, true); g.fillPath();
+    g.fillStyle(RENDER_CONFIG.tileColors.parts_cage, fillAlpha);
+    g.lineStyle(viewMode === 'solid' ? 1.2 : 1.5, strokeColor ?? 0x451a03, strokeAlpha);
+    tilePath(g, sx, sy, cw, ch, true); g.fillPath(); g.strokePath();
+    g.lineStyle(1, viewMode === 'outline' ? 0xfbbf24 : 0x451a03, viewMode === 'solid' ? 0.65 : 0.85);
+    for (const f of [-0.45, 0, 0.45]) {
+      g.beginPath(); g.moveTo(sx + cw * f, sy - ch); g.lineTo(sx + cw * f, sy + ch); g.strokePath();
+      g.beginPath(); g.moveTo(sx - cw, sy + ch * f); g.lineTo(sx + cw, sy + ch * f); g.strokePath();
+    }
+    if (viewMode === 'solid') {
+      g.fillStyle(0x78350f, 0.68);
+      tilePath(g, sx, sy, cw * 0.46, ch * 0.46, true); g.fillPath();
+    }
+    return;
+  }
 
   // Ambient contact shadow
   g.fillStyle(0x020617, viewMode === 'outline' ? 0.18 : 0.34);
@@ -226,84 +222,88 @@ export function drawCabinet(
   const fillAlpha = viewMode === 'outline' ? 0.06 : viewMode === 'xray' ? 0.34 : 1;
   const strokeColor = isTranslucent ? shadeHex(color, 1.38) : undefined;
 
+  const isTopDown = layout.projection === 'topdown';
+  const screenColor = machine.state === 'POWERED_OFF' || isDonor ? 0x0f172a
+    : machine.state === 'IN_USE' ? (Math.floor(elapsedMs / 320) % 2 === 0 ? 0x4ade80 : 0x38bdf8)
+      : isFaulted ? (flashBright ? 0xff453a : 0x450a0a) : shadeHex(color, 1.35);
+
   // Ambient contact shadow
   g.fillStyle(0x020617, viewMode === 'outline' ? 0.16 : 0.36);
-  diamondPath(g, sx, sy + 2 * scale, hw * 0.9, hh * 0.9);
-  g.fillPath();
+  tilePath(g, sx, sy + 2 * scale, hw * 0.9, hh * 0.9, isTopDown); g.fillPath();
 
   // Status / selection floor rings (always full opacity across view modes)
   if (machine.pendingRemoval || machine.pendingInstall) {
     g.lineStyle(2.5, machine.pendingRemoval ? (flashBright ? 0xf59e0b : 0x78350f) : (flashBright ? 0x38bdf8 : 0x0369a1), 1);
-    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96); g.strokePath();
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isAwaitingInspector) {
     g.lineStyle(2.5, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
-    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96); g.strokePath();
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isDonor) {
     g.lineStyle(2, 0xf97316, 0.9);
-    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96); g.strokePath();
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isEscalated) {
     g.lineStyle(2.5, flashBright ? 0xc084fc : 0xfbbf24, 0.55 + 0.45 * slowPulseAlpha);
-    diamondPath(g, sx, sy, hw * 0.96, hh * 0.96); g.strokePath();
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   }
 
   if (isSelected) {
     g.lineStyle(3, RENDER_CONFIG.selectionAccentColor, 1);
-    diamondPath(g, sx, sy, hw * 0.98, hh * 0.98); g.strokePath();
+    tilePath(g, sx, sy, hw * 0.98, hh * 0.98, isTopDown); g.strokePath();
     g.lineStyle(1, RENDER_CONFIG.selectionStrokeColor, 1);
-    diamondPath(g, sx, sy, hw * 1.04, hh * 1.04); g.strokePath();
+    tilePath(g, sx, sy, hw * 1.04, hh * 1.04, isTopDown); g.strokePath();
   }
 
-  drawIsoBox(g, sx, sy, hw * k, hh * k, h, color, fillAlpha, isTranslucent ? 0.96 : 0.78, strokeColor);
-
-  // Dark angled screen bezel & state-driven glass glow
-  if (viewMode !== 'outline') {
-    const screenColor = machine.state === 'POWERED_OFF' || isDonor
-      ? 0x0f172a
-      : machine.state === 'IN_USE'
-        ? (Math.floor(elapsedMs / 320) % 2 === 0 ? 0x4ade80 : 0x38bdf8)
-        : isFaulted
-          ? (flashBright ? 0xff453a : 0x450a0a)
-          : shadeHex(color, 1.35);
-    g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
-    g.beginPath();
-    g.moveTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.74);
-    g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.74);
-    g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.32);
-    g.lineTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.32);
-    g.closePath(); g.fillPath();
-
-    g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.85);
-    g.beginPath();
-    g.moveTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.69);
-    g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.69);
-    g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.37);
-    g.lineTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.37);
-    g.closePath(); g.fillPath();
-
-    // Button deck / coin tray lip along lower front-right face
-    g.fillStyle(shadeHex(color, 0.42), isTranslucent ? 0.32 : 0.95);
-    g.beginPath();
-    g.moveTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.24);
-    g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.24);
-    g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.14);
-    g.lineTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.14);
-    g.closePath(); g.fillPath();
-  }
-
-  if (isDonor) {
-    g.lineStyle(1.4, 0xf97316, 0.94);
-    g.beginPath();
-    g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.68);
-    g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.36);
-    g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.36);
-    g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.68);
-    g.strokePath();
+  if (isTopDown) {
+    const bw = hw * k;
+    const bh = hh * k * 0.88;
+    g.fillStyle(color, fillAlpha);
+    g.lineStyle(isTranslucent ? 1.5 : 1.1, strokeColor ?? shadeHex(color, 0.35), isTranslucent ? 0.96 : 0.82);
+    tilePath(g, sx, sy, bw, bh, true); g.fillPath(); g.strokePath();
+    if (viewMode !== 'outline') {
+      g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
+      tilePath(g, sx, sy - bh * 0.28, bw * 0.78, bh * 0.42, true); g.fillPath();
+      g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.88);
+      tilePath(g, sx, sy - bh * 0.28, bw * 0.64, bh * 0.28, true); g.fillPath();
+    }
+    if (isDonor) {
+      g.lineStyle(1.4, 0xf97316, 0.95);
+      g.beginPath(); g.moveTo(sx - bw * 0.6, sy - bh * 0.6); g.lineTo(sx + bw * 0.6, sy + bh * 0.6);
+      g.moveTo(sx - bw * 0.6, sy + bh * 0.6); g.lineTo(sx + bw * 0.6, sy - bh * 0.6); g.strokePath();
+    }
+  } else {
+    drawIsoBox(g, sx, sy, hw * k, hh * k, h, color, fillAlpha, isTranslucent ? 0.96 : 0.78, strokeColor);
+    if (viewMode !== 'outline') {
+      g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
+      g.beginPath();
+      g.moveTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.74); g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.74);
+      g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.32); g.lineTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.32);
+      g.closePath(); g.fillPath();
+      g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.85);
+      g.beginPath();
+      g.moveTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.69); g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.69);
+      g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.37); g.lineTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.37);
+      g.closePath(); g.fillPath();
+      g.fillStyle(shadeHex(color, 0.42), isTranslucent ? 0.32 : 0.95);
+      g.beginPath();
+      g.moveTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.24); g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.24);
+      g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.14); g.lineTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.14);
+      g.closePath(); g.fillPath();
+    }
+    if (isDonor) {
+      g.lineStyle(1.4, 0xf97316, 0.94);
+      g.beginPath();
+      g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.68); g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.36);
+      g.moveTo(sx + hw * k * 0.2, sy + hh * k * 0.8 - h * 0.36); g.lineTo(sx + hw * k * 0.8, sy + hh * k * 0.2 - h * 0.68);
+      g.strokePath();
+    }
   }
 
   // Light tower stem + glowing cap (always full opacity)
-  const stemTopY = sy - h - Math.max(4, 6.5 * scale);
-  g.lineStyle(Math.max(1.5, 2 * scale), 0x0f172a, 0.95);
-  g.beginPath(); g.moveTo(sx, sy - h + 1); g.lineTo(sx, stemTopY); g.strokePath();
+  const stemTopY = isTopDown ? sy + hh * k * 0.32 : sy - h - Math.max(4, 6.5 * scale);
+  if (!isTopDown) {
+    g.lineStyle(Math.max(1.5, 2 * scale), 0x0f172a, 0.95);
+    g.beginPath(); g.moveTo(sx, sy - h + 1); g.lineTo(sx, stemTopY); g.strokePath();
+  }
 
   const br = Math.max(2.6, 4.4 * scale);
   const hasFloorJob = Boolean(machine.pendingRemoval || machine.pendingInstall);

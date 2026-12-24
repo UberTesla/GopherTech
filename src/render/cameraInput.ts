@@ -1,13 +1,15 @@
 import Phaser from 'phaser';
 import { CAMERA_LIMITS } from './iso';
 
+const TWIST_THRESHOLD_RAD = Math.PI / 4;
+
 export interface CameraInputCallbacks {
   onTap: (sx: number, sy: number) => void;
   onEscape: () => void;
   onPan: (dx: number, dy: number) => void;
   onZoomAt: (zoomFactor: number, screenX: number, screenY: number) => void;
   onRotate: (step: -1 | 1) => void;
-  onTilt: (delta: number) => void;
+  onToggleProjection?: () => void;
   onReset: () => void;
 }
 
@@ -29,6 +31,8 @@ export class IsoCameraInput {
   private isDragging = false;
   private lastPinchDist: number | null = null;
   private lastPinchMid: { x: number; y: number } | null = null;
+  private lastPinchAngle: number | null = null;
+  private twistAccumRad = 0;
   private panKeys: PanKeys = {};
 
   constructor(scene: Phaser.Scene, callbacks: CameraInputCallbacks) {
@@ -48,8 +52,7 @@ export class IsoCameraInput {
       kb.on('keydown-ESC', this.handleEscape, this);
       kb.on('keydown-Q', this.handleRotateLeft, this);
       kb.on('keydown-E', this.handleRotateRight, this);
-      kb.on('keydown-R', this.handleTiltUp, this);
-      kb.on('keydown-F', this.handleTiltDown, this);
+      kb.on('keydown-T', this.handleToggleProjection, this);
       kb.on('keydown-ZERO', this.handleReset, this);
       kb.on('keydown-HOME', this.handleReset, this);
       this.panKeys = {
@@ -90,8 +93,7 @@ export class IsoCameraInput {
       kb.off('keydown-ESC', this.handleEscape, this);
       kb.off('keydown-Q', this.handleRotateLeft, this);
       kb.off('keydown-E', this.handleRotateRight, this);
-      kb.off('keydown-R', this.handleTiltUp, this);
-      kb.off('keydown-F', this.handleTiltDown, this);
+      kb.off('keydown-T', this.handleToggleProjection, this);
       kb.off('keydown-ZERO', this.handleReset, this);
       kb.off('keydown-HOME', this.handleReset, this);
     }
@@ -100,8 +102,7 @@ export class IsoCameraInput {
   private handleEscape(): void { this.callbacks.onEscape(); }
   private handleRotateLeft(): void { this.callbacks.onRotate(-1); }
   private handleRotateRight(): void { this.callbacks.onRotate(1); }
-  private handleTiltUp(): void { this.callbacks.onTilt(CAMERA_LIMITS.tiltStep); }
-  private handleTiltDown(): void { this.callbacks.onTilt(-CAMERA_LIMITS.tiltStep); }
+  private handleToggleProjection(): void { this.callbacks.onToggleProjection?.(); }
   private handleReset(): void { this.callbacks.onReset(); }
 
   private handleWheel(
@@ -124,6 +125,8 @@ export class IsoCameraInput {
       this.isDragging = true;
       this.dragOrigin = null;
       this.lastPinchDist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      this.lastPinchAngle = Math.atan2(active[1].y - active[0].y, active[1].x - active[0].x);
+      this.twistAccumRad = 0;
       this.lastPinchMid = {
         x: (active[0].x + active[1].x) / 2,
         y: (active[0].y + active[1].y) / 2,
@@ -134,12 +137,15 @@ export class IsoCameraInput {
     this.isDragging = false;
     this.lastPinchDist = null;
     this.lastPinchMid = null;
+    this.lastPinchAngle = null;
+    this.twistAccumRad = 0;
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
     const active = this.getActivePointers();
     if (active.length >= 2) {
       const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      const angle = Math.atan2(active[1].y - active[0].y, active[1].x - active[0].x);
       const midX = (active[0].x + active[1].x) / 2;
       const midY = (active[0].y + active[1].y) / 2;
       if (this.lastPinchMid !== null) {
@@ -148,7 +154,18 @@ export class IsoCameraInput {
       if (this.lastPinchDist !== null && this.lastPinchDist > 1) {
         this.callbacks.onZoomAt(dist / this.lastPinchDist, midX, midY);
       }
+      if (this.lastPinchAngle !== null) {
+        let deltaAngle = angle - this.lastPinchAngle;
+        if (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+        else if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+        this.twistAccumRad += deltaAngle;
+        if (Math.abs(this.twistAccumRad) >= TWIST_THRESHOLD_RAD) {
+          this.callbacks.onRotate(this.twistAccumRad > 0 ? 1 : -1);
+          this.twistAccumRad -= Math.sign(this.twistAccumRad) * TWIST_THRESHOLD_RAD;
+        }
+      }
       this.lastPinchDist = dist;
+      this.lastPinchAngle = angle;
       this.lastPinchMid = { x: midX, y: midY };
       this.isDragging = true;
       return;
@@ -169,6 +186,8 @@ export class IsoCameraInput {
     const wasDragging = this.isDragging;
     this.lastPinchDist = null;
     this.lastPinchMid = null;
+    this.lastPinchAngle = null;
+    this.twistAccumRad = 0;
     if (this.getActivePointers().length === 0) {
       this.dragOrigin = null;
       this.isDragging = false;

@@ -1,27 +1,28 @@
-import { CAMERA_LIMITS } from '../render/iso';
+import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { SimSpeed } from '../sim/types';
-import type { CameraCallbacks } from './cameraControls';
 
 export interface ControlStripCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onSetViewMode?: (mode: ViewMode) => void;
   onCycleViewMode?: () => ViewMode;
+  onToggleProjection?: () => ProjectionMode;
   onRecenterCamera?: () => void;
   onToggleAudio?: (muted: boolean) => void;
   onSave?: () => boolean;
   onReset?: () => void;
   onBeforeReset?: () => void;
   onAnnounce: (message: string) => void;
-  camera?: CameraCallbacks;
   initialSpeed: SimSpeed;
   initialViewMode: ViewMode;
+  initialProjection: ProjectionMode;
 }
 
 export interface ControlStripController {
   readonly element: HTMLElement;
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
+  setProjectionDisplay: (mode: ProjectionMode) => void;
   destroy: () => void;
 }
 
@@ -76,6 +77,7 @@ function makeSep(): HTMLSpanElement {
 
 export function createControlStrip(callbacks: ControlStripCallbacks): ControlStripController {
   let currentViewMode: ViewMode = callbacks.initialViewMode;
+  let currentProjection: ProjectionMode = callbacks.initialProjection;
   let sfxMuted = loadSfxMuted();
   let saveFlashTimer: number | undefined;
   let resetConfirmTimer: number | undefined;
@@ -99,19 +101,26 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     strip.append(btn);
   }
 
-  // 2. Camera controls
-  if (callbacks.camera) {
-    const cam = callbacks.camera;
-    strip.append(
-      makeSep(),
-      makeBtn('−', 'Zoom out', () => cam.onZoom(-CAMERA_LIMITS.zoomStep)),
-      makeBtn('+', 'Zoom in', () => cam.onZoom(CAMERA_LIMITS.zoomStep)),
-      makeBtn('⟲', 'Rotate left (Q)', () => cam.onRotate(-1)),
-      makeBtn('⟳', 'Rotate right (E)', () => cam.onRotate(1)),
-      makeBtn('▲', 'Tilt up (R)', () => cam.onTilt(CAMERA_LIMITS.tiltStep)),
-      makeBtn('▼', 'Tilt down (F)', () => cam.onTilt(-CAMERA_LIMITS.tiltStep)),
-      makeBtn('⌖', 'Fit / Reset camera (0)', () => cam.onReset()),
-    );
+  // 2. Projection toggle (Iso / Top-Down) + Fit/Recenter
+  strip.append(makeSep());
+  const projBtn = makeBtn(
+    currentProjection === 'topdown' ? '⊞ Top' : '◩ Iso',
+    `Projection: ${currentProjection === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`,
+    () => {
+      const next: ProjectionMode = callbacks.onToggleProjection
+        ? callbacks.onToggleProjection()
+        : currentProjection === 'iso' ? 'topdown' : 'iso';
+      setProjectionDisplay(next);
+      callbacks.onAnnounce(`Projection: ${next === 'topdown' ? 'Top-Down' : 'Isometric'}`);
+    },
+  );
+  projBtn.dataset.projection = currentProjection;
+  projBtn.setAttribute('aria-pressed', String(currentProjection === 'topdown'));
+  strip.append(projBtn);
+
+  if (callbacks.onRecenterCamera) {
+    const recenter = callbacks.onRecenterCamera;
+    strip.append(makeBtn('⌖', 'Fit / Recenter camera (0)', () => recenter()));
   }
 
   // 3. View mode 1-tap cycle
@@ -201,10 +210,20 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     viewBtn.title = label;
   }
 
+  function setProjectionDisplay(mode: ProjectionMode): void {
+    currentProjection = mode;
+    projBtn.textContent = mode === 'topdown' ? '⊞ Top' : '◩ Iso';
+    projBtn.dataset.projection = mode;
+    projBtn.setAttribute('aria-pressed', String(mode === 'topdown'));
+    const label = `Projection: ${mode === 'topdown' ? 'Top-Down' : 'Isometric'} (T to toggle)`;
+    projBtn.setAttribute('aria-label', label);
+    projBtn.title = label;
+  }
+
   function destroy(): void {
     if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
     if (resetConfirmTimer !== undefined) window.clearTimeout(resetConfirmTimer);
   }
 
-  return { element: strip, setSpeedDisplay, setViewModeDisplay, destroy };
+  return { element: strip, setSpeedDisplay, setViewModeDisplay, setProjectionDisplay, destroy };
 }

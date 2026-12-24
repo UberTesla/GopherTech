@@ -53,12 +53,14 @@ function clearActivePlacement(): void {
 export const hud = initHud({
   initialSpeed: gameScene.getSimState().speed,
   initialViewMode: gameScene.getViewMode(),
+  initialProjection: gameScene.getProjection(),
   onSetSpeed: (speed) => {
     setSpeed(gameScene.getSimState(), speed);
     gameScene.notifyHud();
   },
   onSetViewMode: (mode) => gameScene.setViewMode(mode),
   onCycleViewMode: () => gameScene.cycleViewMode(),
+  onToggleProjection: () => gameScene.toggleProjection(),
   onRecenterCamera: () => gameScene.recenterCamera(),
   onPlacementModeChange: (mode) => {
     placementMode = mode;
@@ -135,12 +137,10 @@ export const hud = initHud({
   onCloseInspector: () => {
     gameScene.clearSelection();
   },
-  camera: {
-    onZoom: (delta) => gameScene.zoomBy(delta),
-    onRotate: (step) => gameScene.rotateBy(step),
-    onTilt: (delta) => gameScene.tiltBy(delta),
-    onReset: () => gameScene.resetCamera(),
-  },
+});
+
+gameScene.setProjectionChangeHandler((mode) => {
+  hud.setProjectionDisplay(mode);
 });
 
 gameScene.setStatsUpdateHandler((snapshot, staff) => {

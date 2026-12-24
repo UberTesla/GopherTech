@@ -14,7 +14,6 @@ import {
 import type { StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import {
-  CAMERA_LIMITS,
   DEFAULT_CAMERA,
   ISO_LAYOUT_CONFIG,
   MAX_ZOOM,
@@ -27,13 +26,14 @@ import {
   gridToIso,
   isoToGrid,
 } from './iso';
-import type { IsoLayout, IsoRotation, IsoWorldBounds } from './iso';
-import { RENDER_CONFIG, VIEW_MODE_STORAGE_KEY } from './isoDraw';
+import type { IsoLayout, IsoRotation, IsoWorldBounds, ProjectionMode } from './iso';
+import { PROJECTION_STORAGE_KEY, RENDER_CONFIG, VIEW_MODE_STORAGE_KEY } from './isoDraw';
 import type { ViewMode } from './isoDraw';
 import { WorldRenderer } from './worldRenderer';
 
 export { RENDER_CONFIG } from './isoDraw';
 export type { ViewMode } from './isoDraw';
+export type { ProjectionMode } from './iso';
 
 const VIEW_MODES: readonly ViewMode[] = ['solid', 'xray', 'outline'];
 
@@ -47,6 +47,18 @@ function loadSavedViewMode(): ViewMode {
 
 function persistViewMode(mode: ViewMode): void {
   try { globalThis.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, mode); } catch { /* ignore */ }
+}
+
+function loadSavedProjection(): ProjectionMode {
+  try {
+    const raw = globalThis.localStorage?.getItem(PROJECTION_STORAGE_KEY);
+    if (raw === 'iso' || raw === 'topdown') return raw;
+  } catch { /* ignore */ }
+  return 'iso';
+}
+
+function persistProjection(mode: ProjectionMode): void {
+  try { globalThis.localStorage?.setItem(PROJECTION_STORAGE_KEY, mode); } catch { /* ignore */ }
 }
 
 export interface MachineInspectionSnapshot {
@@ -84,9 +96,10 @@ export class GameScene extends Phaser.Scene {
   private cameraInput?: IsoCameraInput;
   private cameraTween?: Phaser.Tweens.Tween;
   private hasManualCameraControl = false;
-  private tilt: number = DEFAULT_CAMERA.tilt;
+  private projection: ProjectionMode = loadSavedProjection();
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
+  private onProjectionChange?: (mode: ProjectionMode) => void;
   private layout: IsoLayout;
   private worldBounds: IsoWorldBounds;
   private statsAccumulatorMs = 0;
@@ -103,7 +116,7 @@ export class GameScene extends Phaser.Scene {
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
     this.onSelectMachine = options.onSelectMachine;
-    this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.tilt, this.rotation);
+    this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.projection, this.rotation);
     this.worldBounds = computeIsoBounds(this.layout);
   }
 
@@ -196,6 +209,24 @@ export class GameScene extends Phaser.Scene {
     this.onSelectMachine = handler;
     if (handler) this.emitSelectedMachine();
   }
+  public setProjectionChangeHandler(handler?: (mode: ProjectionMode) => void): void {
+    this.onProjectionChange = handler;
+  }
+  public getProjection(): ProjectionMode { return this.projection; }
+  public setProjection(mode: ProjectionMode): void {
+    if (this.projection === mode) return;
+    this.projection = mode;
+    persistProjection(mode);
+    this.rebuildWorldLayout();
+    this.recenterCamera(true);
+    this.renderFrame();
+    this.onProjectionChange?.(mode);
+  }
+  public toggleProjection(): ProjectionMode {
+    const next: ProjectionMode = this.projection === 'iso' ? 'topdown' : 'iso';
+    this.setProjection(next);
+    return next;
+  }
   public setPlacementActive(active: boolean): void {
     this.isPlacementActive = active;
     if (active && this.selectedMachineId !== null) this.clearSelection();
@@ -245,13 +276,6 @@ export class GameScene extends Phaser.Scene {
     this.renderFrame();
   }
 
-  public tiltBy(delta: number): void {
-    this.tilt = Math.max(CAMERA_LIMITS.minTilt, Math.min(CAMERA_LIMITS.maxTilt, this.tilt + delta));
-    this.rebuildWorldLayout();
-    this.clampCameraScroll();
-    this.renderFrame();
-  }
-
   public recenterCamera(animate = true): void {
     if (!this.cameras?.main) return;
     this.stopCameraTween();
@@ -275,7 +299,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   public resetCamera(): void {
-    this.tilt = DEFAULT_CAMERA.tilt;
     this.rotation = DEFAULT_CAMERA.rotation;
     this.rebuildWorldLayout();
     this.recenterCamera(true);
@@ -306,7 +329,7 @@ export class GameScene extends Phaser.Scene {
       onPan: (dx, dy) => this.panByScreen(dx, dy),
       onZoomAt: (factor, sx, sy) => this.zoomAtScreen(factor, sx, sy),
       onRotate: (step) => this.rotateBy(step),
-      onTilt: (delta) => this.tiltBy(delta),
+      onToggleProjection: () => this.toggleProjection(),
       onReset: () => this.resetCamera(),
     });
 
@@ -375,7 +398,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private rebuildWorldLayout(): void {
-    this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.tilt, this.rotation);
+    this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.projection, this.rotation);
     this.worldBounds = computeIsoBounds(this.layout);
   }
 
@@ -386,14 +409,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   private pickCabinetAtWorld(worldX: number, worldY: number): Machine | null {
-    const { halfW, halfH, verticalScale } = this.layout;
+    const { halfW, halfH, verticalScale, projection } = this.layout;
+    const isTopDown = projection === 'topdown';
     const cabH = TILE_W * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
     const ordered = [...this.simState.machines].sort(
       (a, b) => getIsoDepth(b.pos.x, b.pos.y, this.layout).depth - getIsoDepth(a.pos.x, a.pos.y, this.layout).depth,
     );
     for (const machine of ordered) {
       const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, this.layout);
-      if (Math.abs(worldX - sx) <= halfW * 0.82 && worldY >= sy - cabH - halfH * 0.82 && worldY <= sy + halfH * 0.82) {
+      if (isTopDown) {
+        if (Math.abs(worldX - sx) <= halfW * 0.9 && Math.abs(worldY - sy) <= halfH * 0.9) return machine;
+      } else if (Math.abs(worldX - sx) <= halfW * 0.82 && worldY >= sy - cabH - halfH * 0.82 && worldY <= sy + halfH * 0.82) {
         return machine;
       }
     }
