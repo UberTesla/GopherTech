@@ -28,9 +28,14 @@ export type MachineState =
   | 'AWAITING_INSPECTOR'
   | 'REPAIRING'
   | 'REBOOTING'
+  | 'JACKPOT_LOCKUP'
   | 'PARTS_DONOR'
   | 'OUT_OF_SERVICE'
   | 'POWERED_OFF';
+
+export type CabinetFacing = 'N' | 'S' | 'E' | 'W';
+
+export type CabinetModelId = 'penny' | 'video' | 'high_limit';
 
 export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR';
 
@@ -203,11 +208,21 @@ export interface Machine {
   needsCoinTest?: boolean;
   coinTestQueued?: boolean;
   coinTestReason?: CoinTestReason;
+  facing?: CabinetFacing;
+  modelId?: CabinetModelId;
+  themeName?: string;
+  parHoldPct?: number;
+  totalCoinIn?: number;
+  totalPayouts?: number;
+  pendingPayoutAmount?: number;
+  needsPayout?: boolean;
+  parChangeNote?: string;
+  spinAccumSec?: number;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }
 
-export type FloorJobKind = 'install' | 'remove' | 'restore_donor' | 'coin_test';
+export type FloorJobKind = 'install' | 'remove' | 'restore_donor' | 'coin_test' | 'hand_pay';
 
 export interface TechFloorJob {
   machineId: string;

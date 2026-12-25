@@ -1,6 +1,7 @@
-import type { Machine, SimEventKind, SimState, SlotTech } from './types';
+import type { CabinetFacing, Machine, SimEventKind, SimState, SlotTech } from './types';
+import { findCabinetInteractionTile } from './cabinets';
 import { releaseTechAssignments } from './overrides';
-import { findNearestWalkableAdjacent, findPath, isInBounds, manhattanDistance } from './pathfinding';
+import { findPath, isInBounds, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { getTaskPriority } from './priorities';
 
@@ -41,7 +42,13 @@ export function emitFloorEvent(
   }
 }
 
-export function moveMachine(state: SimState, machineId: string, targetX: number, targetY: number): boolean {
+export function moveMachine(
+  state: SimState,
+  machineId: string,
+  targetX: number,
+  targetY: number,
+  facing?: CabinetFacing,
+): boolean {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return false;
   const machine = state.machines[idx];
@@ -83,6 +90,7 @@ export function moveMachine(state: SimState, machineId: string, targetX: number,
   state.machines[idx] = {
     ...machine,
     pos: { x: targetX, y: targetY },
+    ...(facing !== undefined ? { facing } : {}),
     state: 'POWERED_OFF',
     oosReason: undefined,
     pendingInstall: true,
@@ -167,6 +175,7 @@ export function deployStoredMachine(
   machineId: string,
   targetX: number,
   targetY: number,
+  facing?: CabinetFacing,
 ): boolean {
   const idx = state.storedMachines.findIndex((m) => m.id === machineId);
   if (idx === -1 || !isFloorTileFree(state, targetX, targetY)) return false;
@@ -175,6 +184,7 @@ export function deployStoredMachine(
   const deployed: Machine = {
     ...stored,
     pos: { x: targetX, y: targetY },
+    ...(facing !== undefined ? { facing } : {}),
     state: 'POWERED_OFF',
     pendingInstall: true,
     pendingRemoval: false,
@@ -190,6 +200,36 @@ export function deployStoredMachine(
   state.grid.tiles[targetY][targetX] = { x: targetX, y: targetY, type: 'cabinet', walkable: false, entityId: deployed.id };
   emitFloorEvent(state, targetX, targetY, 'INSTALL QUEUED', 'warn');
   return true;
+}
+
+export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
+  if (tech.suspended || tech.role === 'bench_tech') return false;
+  const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
+  const candidates = state.machines
+    .filter(
+      (m) =>
+        m.state === 'JACKPOT_LOCKUP' &&
+        !m.needsPayout &&
+        m.assignedTechId === null &&
+        !m.pendingInstall &&
+        !m.pendingRemoval,
+    )
+    .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
+
+  for (const m of candidates) {
+    const adj = findCabinetInteractionTile(state.grid, techTile, m);
+    if (adj === null) continue;
+    const path = findPath(state.grid, techTile, adj);
+    if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
+
+    m.assignedTechId = tech.id;
+    tech.floorJob = { machineId: m.id, kind: 'hand_pay' };
+    tech.path = path;
+    tech.actionRemainingSec = 0;
+    tech.state = 'WALKING_TO_CABINET';
+    return true;
+  }
+  return false;
 }
 
 export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
@@ -208,7 +248,7 @@ export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
     .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
 
   for (const m of candidates) {
-    const adj = findNearestWalkableAdjacent(state.grid, techTile, m.pos);
+    const adj = findCabinetInteractionTile(state.grid, techTile, m);
     if (adj === null) continue;
     const path = findPath(state.grid, techTile, adj);
     if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
@@ -246,7 +286,7 @@ export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
     .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
 
   for (const m of candidates) {
-    const adj = findNearestWalkableAdjacent(state.grid, techTile, m.pos);
+    const adj = findCabinetInteractionTile(state.grid, techTile, m);
     if (adj === null) continue;
     const path = findPath(state.grid, techTile, adj);
     if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;

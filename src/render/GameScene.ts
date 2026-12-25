@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
+import { getCabinetDisplayName, getCabinetModel } from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
@@ -248,6 +249,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   public getSimState(): SimState { return this.simState; }
+  public getSelectedMachineId(): string | null { return this.selectedMachineId; }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
@@ -692,8 +694,8 @@ export class GameScene extends Phaser.Scene {
           : `Unidentified Tilt — ${getDiagnosticScript(cab.activeFaultId).symptom}`;
       }
       this.onHoverChange?.({
-        title: `${cab.id.toUpperCase()} · ${cab.state.replaceAll('_', ' ')}`,
-        detail,
+        title: `${getCabinetDisplayName(cab)} (${cab.id.toUpperCase()}) · ${cab.state.replaceAll('_', ' ')}`,
+        detail: `${getCabinetModel(cab.modelId).label} · Facing ${cab.facing ?? 'S'} · ${detail}`,
         clientX,
         clientY,
       });

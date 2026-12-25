@@ -1,6 +1,6 @@
 import './debugPanel.css';
 import { DEBUG_CONFIG } from '../sim/debug';
-import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction } from '../sim/debug';
+import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
 import type { FaultId } from '../sim/types';
 import { FAULT_META } from './inspector';
@@ -15,6 +15,10 @@ export interface DebugPanelCallbacks {
   onDeliverOrders: () => number;
   onSetGamingInspector: (mode: DebugGamingMode) => void;
   onStaffAction: (action: DebugStaffAction) => void;
+  onTriggerJackpot?: (machineId?: string) => string | null;
+  onSimulateVariance?: (mode: DebugVarianceMode, machineId?: string) => string | null;
+  onToggleCoinTest?: (machineId?: string) => void;
+  onRotateCabinet?: (machineId?: string) => void;
 }
 
 export interface DebugPanelController {
@@ -164,9 +168,31 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Zero Mastery', () => callbacks.onStaffAction('reset_mastery'), 'danger'),
   );
 
+  // 7. Task 30 Controls
+  const task30Section = makeSection('Task 30 Controls');
+  task30Section.body.classList.add('hud-debug-grid-3');
+  task30Section.body.append(
+    makeDebugBtn('Trigger Jackpot', () => {
+      callbacks.onTriggerJackpot?.(cabSelect.value || undefined);
+    }, 'warn'),
+    makeDebugBtn('+10 Spins', () => {
+      callbacks.onSimulateVariance?.('spins', cabSelect.value || undefined);
+    }, 'ok'),
+    makeDebugBtn('Force -15% Var', () => {
+      callbacks.onSimulateVariance?.('cold', cabSelect.value || undefined);
+    }, 'danger'),
+    makeDebugBtn('Toggle Coin Test', () => {
+      callbacks.onToggleCoinTest?.(cabSelect.value || undefined);
+    }, 'accent'),
+    makeDebugBtn('Rotate Cabinet', () => {
+      callbacks.onRotateCabinet?.(cabSelect.value || undefined);
+    }),
+  );
+
   panel.append(
     telSection,
     faultSection,
+    task30Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

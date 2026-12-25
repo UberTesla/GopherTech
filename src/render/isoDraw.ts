@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import type { Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
+import { getCabinetFrontTile, getCabinetModel } from '../sim/cabinets';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 
@@ -37,12 +38,12 @@ export const RENDER_CONFIG = {
   machineColors: {
     IDLE: 0x64748b, IN_USE: 0x22c55e, FAULTED: 0xef4444, DIAGNOSING: 0xfacc15,
     AWAITING_PART: 0xf97316, AWAITING_INSPECTOR: 0x475569, REPAIRING: 0xeab308, REBOOTING: 0x38bdf8,
-    PARTS_DONOR: 0x7c2d12, OUT_OF_SERVICE: 0x451a1a, POWERED_OFF: 0x334155,
+    JACKPOT_LOCKUP: 0xf59e0b, PARTS_DONOR: 0x7c2d12, OUT_OF_SERVICE: 0x451a1a, POWERED_OFF: 0x334155,
   } as Readonly<Record<MachineState, number>>,
   beaconColors: {
     IDLE: 0x94a3b8, IN_USE: 0x4ade80, FAULTED: 0xff3b30, DIAGNOSING: 0xfde047,
     AWAITING_PART: 0xfb923c, AWAITING_INSPECTOR: 0xf59e0b, REPAIRING: 0xfacc15, REBOOTING: 0x38bdf8,
-    PARTS_DONOR: 0xf97316, OUT_OF_SERVICE: 0xf59e0b, POWERED_OFF: 0x1e293b,
+    JACKPOT_LOCKUP: 0xfde047, PARTS_DONOR: 0xf97316, OUT_OF_SERVICE: 0xf59e0b, POWERED_OFF: 0x1e293b,
   } as Readonly<Record<MachineState, number>>,
   techColors: {
     IDLE: 0xf8fafc, WALKING_TO_CABINET: 0x84cc16, DIAGNOSING: 0xfacc15,
@@ -209,14 +210,27 @@ export function drawCabinet(
   isEscalated = false,
   viewMode: ViewMode = 'solid',
   elapsedMs = 0,
-): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | null } {
+): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | null } {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
+  const frontTile = getCabinetFrontTile(machine.pos, machine.facing ?? 'S');
+  const frontPt = gridToIso(frontTile.x, frontTile.y, layout);
+  const fdx = frontPt.sx - sx;
+  const fdy = frontPt.sy - sy;
+  const fLen = Math.max(1e-4, Math.hypot(fdx, fdy));
+  const fux = fdx / fLen;
+  const fuy = fdy / fLen;
+  const trimColor = getCabinetModel(machine.modelId).trimColor;
+  const isJackpot = machine.state === 'JACKPOT_LOCKUP';
   const isFaulted = machine.state === 'FAULTED';
   const isDonor = machine.state === 'PARTS_DONOR';
   const isOos = machine.state === 'OUT_OF_SERVICE';
   const isAwaitingInspector = machine.state === 'AWAITING_INSPECTOR';
-  const color = isFaulted && !flashBright ? RENDER_CONFIG.faultFlashDimColor : RENDER_CONFIG.machineColors[machine.state];
+  const color = isFaulted && !flashBright
+    ? RENDER_CONFIG.faultFlashDimColor
+    : isJackpot && !flashBright
+      ? 0xb45309
+      : RENDER_CONFIG.machineColors[machine.state];
   const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
   const k = RENDER_CONFIG.cabinetInset;
   const isTranslucent = viewMode !== 'solid';
@@ -225,8 +239,9 @@ export function drawCabinet(
 
   const isTopDown = layout.projection === 'topdown';
   const screenColor = machine.state === 'POWERED_OFF' || isDonor || isOos ? 0x0f172a
-    : machine.state === 'IN_USE' ? (Math.floor(elapsedMs / 320) % 2 === 0 ? 0x4ade80 : 0x38bdf8)
-      : isFaulted ? (flashBright ? 0xff453a : 0x450a0a) : shadeHex(color, 1.35);
+    : isJackpot ? (flashBright ? 0xfef08a : 0xf59e0b)
+      : machine.state === 'IN_USE' ? (Math.floor(elapsedMs / 320) % 2 === 0 ? 0x4ade80 : 0x38bdf8)
+        : isFaulted ? (flashBright ? 0xff453a : 0x450a0a) : shadeHex(color, 1.35);
 
   // Ambient contact shadow
   g.fillStyle(0x020617, viewMode === 'outline' ? 0.16 : 0.36);
@@ -235,6 +250,9 @@ export function drawCabinet(
   // Status / selection floor rings (always full opacity across view modes)
   if (machine.pendingRemoval || machine.pendingInstall) {
     g.lineStyle(2.5, machine.pendingRemoval ? (flashBright ? 0xf59e0b : 0x78350f) : (flashBright ? 0x38bdf8 : 0x0369a1), 1);
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
+  } else if (isJackpot) {
+    g.lineStyle(2.6, machine.needsPayout ? (flashBright ? 0xf87171 : 0xfbbf24) : (flashBright ? 0xfef08a : 0xf59e0b), 1);
     tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isAwaitingInspector) {
     g.lineStyle(2.5, 0xfbbf24, 0.45 + 0.55 * slowPulseAlpha);
@@ -264,11 +282,28 @@ export function drawCabinet(
     g.lineStyle(isTranslucent ? 1.5 : 1.1, strokeColor ?? shadeHex(color, 0.35), isTranslucent ? 0.96 : 0.82);
     tilePath(g, sx, sy, bw, bh, true); g.fillPath(); g.strokePath();
     if (viewMode !== 'outline') {
-      g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
-      tilePath(g, sx, sy - bh * 0.28, bw * 0.78, bh * 0.42, true); g.fillPath();
-      g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.88);
-      tilePath(g, sx, sy - bh * 0.28, bw * 0.64, bh * 0.28, true); g.fillPath();
+      // Oriented front screen strip + model trim bar
+      const scrX = sx + fux * bw * 0.42;
+      const scrY = sy + fuy * bh * 0.42;
+      const isHoriz = Math.abs(fux) > Math.abs(fuy);
+      g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.92);
+      tilePath(g, scrX, scrY, isHoriz ? bw * 0.32 : bw * 0.78, isHoriz ? bh * 0.78 : bh * 0.32, true); g.fillPath();
+      g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.9);
+      tilePath(g, scrX, scrY, isHoriz ? bw * 0.2 : bw * 0.62, isHoriz ? bh * 0.62 : bh * 0.2, true); g.fillPath();
+      g.fillStyle(trimColor, isTranslucent ? 0.5 : 0.95);
+      g.fillRect(sx - bw * 0.16, sy - bh * 0.16, bw * 0.32, bh * 0.32);
     }
+    // Front edge chevron marker
+    const chX = sx + fux * bw * 0.96;
+    const chY = sy + fuy * bh * 0.96;
+    const px = -fuy * 4 * scale;
+    const py = fux * 4 * scale;
+    g.fillStyle(trimColor, 0.95);
+    g.beginPath();
+    g.moveTo(chX + fux * 4 * scale, chY + fuy * 4 * scale);
+    g.lineTo(chX + px, chY + py);
+    g.lineTo(chX - px, chY - py);
+    g.closePath(); g.fillPath();
     if (isDonor) {
       g.lineStyle(1.4, 0xf97316, 0.95);
       g.beginPath(); g.moveTo(sx - bw * 0.6, sy - bh * 0.6); g.lineTo(sx + bw * 0.6, sy + bh * 0.6);
@@ -280,22 +315,54 @@ export function drawCabinet(
   } else {
     drawIsoBox(g, sx, sy, hw * k, hh * k, h, color, fillAlpha, isTranslucent ? 0.96 : 0.78, strokeColor);
     if (viewMode !== 'outline') {
-      g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
+      // Model trim stripe along top diamond front edge
+      g.lineStyle(Math.max(1.4, 2 * scale), trimColor, isTranslucent ? 0.5 : 0.92);
       g.beginPath();
-      g.moveTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.74); g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.74);
-      g.lineTo(sx + hw * k * 0.88, sy + hh * k * 0.12 - h * 0.32); g.lineTo(sx + hw * k * 0.12, sy + hh * k * 0.88 - h * 0.32);
-      g.closePath(); g.fillPath();
-      g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.85);
-      g.beginPath();
-      g.moveTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.69); g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.69);
-      g.lineTo(sx + hw * k * 0.81, sy + hh * k * 0.19 - h * 0.37); g.lineTo(sx + hw * k * 0.19, sy + hh * k * 0.81 - h * 0.37);
-      g.closePath(); g.fillPath();
-      g.fillStyle(shadeHex(color, 0.42), isTranslucent ? 0.32 : 0.95);
-      g.beginPath();
-      g.moveTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.24); g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.24);
-      g.lineTo(sx + hw * k * 0.92, sy + hh * k * 0.08 - h * 0.14); g.lineTo(sx + hw * k * 0.08, sy + hh * k * 0.92 - h * 0.14);
-      g.closePath(); g.fillPath();
+      g.moveTo(sx - hw * k * 0.55, sy - h);
+      g.lineTo(sx, sy + hh * k * 0.55 - h);
+      g.lineTo(sx + hw * k * 0.55, sy - h);
+      g.strokePath();
+
+      if (fdy >= 0) {
+        // Front faces camera: draw glowing screen + button deck on left or right visible face
+        const faceSign = fdx >= 0 ? 1 : -1;
+        g.fillStyle(0x0b1120, isTranslucent ? 0.35 : 0.9);
+        g.beginPath();
+        g.moveTo(sx + faceSign * hw * k * 0.12, sy + hh * k * 0.88 - h * 0.74);
+        g.lineTo(sx + faceSign * hw * k * 0.88, sy + hh * k * 0.12 - h * 0.74);
+        g.lineTo(sx + faceSign * hw * k * 0.88, sy + hh * k * 0.12 - h * 0.32);
+        g.lineTo(sx + faceSign * hw * k * 0.12, sy + hh * k * 0.88 - h * 0.32);
+        g.closePath(); g.fillPath();
+        g.fillStyle(screenColor, isTranslucent ? 0.38 : 0.85);
+        g.beginPath();
+        g.moveTo(sx + faceSign * hw * k * 0.19, sy + hh * k * 0.81 - h * 0.69);
+        g.lineTo(sx + faceSign * hw * k * 0.81, sy + hh * k * 0.19 - h * 0.69);
+        g.lineTo(sx + faceSign * hw * k * 0.81, sy + hh * k * 0.19 - h * 0.37);
+        g.lineTo(sx + faceSign * hw * k * 0.19, sy + hh * k * 0.81 - h * 0.37);
+        g.closePath(); g.fillPath();
+        g.fillStyle(shadeHex(color, 0.42), isTranslucent ? 0.32 : 0.95);
+        g.beginPath();
+        g.moveTo(sx + faceSign * hw * k * 0.08, sy + hh * k * 0.92 - h * 0.24);
+        g.lineTo(sx + faceSign * hw * k * 0.92, sy + hh * k * 0.08 - h * 0.24);
+        g.lineTo(sx + faceSign * hw * k * 0.92, sy + hh * k * 0.08 - h * 0.14);
+        g.lineTo(sx + faceSign * hw * k * 0.08, sy + hh * k * 0.92 - h * 0.14);
+        g.closePath(); g.fillPath();
+      } else {
+        // Back faces camera: subtle service plate seam on both visible faces
+        g.lineStyle(1, 0x0f172a, isTranslucent ? 0.25 : 0.55);
+        g.strokeRect(sx - hw * k * 0.52, sy - h * 0.46, hw * k * 0.24, h * 0.26);
+        g.strokeRect(sx + hw * k * 0.28, sy - h * 0.46, hw * k * 0.24, h * 0.26);
+      }
     }
+    // Front-direction floor chevron so back-to-back banks stay readable from every angle
+    const tipX = sx + fux * hw * 0.94;
+    const tipY = sy + fuy * hh * 1.15;
+    g.fillStyle(trimColor, 0.95);
+    g.beginPath();
+    g.moveTo(tipX, tipY);
+    g.lineTo(tipX - fux * 5 * scale - fuy * 4 * scale, tipY - fuy * 3 * scale + fux * 2.5 * scale);
+    g.lineTo(tipX - fux * 5 * scale + fuy * 4 * scale, tipY - fuy * 3 * scale - fux * 2.5 * scale);
+    g.closePath(); g.fillPath();
     if (isDonor) {
       g.lineStyle(1.4, 0xf97316, 0.94);
       g.beginPath();
@@ -346,8 +413,11 @@ export function drawCabinet(
   }
 
   let badgeY: number | null = null;
-  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | null = null;
-  if (isEscalated && !isAwaitingInspector) {
+  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | null = null;
+  if (isJackpot) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = machine.needsPayout ? 'PAYOUT!' : 'JACKPOT!';
+  } else if (isEscalated && !isAwaitingInspector) {
     badgeY = stemTopY - br - Math.max(5, 7 * scale);
     badgeText = '?';
     g.fillStyle(0x581c87, 0.94);

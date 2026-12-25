@@ -201,18 +201,34 @@ export class WorldRenderer {
         }
         if (marker.badgeY !== null && marker.badgeText !== null) {
           activeBadgeIds.add(item.machine.id);
-          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || marker.badgeText === 'COIN TEST';
+          const isJackpotBadge = marker.badgeText === 'JACKPOT!' || marker.badgeText === 'PAYOUT!';
+          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || marker.badgeText === 'COIN TEST' || isJackpotBadge;
           const isOos = marker.badgeText === 'OOS';
           const isCoinTest = marker.badgeText === 'COIN TEST';
+          const isPayoutLow = marker.badgeText === 'PAYOUT!';
           const bSize = isPill ? 10 : 13;
-          const badgeColor = isOos ? '#fef3c7' : isCoinTest ? '#e0f2fe' : marker.badgeText === 'DONOR' ? '#fed7aa' : '#fde68a';
-          const badgeBg = isOos
-            ? 'rgba(127, 29, 29, 0.94)'
-            : isCoinTest
-              ? 'rgba(12, 74, 110, 0.94)'
-              : marker.badgeText === 'DONOR'
-                ? 'rgba(124, 45, 18, 0.92)'
-                : undefined;
+          const badgeColor = isPayoutLow
+            ? '#fee2e2'
+            : isJackpotBadge
+              ? '#fef08a'
+              : isOos
+                ? '#fef3c7'
+                : isCoinTest
+                  ? '#e0f2fe'
+                  : marker.badgeText === 'DONOR'
+                    ? '#fed7aa'
+                    : '#fde68a';
+          const badgeBg = isPayoutLow
+            ? 'rgba(153, 27, 27, 0.96)'
+            : isJackpotBadge
+              ? 'rgba(146, 64, 14, 0.96)'
+              : isOos
+                ? 'rgba(127, 29, 29, 0.94)'
+                : isCoinTest
+                  ? 'rgba(12, 74, 110, 0.94)'
+                  : marker.badgeText === 'DONOR'
+                    ? 'rgba(124, 45, 18, 0.92)'
+                    : undefined;
           let badge = this.cabinetBadges.get(item.machine.id);
           if (!badge) {
             badge = this.scene.add.text(marker.sx, marker.badgeY, marker.badgeText, {

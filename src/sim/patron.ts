@@ -1,6 +1,7 @@
 import type { Grid, GridPos, Patron, SimState } from './types';
+import { findCabinetInteractionTile } from './cabinets';
 import { assignPatron } from './machine';
-import { findNearestWalkableAdjacent, findPath } from './pathfinding';
+import { findPath } from './pathfinding';
 
 export const PATRON_TUNING = {
   walkTilesPerSec: 2.2,
@@ -68,7 +69,7 @@ export function spawnPatronToIdleMachine(
   const pick = Math.min(openMachines.length - 1, Math.floor(Math.max(0, rng()) * openMachines.length));
   const targetMachine = openMachines[pick];
   const entrance = findEntranceTile(state.grid);
-  const adjacent = findNearestWalkableAdjacent(state.grid, entrance, targetMachine.pos);
+  const adjacent = findCabinetInteractionTile(state.grid, entrance, targetMachine);
   if (adjacent === null) return null;
 
   const path = findPath(state.grid, entrance, adjacent);

@@ -1,0 +1,379 @@
+import type { CabinetFacing, CabinetModelId, Grid, GridPos, Machine, SimEventKind, SimState, SlotTech } from './types';
+import { appendMealEntry, getStaffInitials } from './meal';
+import { releaseTechAssignments } from './overrides';
+import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile } from './pathfinding';
+import { sendPatronLeaving } from './patron';
+import { grantTipBoost } from './techHelpers';
+
+export const CABINET_FACINGS: readonly CabinetFacing[] = ['N', 'E', 'S', 'W'];
+
+export const FACING_OFFSETS: Readonly<Record<CabinetFacing, GridPos>> = {
+  N: { x: 0, y: -1 },
+  E: { x: 1, y: 0 },
+  S: { x: 0, y: 1 },
+  W: { x: -1, y: 0 },
+};
+
+export const PAR_HOLD_TUNING = {
+  minParHoldPct: 3,
+  maxParHoldPct: 14,
+  stepPct: 0.5,
+  spinIntervalSec: 2.5,
+  bigWinChance: 0.04,
+  handPayDurationSec: 6,
+  maxEvents: 40,
+} as const;
+
+export interface CabinetModelDef {
+  readonly id: CabinetModelId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly cost: number;
+  readonly defaultParHoldPct: number;
+  readonly coinInPerSec: number;
+  readonly jackpotThreshold: number;
+  readonly jackpotChancePerSpin: number;
+  readonly jackpotMin: number;
+  readonly jackpotMax: number;
+  readonly trimColor: number;
+  readonly themes: readonly string[];
+}
+
+export const CABINET_MODELS: Readonly<Record<CabinetModelId, CabinetModelDef>> = {
+  penny: {
+    id: 'penny',
+    label: 'Penny',
+    shortLabel: '1¢',
+    cost: 400,
+    defaultParHoldPct: 11,
+    coinInPerSec: 12,
+    jackpotThreshold: 1200,
+    jackpotChancePerSpin: 0.0025,
+    jackpotMin: 1200,
+    jackpotMax: 1650,
+    trimColor: 0xd97706,
+    themes: ['Lucky 7s', 'Triple Cherry', 'Bell Ringer', 'Golden Horseshoe', 'Copper Mine'],
+  },
+  video: {
+    id: 'video',
+    label: 'Video',
+    shortLabel: 'VID',
+    cost: 500,
+    defaultParHoldPct: 8,
+    coinInPerSec: 25,
+    jackpotThreshold: 1200,
+    jackpotChancePerSpin: 0.0035,
+    jackpotMin: 1250,
+    jackpotMax: 2400,
+    trimColor: 0x38bdf8,
+    themes: ["Pharaoh's Fortune", 'Neon Nights', "Dragon's Pearl", 'Wild Frontier', 'Midnight Express'],
+  },
+  high_limit: {
+    id: 'high_limit',
+    label: 'High Limit',
+    shortLabel: 'HL',
+    cost: 1200,
+    defaultParHoldPct: 4.5,
+    coinInPerSec: 65,
+    jackpotThreshold: 2500,
+    jackpotChancePerSpin: 0.0045,
+    jackpotMin: 2500,
+    jackpotMax: 5200,
+    trimColor: 0xfbbf24,
+    themes: ['Diamond Reserve', 'Royal Crown', 'Velvet Vault', 'Sovereign Gold', 'Black Tie'],
+  },
+};
+
+export const CABINET_MODEL_IDS: readonly CabinetModelId[] = ['penny', 'video', 'high_limit'];
+
+function emitCabinetEvent(state: SimState, x: number, y: number, text: string, kind: SimEventKind): void {
+  state.events.push({
+    id: `cab-${Math.round(state.elapsedSec * 100)}-${state.events.length}`,
+    x, y, text, kind,
+  });
+  if (state.events.length > PAR_HOLD_TUNING.maxEvents) {
+    state.events.splice(0, state.events.length - PAR_HOLD_TUNING.maxEvents);
+  }
+}
+
+export function getCabinetModel(modelId?: CabinetModelId): CabinetModelDef {
+  return CABINET_MODELS[modelId ?? 'video'];
+}
+
+export function rotateFacing(facing: CabinetFacing = 'S'): CabinetFacing {
+  const idx = CABINET_FACINGS.indexOf(facing);
+  return CABINET_FACINGS[(idx + 1) % CABINET_FACINGS.length];
+}
+
+export function getCabinetFrontTile(pos: GridPos, facing: CabinetFacing = 'S'): GridPos {
+  const off = FACING_OFFSETS[facing];
+  return { x: pos.x + off.x, y: pos.y + off.y };
+}
+
+export function findCabinetInteractionTile(
+  grid: Grid,
+  from: GridPos,
+  machine: Pick<Machine, 'pos' | 'facing'>,
+): GridPos | null {
+  const fromTile = { x: Math.round(from.x), y: Math.round(from.y) };
+  const front = getCabinetFrontTile(machine.pos, machine.facing ?? 'S');
+  if (isInBounds(grid, front) && isWalkableTile(grid, front)) {
+    if (front.x === fromTile.x && front.y === fromTile.y) return front;
+    const path = findPath(grid, fromTile, front);
+    if (path.length > 0) return front;
+  }
+  return findNearestWalkableAdjacent(grid, fromTile, machine.pos);
+}
+
+export function pickThemeName(modelId: CabinetModelId, index: number): string {
+  const themes = CABINET_MODELS[modelId].themes;
+  const safe = Math.abs(Math.floor(index)) % themes.length;
+  return themes[safe];
+}
+
+export function getCabinetDisplayName(
+  machine: Pick<Machine, 'id' | 'themeName' | 'modelId'>,
+): string {
+  return machine.themeName && machine.themeName.trim().length > 0
+    ? machine.themeName
+    : machine.id.toUpperCase();
+}
+
+export function clampParHoldPct(pct: number): number {
+  if (!Number.isFinite(pct)) return CABINET_MODELS.video.defaultParHoldPct;
+  const stepped = Math.round(pct / PAR_HOLD_TUNING.stepPct) * PAR_HOLD_TUNING.stepPct;
+  return Math.max(PAR_HOLD_TUNING.minParHoldPct, Math.min(PAR_HOLD_TUNING.maxParHoldPct, stepped));
+}
+
+export function getEffectiveParHoldPct(
+  machine: Pick<Machine, 'modelId' | 'parHoldPct'>,
+): number {
+  if (typeof machine.parHoldPct === 'number' && Number.isFinite(machine.parHoldPct)) {
+    return clampParHoldPct(machine.parHoldPct);
+  }
+  return getCabinetModel(machine.modelId).defaultParHoldPct;
+}
+
+export interface CabinetHoldMetrics {
+  readonly parHoldPct: number;
+  readonly totalCoinIn: number;
+  readonly totalPayouts: number;
+  readonly theoWin: number;
+  readonly actualWin: number;
+  readonly actualHoldPct: number;
+  readonly variancePct: number;
+}
+
+export function getCabinetHoldMetrics(
+  machine: Pick<Machine, 'modelId' | 'parHoldPct' | 'totalCoinIn' | 'totalPayouts' | 'totalRevenue'>,
+): CabinetHoldMetrics {
+  const parHoldPct = getEffectiveParHoldPct(machine);
+  const totalCoinIn = typeof machine.totalCoinIn === 'number' && Number.isFinite(machine.totalCoinIn)
+    ? Math.max(0, machine.totalCoinIn)
+    : 0;
+  const totalPayouts = typeof machine.totalPayouts === 'number' && Number.isFinite(machine.totalPayouts)
+    ? Math.max(0, machine.totalPayouts)
+    : 0;
+  const theoWin = totalCoinIn * (parHoldPct / 100);
+  const actualWin = totalCoinIn > 0 || totalPayouts > 0
+    ? totalCoinIn - totalPayouts
+    : (machine.totalRevenue ?? 0);
+  const actualHoldPct = totalCoinIn > 0 ? (actualWin / totalCoinIn) * 100 : parHoldPct;
+  const variancePct = actualHoldPct - parHoldPct;
+  return { parHoldPct, totalCoinIn, totalPayouts, theoWin, actualWin, actualHoldPct, variancePct };
+}
+
+export function ensureMachineTask30Fields(machine: Machine): Machine {
+  const modelId: CabinetModelId = machine.modelId ?? 'video';
+  const facing: CabinetFacing = machine.facing ?? 'S';
+  const numMatch = /\d+/.exec(machine.id);
+  const idx = numMatch ? Math.max(0, Number(numMatch[0]) - 1) : 0;
+  const themeName = machine.themeName ?? pickThemeName(modelId, idx);
+  const parHoldPct = machine.parHoldPct ?? CABINET_MODELS[modelId].defaultParHoldPct;
+  const totalCoinIn = typeof machine.totalCoinIn === 'number' ? machine.totalCoinIn : 0;
+  const totalPayouts = typeof machine.totalPayouts === 'number' ? machine.totalPayouts : 0;
+  const spinAccumSec = typeof machine.spinAccumSec === 'number' ? machine.spinAccumSec : 0;
+
+  if (
+    machine.modelId === modelId &&
+    machine.facing === facing &&
+    machine.themeName === themeName &&
+    machine.parHoldPct === parHoldPct &&
+    machine.totalCoinIn === totalCoinIn &&
+    machine.totalPayouts === totalPayouts &&
+    machine.spinAccumSec === spinAccumSec
+  ) {
+    return machine;
+  }
+  return {
+    ...machine,
+    modelId,
+    facing,
+    themeName,
+    parHoldPct,
+    totalCoinIn,
+    totalPayouts,
+    spinAccumSec,
+  };
+}
+
+export function rotateCabinet(state: SimState, machineId: string): CabinetFacing | null {
+  const idx = state.machines.findIndex((m) => m.id === machineId);
+  if (idx === -1) return null;
+  const machine = state.machines[idx];
+  const nextFacing = rotateFacing(machine.facing ?? 'S');
+  state.machines[idx] = { ...machine, facing: nextFacing };
+  return nextFacing;
+}
+
+export function setCabinetParHold(
+  state: SimState,
+  machineId: string,
+  newParPct: number,
+): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId);
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  const prevPar = getEffectiveParHoldPct(machine);
+  const nextPar = clampParHoldPct(newParPct);
+  if (Math.abs(nextPar - prevPar) < 1e-6) return false;
+
+  if (machine.patronId !== null) {
+    const patron = state.patrons.find((p) => p.id === machine.patronId && p.state !== 'LEAVING');
+    if (patron) sendPatronLeaving(patron, state.grid);
+  }
+  for (const patron of state.patrons) {
+    if (patron.targetMachineId === machineId && patron.state === 'WALKING_TO_CABINET') {
+      sendPatronLeaving(patron, state.grid);
+    }
+  }
+
+  const note = `PAR ${prevPar}% -> ${nextPar}%`;
+  const nextState = machine.state === 'IN_USE' ? 'IDLE' : machine.state;
+  const updated: Machine = {
+    ...machine,
+    state: nextState,
+    patronId: machine.state === 'IN_USE' ? null : machine.patronId,
+    parHoldPct: nextPar,
+    parChangeNote: note,
+    needsCoinTest: true,
+    coinTestQueued: false,
+    coinTestReason: 'SECURE_SETTING',
+    mealLog: [...(machine.mealLog ?? [])],
+  };
+  appendMealEntry(updated, {
+    timestampSec: state.elapsedSec,
+    initials: 'OP',
+    role: 'player',
+    authorRole: 'player',
+    reason: 'PAR_CHANGE',
+    note: `${note} (Coin Test req)`,
+  });
+  state.machines[idx] = updated;
+  emitCabinetEvent(state, updated.pos.x, updated.pos.y, note, 'warn');
+  return true;
+}
+
+export function triggerJackpotLockup(
+  state: SimState,
+  machineId: string,
+  amount?: number,
+): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId);
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  if (machine.pendingInstall || machine.pendingRemoval) return false;
+
+  const model = getCabinetModel(machine.modelId);
+  const payout = Math.round(amount !== undefined && amount > 0 ? amount : model.jackpotThreshold);
+
+  for (const tech of state.techs) {
+    if (
+      tech.floorJob?.machineId === machineId ||
+      (tech.assignedTicketId !== null &&
+        state.tickets.some((t) => t.id === tech.assignedTicketId && t.machineId === machineId && t.status !== 'RESOLVED'))
+    ) {
+      releaseTechAssignments(state, tech);
+      tech.state = 'IDLE';
+    }
+  }
+
+  const lowCash = state.cash < payout;
+  const updated: Machine = {
+    ...machine,
+    state: 'JACKPOT_LOCKUP',
+    activeFaultId: null,
+    assignedTechId: null,
+    pendingPayoutAmount: payout,
+    needsPayout: lowCash,
+    frustrationSec: 0,
+    faultRollElapsedSec: 0,
+  };
+  state.machines[idx] = updated;
+  emitCabinetEvent(
+    state,
+    updated.pos.x,
+    updated.pos.y,
+    `+$${payout.toLocaleString()}!`,
+    lowCash ? 'warn' : 'cash',
+  );
+  return true;
+}
+
+export function completeHandPay(
+  state: SimState,
+  machineId: string,
+  tech: SlotTech,
+): boolean {
+  const idx = state.machines.findIndex((m) => m.id === machineId && m.state === 'JACKPOT_LOCKUP');
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  const payout = Math.max(0, Math.round(machine.pendingPayoutAmount ?? getCabinetModel(machine.modelId).jackpotThreshold));
+
+  if (state.cash < payout) {
+    state.machines[idx] = { ...machine, needsPayout: true, assignedTechId: null };
+    emitCabinetEvent(state, machine.pos.x, machine.pos.y, 'NEEDS PAYOUT', 'error');
+    return false;
+  }
+
+  state.cash -= payout;
+  const nextCoinIn = machine.totalCoinIn ?? 0;
+  const nextPayouts = (machine.totalPayouts ?? 0) + payout;
+  const nextActualWin = nextCoinIn - nextPayouts;
+  const updated: Machine = {
+    ...machine,
+    state: 'IDLE',
+    patronId: null,
+    assignedTechId: null,
+    pendingPayoutAmount: undefined,
+    needsPayout: false,
+    totalPayouts: nextPayouts,
+    totalRevenue: nextActualWin,
+    metrics: {
+      ...machine.metrics,
+      totalRevenue: nextActualWin,
+    },
+    mealLog: [...(machine.mealLog ?? [])],
+  };
+
+  if (machine.patronId !== null) {
+    const patron = state.patrons.find((p) => p.id === machine.patronId && p.state !== 'LEAVING');
+    if (patron) sendPatronLeaving(patron, state.grid);
+  }
+
+  appendMealEntry(updated, {
+    timestampSec: state.elapsedSec,
+    initials: getStaffInitials(tech),
+    role: tech.role,
+    authorRole: tech.role,
+    reason: 'HAND_PAY',
+    note: `${machine.id.toUpperCase()} Hand-pay $${payout.toLocaleString()}`,
+  });
+  state.machines[idx] = updated;
+  tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
+  if (tech.role === 'attendant') {
+    grantTipBoost(tech, state);
+  }
+  emitCabinetEvent(state, updated.pos.x, updated.pos.y, `PAID $${payout.toLocaleString()}`, 'repair');
+  return true;
+}

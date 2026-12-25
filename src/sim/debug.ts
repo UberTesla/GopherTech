@@ -1,4 +1,11 @@
-import type { FaultId, InspectorStatus, SimSpeed, SimState } from './types';
+import type { CabinetFacing, FaultId, InspectorStatus, SimSpeed, SimState } from './types';
+import {
+  PAR_HOLD_TUNING,
+  getCabinetModel,
+  getEffectiveParHoldPct,
+  rotateCabinet,
+  triggerJackpotLockup,
+} from './cabinets';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -23,6 +30,7 @@ export const DEBUG_CONFIG = {
 export type DebugPartsMode = 'refill' | 'empty' | 'add_cores';
 export type DebugGamingMode = 'arrive_now' | 'depart_now';
 export type DebugStaffAction = 'restore_stamina' | 'drain_stamina' | 'max_mastery' | 'reset_mastery';
+export type DebugVarianceMode = 'spins' | 'cold';
 
 export interface DebugSnapshot {
   readonly elapsedSec: number;
@@ -251,7 +259,7 @@ export function getDebugSnapshot(state: SimState): DebugSnapshot {
     if (m.diagnosticSession) activeDiagSessionCount += 1;
     if (m.state === 'IN_USE') inUse += 1;
     else if (m.state === 'IDLE') idle += 1;
-    else if (m.state === 'FAULTED' || m.state === 'AWAITING_PART' || m.state === 'AWAITING_INSPECTOR') faulted += 1;
+    else if (m.state === 'FAULTED' || m.state === 'AWAITING_PART' || m.state === 'AWAITING_INSPECTOR' || m.state === 'JACKPOT_LOCKUP') faulted += 1;
     else if (m.state === 'DIAGNOSING' || m.state === 'REPAIRING' || m.state === 'REBOOTING') working += 1;
     else if (m.state === 'OUT_OF_SERVICE' || m.state === 'PARTS_DONOR') oos += 1;
   }
@@ -267,4 +275,88 @@ export function getDebugSnapshot(state: SimState): DebugSnapshot {
     machineIds: state.machines.map((m) => m.id).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     stateCounts: { inUse, idle, faulted, working, oos },
   };
+}
+
+export function debugTriggerJackpot(state: SimState, machineId?: string): string | null {
+  const target = machineId !== undefined
+    ? state.machines.find((m) => m.id === machineId)
+    : state.machines.find((m) => !m.pendingInstall && !m.pendingRemoval);
+  if (!target) return null;
+  return triggerJackpotLockup(state, target.id) ? target.id : null;
+}
+
+export function debugSimulateVariance(
+  state: SimState,
+  mode: DebugVarianceMode,
+  machineId?: string,
+): string | null {
+  const idx = machineId !== undefined
+    ? state.machines.findIndex((m) => m.id === machineId)
+    : state.machines.findIndex((m) => !m.pendingInstall && !m.pendingRemoval);
+  if (idx === -1) return null;
+
+  const m = state.machines[idx];
+  const model = getCabinetModel(m.modelId);
+  const parHoldPct = getEffectiveParHoldPct(m);
+  const tenSpinsCoinIn = model.coinInPerSec * PAR_HOLD_TUNING.spinIntervalSec * 10;
+  const prevCoinIn = m.totalCoinIn ?? 0;
+  const prevPayouts = m.totalPayouts ?? 0;
+
+  let nextCoinIn = prevCoinIn;
+  let nextPayouts = prevPayouts;
+  if (mode === 'spins') {
+    nextCoinIn += tenSpinsCoinIn;
+    nextPayouts += tenSpinsCoinIn * (1 - parHoldPct / 100);
+  } else {
+    // Force -15% hold variance relative to Par on this cabinet
+    const addedCoinIn = Math.max(tenSpinsCoinIn, 500);
+    nextCoinIn += addedCoinIn;
+    const targetHoldPct = parHoldPct - 15;
+    nextPayouts = nextCoinIn * (1 - targetHoldPct / 100);
+  }
+
+  const nextActualWin = nextCoinIn - nextPayouts;
+  state.machines[idx] = {
+    ...m,
+    totalCoinIn: nextCoinIn,
+    totalPayouts: nextPayouts,
+    totalRevenue: nextActualWin,
+    metrics: {
+      ...m.metrics,
+      totalRevenue: nextActualWin,
+    },
+  };
+  return m.id;
+}
+
+export function debugToggleCoinTest(
+  state: SimState,
+  machineId?: string,
+): { id: string; needsCoinTest: boolean } | null {
+  const idx = machineId !== undefined
+    ? state.machines.findIndex((m) => m.id === machineId)
+    : state.machines.findIndex((m) => !m.pendingInstall && !m.pendingRemoval);
+  if (idx === -1) return null;
+
+  const m = state.machines[idx];
+  const nextFlag = !m.needsCoinTest;
+  state.machines[idx] = {
+    ...m,
+    needsCoinTest: nextFlag,
+    coinTestQueued: false,
+    coinTestReason: nextFlag ? 'SECURE_SETTING' : undefined,
+  };
+  return { id: m.id, needsCoinTest: nextFlag };
+}
+
+export function debugRotateCabinet(
+  state: SimState,
+  machineId?: string,
+): { id: string; facing: CabinetFacing } | null {
+  const target = machineId !== undefined
+    ? state.machines.find((m) => m.id === machineId)
+    : state.machines[0];
+  if (!target) return null;
+  const facing = rotateCabinet(state, target.id);
+  return facing !== null ? { id: target.id, facing } : null;
 }

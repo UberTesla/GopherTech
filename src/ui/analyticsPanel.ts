@@ -124,7 +124,7 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       sorted
         .map(
           (r) =>
-            `${r.id}:${r.state}:${r.uptimePct}:${Math.round(r.netProfit)}:${r.faultCount}:${r.missedSignOffs}:${r.rootCauseFlagged ? 1 : 0}:${r.isDonor ? 1 : 0}`,
+            `${r.id}:${r.themeName}:${r.state}:${r.uptimePct}:${Math.round(r.actualWin)}:${Math.round(r.theoWin)}:${r.variancePct.toFixed(1)}:${r.faultCount}:${r.missedSignOffs}:${r.rootCauseFlagged ? 1 : 0}:${r.isDonor ? 1 : 0}:${r.needsPayout ? 1 : 0}`,
         )
         .join(',');
     if (!force && signature === lastSignature) return;
@@ -145,10 +145,11 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       btn.addEventListener('click', () => callbacks.onFocusMachine(row.id));
 
       const top = createEl('div', 'hud-analytics-row-top');
-      const idEl = createEl('span', 'hud-analytics-id', row.id.toUpperCase());
+      const idEl = createEl('span', 'hud-analytics-id', row.themeName);
+      const unitEl = createEl('span', 'hud-analytics-unit', row.id.toUpperCase());
       const stateEl = createEl('span', 'hud-analytics-state', row.state.replaceAll('_', ' '));
       stateEl.dataset.state = row.state;
-      top.append(idEl, stateEl);
+      top.append(idEl, unitEl, stateEl);
 
       const badges = createEl('div', 'hud-analytics-badges');
       if (row.rootCauseFlagged) {
@@ -169,15 +170,21 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       if (badges.childElementCount > 0) top.append(badges);
 
       const metrics = createEl('div', 'hud-analytics-metrics');
-      const upSpan = createEl('span', 'hud-analytics-metric', `Uptime ${row.uptimePct}%`);
+      const upSpan = createEl('span', 'hud-analytics-metric', `Up ${row.uptimePct}%`);
       if (row.uptimePct < 70) upSpan.dataset.tone = 'neg';
       else if (row.uptimePct < 90) upSpan.dataset.tone = 'warn';
 
-      const netSpan = createEl('span', 'hud-analytics-metric', `Net ${formatMoney(row.netProfit)}`);
-      netSpan.dataset.tone = row.netProfit < 0 ? 'neg' : 'pos';
+      const actSpan = createEl('span', 'hud-analytics-metric', `Act ${formatMoney(row.actualWin)}`);
+      actSpan.dataset.tone = row.actualWin < 0 ? 'neg' : 'pos';
 
-      const faultSpan = createEl('span', 'hud-analytics-metric', `Faults ${row.faultCount}`);
-      metrics.append(upSpan, netSpan, faultSpan);
+      const theoSpan = createEl('span', 'hud-analytics-metric', `Theo ${formatMoney(row.theoWin)}`);
+
+      const varSign = row.variancePct >= 0 ? '+' : '';
+      const varSpan = createEl('span', 'hud-analytics-metric', `Var ${varSign}${row.variancePct.toFixed(1)}%`);
+      varSpan.dataset.tone = row.variancePct < -1 ? 'neg' : row.variancePct > 1 ? 'pos' : '';
+
+      const faultSpan = createEl('span', 'hud-analytics-metric', `F:${row.faultCount}`);
+      metrics.append(upSpan, actSpan, theoSpan, varSpan, faultSpan);
 
       btn.append(top, metrics);
       li.append(btn);

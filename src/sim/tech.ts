@@ -1,7 +1,8 @@
 import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './types';
+import { PAR_HOLD_TUNING, completeHandPay, findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
-import { claimNextCoinTestJob, claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
+import { claimNextCoinTestJob, claimNextFloorJob, claimNextHandPayJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
 import {
   MEAL_TUNING,
   appendMealEntry,
@@ -26,7 +27,7 @@ import {
 } from './priorities';
 import { PROMOTION_TUNING, getTechTier } from './progression';
 import { setMachineOos } from './overrides';
-import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
+import { findPath, manhattanDistance } from './pathfinding';
 import {
   PART_COSTS,
   TECH_TUNING,
@@ -205,7 +206,7 @@ export function claimNextTicket(
   const techTile = roundPos(tech.pos);
   for (const ticket of candidates) {
     const machine = machineById.get(ticket.machineId)!;
-    const adj = findNearestWalkableAdjacent(grid, techTile, machine.pos);
+    const adj = findCabinetInteractionTile(grid, techTile, machine);
     if (adj === null) continue;
 
     const path = findPath(grid, techTile, adj);
@@ -267,11 +268,15 @@ export function tickTech(
               break;
             }
           } else if (category === 'MALFUNCTIONS' || category === 'CUSTOMER_SERVICE') {
+            if (category === 'CUSTOMER_SERVICE' && claimNextHandPayJob(tech, state)) {
+              claimed = true;
+              break;
+            }
             if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category) !== null) {
               claimed = true;
               break;
             }
-            if (category === 'MALFUNCTIONS' && claimNextCoinTestJob(tech, state)) {
+            if (category === 'MALFUNCTIONS' && (claimNextHandPayJob(tech, state) || claimNextCoinTestJob(tech, state))) {
               claimed = true;
               break;
             }
@@ -304,17 +309,21 @@ export function tickTech(
             ? m.pendingInstall
             : job.kind === 'remove'
               ? m.pendingRemoval
-              : job.kind === 'coin_test'
-                ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
-                : m.state === 'PARTS_DONOR'),
+              : job.kind === 'hand_pay'
+                ? m.state === 'JACKPOT_LOCKUP' && !m.needsPayout
+                : job.kind === 'coin_test'
+                  ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
+                  : m.state === 'PARTS_DONOR'),
         );
         if (!machine) { resetTechToIdle(tech); return tech; }
         const baseSec =
-          job.kind === 'coin_test'
-            ? HR_COMPLIANCE_TUNING.coinTestDurationSec
-            : job.kind === 'remove'
-              ? TECH_TUNING.baseRemovalSec
-              : TECH_TUNING.baseInstallSec;
+          job.kind === 'hand_pay'
+            ? PAR_HOLD_TUNING.handPayDurationSec
+            : job.kind === 'coin_test'
+              ? HR_COMPLIANCE_TUNING.coinTestDurationSec
+              : job.kind === 'remove'
+                ? TECH_TUNING.baseRemovalSec
+                : TECH_TUNING.baseInstallSec;
         tech.state = 'REPAIRING';
         setTechActionTimer(tech, baseSec * (1 - clampStat(tech.speed) / 200));
         return tech;
@@ -512,7 +521,7 @@ export function tickTech(
         tech.carriedPart = part;
       }
 
-      const adj = findNearestWalkableAdjacent(state.grid, tech.pos, ctx.machine.pos);
+      const adj = findCabinetInteractionTile(state.grid, tech.pos, ctx.machine);
       if (adj !== null) {
         tech.path = findPath(state.grid, tech.pos, adj);
         tech.state = 'WALKING_TO_CABINET';
@@ -529,9 +538,11 @@ export function tickTech(
             ? m.pendingInstall
             : job.kind === 'remove'
               ? m.pendingRemoval
-              : job.kind === 'coin_test'
-                ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
-                : m.state === 'PARTS_DONOR'),
+              : job.kind === 'hand_pay'
+                ? m.state === 'JACKPOT_LOCKUP' && !m.needsPayout
+                : job.kind === 'coin_test'
+                  ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
+                  : m.state === 'PARTS_DONOR'),
         );
         if (!target) { resetTechToIdle(tech); return tech; }
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
@@ -539,6 +550,7 @@ export function tickTech(
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
         if (job.kind === 'install') completeMachineInstall(state, job.machineId);
         else if (job.kind === 'remove') completeMachineRemoval(state, job.machineId);
+        else if (job.kind === 'hand_pay') completeHandPay(state, job.machineId, tech);
         else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech);
         else restoreDonorMachine(state, job.machineId);
         resetTechToIdle(tech);

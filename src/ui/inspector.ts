@@ -1,4 +1,10 @@
 import './inspector.css';
+import {
+  PAR_HOLD_TUNING,
+  getCabinetDisplayName,
+  getCabinetHoldMetrics,
+  getCabinetModel,
+} from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { getRebootTime } from '../sim/faults';
@@ -38,6 +44,8 @@ export interface InspectorCallbacks {
   onDispatchTech: (techId: string, machineId: string) => void;
   onRunCoinTest?: (machineId: string) => void;
   onForceReopen?: (machineId: string) => void;
+  onRotate?: (machineId: string) => void;
+  onSetParHold?: (machineId: string, pct: number) => void;
   onClose: () => void;
 }
 
@@ -150,8 +158,9 @@ export function createCabinetInspector(
   const header = createEl('div', 'hud-inspector-header');
   const titleWrap = createEl('div', 'hud-inspector-title-wrap');
   const idEl = createEl('span', 'hud-inspector-id', '');
+  const metaEl = createEl('span', 'hud-inspector-meta', '');
   const stateBadge = createEl('span', 'hud-inspector-state', '');
-  titleWrap.append(idEl, stateBadge);
+  titleWrap.append(idEl, metaEl, stateBadge);
 
   const closeBtn = createEl('button', 'hud-inspector-close', '×');
   closeBtn.type = 'button';
@@ -248,6 +257,48 @@ export function createCabinetInspector(
   const rebootRing = createTimerRing({ size: 30, showText: true, tone: 'accent', ariaLabel: 'Cabinet reboot countdown' });
   const rebootNote = createEl('span', 'hud-reboot-note', 'Rebooting cabinet...');
   rebootBox.append(rebootRing.element, rebootNote);
+
+  // Jackpot lockup panel (shown only when JACKPOT_LOCKUP)
+  const jackpotBox = createEl('div', 'hud-inspector-jackpot');
+  jackpotBox.hidden = true;
+  const jackpotNote = createEl('p', 'hud-jackpot-note', '');
+  jackpotBox.append(jackpotNote);
+
+  // Par / Hold & Actual vs. Theo panel
+  let currentParPct = 8;
+  const holdBox = createEl('div', 'hud-inspector-hold');
+  const holdTop = createEl('div', 'hud-hold-top');
+  holdTop.append(createEl('span', 'hud-hold-lbl', 'Par / Hold %'));
+  const parControls = createEl('div', 'hud-par-controls');
+  const parDownBtn = createEl('button', 'hud-btn hud-par-btn', '−');
+  const parValEl = createEl('span', 'hud-par-val', '8.0%');
+  const parUpBtn = createEl('button', 'hud-btn hud-par-btn', '+');
+  parDownBtn.type = parUpBtn.type = 'button';
+  parDownBtn.setAttribute('aria-label', 'Decrease Par Hold percent');
+  parUpBtn.setAttribute('aria-label', 'Increase Par Hold percent');
+  parDownBtn.addEventListener('click', () => {
+    if (!currentMachineId || parDownBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onSetParHold?.(currentMachineId, currentParPct - PAR_HOLD_TUNING.stepPct);
+  });
+  parUpBtn.addEventListener('click', () => {
+    if (!currentMachineId || parUpBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onSetParHold?.(currentMachineId, currentParPct + PAR_HOLD_TUNING.stepPct);
+  });
+  parControls.append(parDownBtn, parValEl, parUpBtn);
+  holdTop.append(parControls);
+
+  const holdMetrics = createEl('div', 'hud-inspector-metrics');
+  const mkHoldCell = (lbl: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-metric-cell');
+    const val = createEl('span', 'hud-metric-val', '$0');
+    cell.append(createEl('span', 'hud-metric-lbl', lbl), val);
+    holdMetrics.append(cell);
+    return val;
+  };
+  const theoWinVal = mkHoldCell('Theo Win');
+  const actualWinVal = mkHoldCell('Actual Win');
+  const varPctVal = mkHoldCell('Variance');
+  holdBox.append(holdTop, holdMetrics);
 
   // Coin-test compliance gate panel
   const coinTestBox = createEl('div', 'hud-inspector-cointest');
@@ -361,6 +412,14 @@ export function createCabinetInspector(
     callbacks.onMove(currentMachineId);
   });
 
+  const rotateBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Rotate (S)');
+  rotateBtn.type = 'button';
+  rotateBtn.dataset.tooltip = 'Rotate cabinet front facing (Hotkey: R)';
+  rotateBtn.addEventListener('click', () => {
+    if (currentMachineId === null) return;
+    callbacks.onRotate?.(currentMachineId);
+  });
+
   const storeBtn = createEl('button', 'hud-btn hud-inspector-btn', 'To Storage');
   storeBtn.type = 'button';
   storeBtn.setAttribute('aria-disabled', 'true');
@@ -375,11 +434,13 @@ export function createCabinetInspector(
     onDispatchTech: callbacks.onDispatchTech,
   });
 
-  actions.append(priorityBtn, powerBtn, moveBtn, storeBtn, inspectorOos.tagOosBtn);
+  actions.append(priorityBtn, powerBtn, moveBtn, rotateBtn, storeBtn, inspectorOos.tagOosBtn);
   overviewPane.append(
     metricsStrip,
+    holdBox,
     repeatBadge,
     inspectorOos.oosElement,
+    jackpotBox,
     faultBox,
     diagnoseBtn,
     inspectorOos.dispatchElement,
@@ -409,6 +470,7 @@ export function createCabinetInspector(
       swapBox.hidden = true;
       donorBox.hidden = true;
       rebootBox.hidden = true;
+      jackpotBox.hidden = true;
       coinTestBox.hidden = true;
       inspectorOos.update(null, []);
       panel.hidden = true;
@@ -421,7 +483,33 @@ export function createCabinetInspector(
     currentMachineId = machine.id;
     panel.hidden = false;
 
-    idEl.textContent = machine.id.toUpperCase();
+    idEl.textContent = getCabinetDisplayName(machine);
+    const model = getCabinetModel(machine.modelId);
+    const facing = machine.facing ?? 'S';
+    metaEl.textContent = `${machine.id.toUpperCase()} · ${model.label} · ${facing}`;
+    rotateBtn.textContent = `Rotate (${facing})`;
+
+    const hold = getCabinetHoldMetrics(machine);
+    currentParPct = hold.parHoldPct;
+    parValEl.textContent = `${hold.parHoldPct.toFixed(1)}%`;
+    parDownBtn.setAttribute('aria-disabled', String(hold.parHoldPct <= PAR_HOLD_TUNING.minParHoldPct));
+    parUpBtn.setAttribute('aria-disabled', String(hold.parHoldPct >= PAR_HOLD_TUNING.maxParHoldPct));
+    const fmtUsd = (v: number): string => (v < 0 ? `-$${Math.abs(Math.round(v)).toLocaleString()}` : `$${Math.round(v).toLocaleString()}`);
+    theoWinVal.textContent = fmtUsd(hold.theoWin);
+    actualWinVal.textContent = fmtUsd(hold.actualWin);
+    actualWinVal.dataset.tone = hold.actualWin < 0 ? 'neg' : 'pos';
+    varPctVal.textContent = `${hold.variancePct >= 0 ? '+' : ''}${hold.variancePct.toFixed(1)}%`;
+    varPctVal.dataset.tone = hold.variancePct < -1 ? 'neg' : hold.variancePct > 1 ? 'pos' : '';
+
+    const isJackpot = machine.state === 'JACKPOT_LOCKUP';
+    jackpotBox.hidden = !isJackpot;
+    if (isJackpot) {
+      const amt = Math.round(machine.pendingPayoutAmount ?? model.jackpotThreshold);
+      jackpotBox.dataset.lowcash = String(Boolean(machine.needsPayout));
+      jackpotNote.textContent = machine.needsPayout
+        ? `NEEDS PAYOUT ($${amt.toLocaleString()}) — insufficient casino cash to complete hand-pay.`
+        : `JACKPOT LOCKUP ($${amt.toLocaleString()}) — awaiting Attendant/Tech hand-pay reset.`;
+    }
     stateBadge.textContent = machine.pendingRemoval
       ? 'REMOVAL QUEUED'
       : machine.pendingInstall

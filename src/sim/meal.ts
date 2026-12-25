@@ -1,4 +1,5 @@
-import type { FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
+import type { CabinetModelId, FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
+import { ensureMachineTask30Fields, getCabinetDisplayName, getCabinetHoldMetrics } from './cabinets';
 
 export const MEAL_TUNING = {
   maxLogEntries: 25,
@@ -37,12 +38,14 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
     typeof m.totalRevenue === 'number' &&
     typeof m.totalRepairCost === 'number' &&
     typeof m.faultCount === 'number';
-  if (hasLog && hasMetrics) return machine;
-  return {
-    ...machine,
-    mealLog: hasLog ? machine.mealLog : [],
-    metrics: hasMetrics ? m : createDefaultMetrics(machine.totalRevenue ?? 0),
-  };
+  const base = hasLog && hasMetrics
+    ? machine
+    : {
+        ...machine,
+        mealLog: hasLog ? machine.mealLog : [],
+        metrics: hasMetrics ? m : createDefaultMetrics(machine.totalRevenue ?? 0),
+      };
+  return ensureMachineTask30Fields(base);
 }
 
 export type MealInkClass = 'meal-ink-tech' | 'meal-ink-attendant' | 'meal-ink-gaming';
@@ -167,9 +170,19 @@ export function getRepairMealReason(faultId: FaultId, hasPart: boolean): string 
 
 export interface MachineAnalyticsRow {
   readonly id: string;
+  readonly themeName: string;
+  readonly modelId: CabinetModelId;
   readonly state: MachineState;
   readonly uptimePct: number;
   readonly netProfit: number;
+  readonly totalCoinIn: number;
+  readonly totalPayouts: number;
+  readonly parHoldPct: number;
+  readonly theoWin: number;
+  readonly actualWin: number;
+  readonly actualHoldPct: number;
+  readonly variancePct: number;
+  readonly needsPayout: boolean;
   readonly faultCount: number;
   readonly mealEntries: number;
   readonly missedSignOffs: number;
@@ -205,7 +218,9 @@ export function getMachineAnalyticsSnapshot(state: SimState): MachineAnalyticsSn
     const uptimePct = totalSec > 0 ? Math.max(0, Math.min(100, Math.round((uptimeSec / totalSec) * 100))) : 100;
     const totalRevenue = typeof metrics?.totalRevenue === 'number' ? metrics.totalRevenue : (machine.totalRevenue ?? 0);
     const totalRepairCost = typeof metrics?.totalRepairCost === 'number' ? metrics.totalRepairCost : 0;
-    const netProfit = totalRevenue - totalRepairCost;
+    const hold = getCabinetHoldMetrics(machine);
+    const actualWin = hold.totalCoinIn > 0 || hold.totalPayouts > 0 ? hold.actualWin : totalRevenue;
+    const netProfit = actualWin - totalRepairCost;
     const faultCount = typeof metrics?.faultCount === 'number' ? metrics.faultCount : 0;
     const missedSignOffs = mealLog.filter((e) => e.missedSignOff === true).length;
     const rootCauseFlagged = Boolean(metrics?.rootCauseFlagged);
@@ -218,9 +233,19 @@ export function getMachineAnalyticsSnapshot(state: SimState): MachineAnalyticsSn
 
     return {
       id: machine.id,
+      themeName: getCabinetDisplayName(machine),
+      modelId: machine.modelId ?? 'video',
       state: machine.state,
       uptimePct,
       netProfit,
+      totalCoinIn: hold.totalCoinIn,
+      totalPayouts: hold.totalPayouts,
+      parHoldPct: hold.parHoldPct,
+      theoWin: hold.theoWin,
+      actualWin,
+      actualHoldPct: hold.actualHoldPct,
+      variancePct: hold.variancePct,
+      needsPayout: Boolean(machine.needsPayout),
       faultCount,
       mealEntries: mealLog.length,
       missedSignOffs,

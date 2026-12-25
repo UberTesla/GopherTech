@@ -3,8 +3,9 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
-import type { GridPos } from './sim/types';
+import type { CabinetFacing, CabinetModelId, GridPos } from './sim/types';
 import {
+  CABINET_MODELS,
   assignTechToMachine,
   cancelTechOverride,
   clearDisciplineStep,
@@ -14,12 +15,16 @@ import {
   countPartsCages,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugRotateCabinet,
   debugSetGamingInspector,
   debugSetPartsStock,
   debugSetReputation,
+  debugSimulateVariance,
   debugStaffAction,
   debugTimeWarp,
+  debugToggleCoinTest,
   debugTriggerFault,
+  debugTriggerJackpot,
   debugTriggerStumped,
   deployStoredMachine,
   findFirstPartsCage,
@@ -41,10 +46,12 @@ import {
   recycleBrokenPart,
   reinstateStaff,
   restoreDonorMachine,
+  rotateCabinet,
   runCoinTest,
   runDiagnosticAction,
   scheduleInspector,
   setAutoRestockEnabled,
+  setCabinetParHold,
   setMachineOos,
   setPartParLevel,
   setSpeed,
@@ -79,6 +86,8 @@ initAudioUnlock();
 export const gameScene = new GameScene();
 
 let placementMode: PlacementMode = null;
+let placementModelId: CabinetModelId = 'video';
+let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
 
@@ -108,6 +117,33 @@ export const hud = initHud({
     if (mode !== 'move_machine') movingMachineId = null;
     if (mode !== 'move_cage') movingCagePos = null;
     gameScene.setPlacementActive(mode !== null);
+  },
+  onPlacementModelChange: (modelId) => {
+    placementModelId = modelId;
+  },
+  onPlacementFacingChange: (facing) => {
+    placementFacing = facing;
+  },
+  onRotateCabinet: (machineId) => {
+    const next = rotateCabinet(gameScene.getSimState(), machineId);
+    if (next !== null) {
+      gameScene.notifyHud();
+      hud.announce(`Rotated ${machineId.toUpperCase()} to face ${next}`);
+    }
+  },
+  onRotateSelectedCabinet: () => {
+    const id = gameScene.getSelectedMachineId();
+    if (!id) return;
+    const next = rotateCabinet(gameScene.getSimState(), id);
+    if (next !== null) {
+      gameScene.notifyHud();
+      hud.announce(`Rotated ${id.toUpperCase()} to face ${next}`);
+    }
+  },
+  onSetParHold: (machineId, pct) => {
+    const ok = setCabinetParHold(gameScene.getSimState(), machineId, pct);
+    if (ok) gameScene.notifyHud();
+    return ok;
   },
   onHireTech: (name, role) => {
     const hired = hireTech(gameScene.getSimState(), name, role);
@@ -355,6 +391,41 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Staff: ${action}`);
     },
+    onTriggerJackpot: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const id = debugTriggerJackpot(gameScene.getSimState(), targetId);
+      if (id) {
+        gameScene.focusMachine(id);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Hand-pay jackpot lockup on ${id.toUpperCase()}`);
+      }
+      return id;
+    },
+    onSimulateVariance: (mode, machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const id = debugSimulateVariance(gameScene.getSimState(), mode, targetId);
+      if (id) {
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] ${mode === 'cold' ? 'Forced -15% variance' : '+10 spins'} on ${id.toUpperCase()}`);
+      }
+      return id;
+    },
+    onToggleCoinTest: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const res = debugToggleCoinTest(gameScene.getSimState(), targetId);
+      if (res) {
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] ${res.id.toUpperCase()} coin test: ${res.needsCoinTest ? 'REQUIRED' : 'CLEARED'}`);
+      }
+    },
+    onRotateCabinet: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const res = debugRotateCabinet(gameScene.getSimState(), targetId);
+      if (res) {
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Rotated ${res.id.toUpperCase()} -> ${res.facing}`);
+      }
+    },
   },
 });
 
@@ -428,7 +499,7 @@ gameScene.setTileClickHandler((pos) => {
 
   if (placementMode === 'move_machine' && movingMachineId !== null) {
     const id = movingMachineId;
-    if (moveMachine(state, id, pos.x, pos.y)) {
+    if (moveMachine(state, id, pos.x, pos.y, placementFacing)) {
       clearActivePlacement();
       gameScene.notifyHud();
       hud.announce(`Queued move & install for ${id.toUpperCase()}`);
@@ -444,7 +515,7 @@ gameScene.setTileClickHandler((pos) => {
       clearActivePlacement();
       return;
     }
-    if (deployStoredMachine(state, stored.id, pos.x, pos.y)) {
+    if (deployStoredMachine(state, stored.id, pos.x, pos.y, placementFacing)) {
       gameScene.notifyHud();
       hud.announce(`Queued install for ${stored.id.toUpperCase()}`);
       if (state.storedMachines.length === 0) clearActivePlacement();
@@ -455,9 +526,11 @@ gameScene.setTileClickHandler((pos) => {
   }
 
   if (placementMode === 'cabinet' || placementMode === 'parts_cage') {
-    if (placeTile(state, pos.x, pos.y, placementMode)) {
+    if (placeTile(state, pos.x, pos.y, placementMode, placementMode === 'cabinet' ? { facing: placementFacing, modelId: placementModelId } : undefined)) {
       gameScene.notifyHud();
-      if (placementMode === 'cabinet') hud.announce('Queued new cabinet install');
+      if (placementMode === 'cabinet') {
+        hud.announce(`Queued ${CABINET_MODELS[placementModelId].label} install (Facing ${placementFacing})`);
+      }
     } else {
       hud.announce('Cannot place there (occupied or insufficient cash)');
     }

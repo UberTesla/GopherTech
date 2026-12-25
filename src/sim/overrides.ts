@@ -1,8 +1,9 @@
 import type { Machine, OosReason, PartType, SimState, SlotTech, Ticket } from './types';
+import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
-import { findNearestWalkableAdjacent, findPath } from './pathfinding';
+import { findPath } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { TECH_TUNING, roundPos } from './techHelpers';
 
@@ -247,7 +248,7 @@ export function assignTechToMachine(state: SimState, techId: string, machineId: 
   }
 
   const techTile = roundPos(tech.pos);
-  const adj = findNearestWalkableAdjacent(state.grid, techTile, machine.pos);
+  const adj = findCabinetInteractionTile(state.grid, techTile, machine);
   if (adj === null) return false;
   const path = findPath(state.grid, techTile, adj);
   if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) return false;

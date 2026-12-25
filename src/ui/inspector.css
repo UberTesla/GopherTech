@@ -26,14 +26,22 @@
 .hud-inspector-title-wrap {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-inline-size: 0;
+  flex-wrap: wrap;
 }
 
 .hud-inspector-id {
-  font-size: 0.95rem;
+  font-size: 0.9rem;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
+}
+
+.hud-inspector-meta {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--hud-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .hud-inspector-state {
@@ -68,6 +76,80 @@
 .hud-inspector-state[data-state='REBOOTING'] {
   border-color: var(--hud-accent);
   color: var(--hud-accent);
+}
+
+.hud-inspector-state[data-state='JACKPOT_LOCKUP'] {
+  border-color: #fbbf24;
+  background: #78350f;
+  color: #fef08a;
+}
+
+.hud-inspector-jackpot {
+  padding: 6px 9px;
+  border: 1px solid #fbbf24;
+  border-radius: 8px;
+  background: rgba(120, 53, 15, 0.55);
+}
+
+.hud-inspector-jackpot[data-lowcash='true'] {
+  border-color: var(--hud-danger);
+  background: rgba(127, 29, 29, 0.65);
+}
+
+.hud-jackpot-note {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #fef08a;
+}
+
+.hud-inspector-hold {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-hold-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-hold-lbl {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-par-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-par-btn {
+  min-inline-size: 1.55rem;
+  min-block-size: 1.45rem;
+  padding: 0 4px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.hud-par-val {
+  min-inline-size: 2.8rem;
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fde68a;
 }
 
 .hud-inspector-state[data-state='AWAITING_INSPECTOR'] {

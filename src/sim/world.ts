@@ -1,4 +1,5 @@
-import type { DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import { CABINET_MODELS, pickThemeName } from './cabinets';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
@@ -88,14 +89,39 @@ export {
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
 export {
+  CABINET_FACINGS,
+  CABINET_MODELS,
+  CABINET_MODEL_IDS,
+  FACING_OFFSETS,
+  PAR_HOLD_TUNING,
+  clampParHoldPct,
+  completeHandPay,
+  ensureMachineTask30Fields,
+  findCabinetInteractionTile,
+  getCabinetDisplayName,
+  getCabinetFrontTile,
+  getCabinetHoldMetrics,
+  getCabinetModel,
+  pickThemeName,
+  rotateCabinet,
+  rotateFacing,
+  setCabinetParHold,
+  triggerJackpotLockup,
+} from './cabinets';
+export type { CabinetHoldMetrics, CabinetModelDef } from './cabinets';
+export {
   DEBUG_CONFIG,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugRotateCabinet,
   debugSetGamingInspector,
   debugSetPartsStock,
   debugSetReputation,
+  debugSimulateVariance,
   debugStaffAction,
+  debugToggleCoinTest,
   debugTriggerFault,
+  debugTriggerJackpot,
   debugTriggerStumped,
   getDebugSnapshot,
 } from './debug';
@@ -104,6 +130,7 @@ export type {
   DebugPartsMode,
   DebugSnapshot,
   DebugStaffAction,
+  DebugVarianceMode,
 } from './debug';
 export {
   assignTechToMachine,
@@ -195,30 +222,50 @@ export function tickWorld(
       result.machine.metrics = { ...result.machine.metrics, uptimeSec: result.machine.metrics.uptimeSec + dtSec };
     } else if (
       ms === 'FAULTED' || ms === 'DIAGNOSING' || ms === 'REPAIRING' ||
-      ms === 'AWAITING_PART' || ms === 'AWAITING_INSPECTOR' || ms === 'PARTS_DONOR' || ms === 'OUT_OF_SERVICE'
+      ms === 'AWAITING_PART' || ms === 'AWAITING_INSPECTOR' || ms === 'JACKPOT_LOCKUP' ||
+      ms === 'PARTS_DONOR' || ms === 'OUT_OF_SERVICE'
     ) {
       result.machine.metrics = { ...result.machine.metrics, downtimeSec: result.machine.metrics.downtimeSec + dtSec };
     }
+    if (result.machine.state === 'JACKPOT_LOCKUP') {
+      result.machine.needsPayout = state.cash < (result.machine.pendingPayoutAmount ?? 0);
+    }
     state.machines[i] = result.machine;
-    if (result.revenueEarned > 0) {
+    if (result.winPopupAmount && result.winPopupAmount > 0) {
+      pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${result.winPopupAmount.toLocaleString()}!`, 'cash');
+    }
+    if (result.jackpotHitAmount && result.jackpotHitAmount > 0) {
+      const lowCash = state.cash < result.jackpotHitAmount;
+      result.machine.needsPayout = lowCash;
+      pushEvent(
+        state,
+        result.machine.pos.x,
+        result.machine.pos.y,
+        `+$${result.jackpotHitAmount.toLocaleString()}!`,
+        lowCash ? 'warn' : 'cash',
+      );
+    }
+    if (result.revenueEarned !== 0) {
       state.cash += result.revenueEarned;
-      const acc = (counters.cashAccByMachine.get(result.machine.id) ?? 0) + result.revenueEarned;
-      if (acc >= WORLD_TUNING.cashPopupThreshold) {
-        const remaining = acc % WORLD_TUNING.cashPopupThreshold;
-        counters.cashAccByMachine.set(result.machine.id, remaining);
-        pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${WORLD_TUNING.cashPopupThreshold}`, 'cash');
-        for (const tech of state.techs) {
-          if (
-            tech.role === 'attendant' &&
-            (tech.tipBoostTimer ?? 0) <= 0 &&
-            manhattanDistance(tech.pos, result.machine.pos) <= TECH_TUNING.tipRadarRangeTiles &&
-            rng() < WORLD_TUNING.tipRadarChanceOnPayout
-          ) {
-            grantTipBoost(tech, state);
+      if (result.revenueEarned > 0) {
+        const acc = (counters.cashAccByMachine.get(result.machine.id) ?? 0) + result.revenueEarned;
+        if (acc >= WORLD_TUNING.cashPopupThreshold) {
+          const remaining = acc % WORLD_TUNING.cashPopupThreshold;
+          counters.cashAccByMachine.set(result.machine.id, remaining);
+          pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${WORLD_TUNING.cashPopupThreshold}`, 'cash');
+          for (const tech of state.techs) {
+            if (
+              tech.role === 'attendant' &&
+              (tech.tipBoostTimer ?? 0) <= 0 &&
+              manhattanDistance(tech.pos, result.machine.pos) <= TECH_TUNING.tipRadarRangeTiles &&
+              rng() < WORLD_TUNING.tipRadarChanceOnPayout
+            ) {
+              grantTipBoost(tech, state);
+            }
           }
+        } else {
+          counters.cashAccByMachine.set(result.machine.id, acc);
         }
-      } else {
-        counters.cashAccByMachine.set(result.machine.id, acc);
       }
     }
 
@@ -309,6 +356,7 @@ export function placeTile(
   x: number,
   y: number,
   type: PlaceableTileType,
+  options?: { facing?: CabinetFacing; modelId?: CabinetModelId },
 ): boolean {
   if (!Number.isInteger(x) || !Number.isInteger(y) || !isInBounds(state.grid, { x, y })) {
     return false;
@@ -326,7 +374,8 @@ export function placeTile(
     if (hasTechHere) return false;
   }
 
-  const cost = BUILD_COSTS[type];
+  const modelId: CabinetModelId = options?.modelId ?? 'video';
+  const cost = type === 'cabinet' ? CABINET_MODELS[modelId].cost : BUILD_COSTS[type];
   if (state.cash < cost) {
     return false;
   }
@@ -336,7 +385,11 @@ export function placeTile(
     const counters = getCounters(state);
     counters.machine += 1;
     const machine = {
-      ...createMachine(`cab-${counters.machine}`, x, y),
+      ...createMachine(`cab-${counters.machine}`, x, y, {
+        facing: options?.facing ?? 'S',
+        modelId,
+        themeName: pickThemeName(modelId, counters.machine - 1),
+      }),
       state: 'POWERED_OFF' as const,
       pendingInstall: true,
       coinTestReason: 'INSTALL' as const,
@@ -524,6 +577,7 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       machine.state === 'AWAITING_PART' ||
       machine.state === 'AWAITING_INSPECTOR' ||
       machine.state === 'REPAIRING' ||
+      machine.state === 'JACKPOT_LOCKUP' ||
       (machine.state === 'OUT_OF_SERVICE' && machine.activeFaultId !== null)
     ) {
       faultedMachines += 1;

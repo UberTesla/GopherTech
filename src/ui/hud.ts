@@ -3,8 +3,8 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
-import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
+import type { CabinetFacing, CabinetModelId, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
+import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
 import { createControlStrip } from './controlStrip';
@@ -35,6 +35,11 @@ export type PlacementMode =
 export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onPlacementModeChange: (mode: PlacementMode) => void;
+  onPlacementModelChange?: (modelId: CabinetModelId) => void;
+  onPlacementFacingChange?: (facing: CabinetFacing) => void;
+  onRotateCabinet?: (machineId: string) => void;
+  onRotateSelectedCabinet?: () => void;
+  onSetParHold?: (machineId: string, pct: number) => boolean;
   onHireTech: (name: string, role: StaffRole) => boolean;
   onFireTech?: (techId: string) => boolean;
   onSendToRest?: (techId: string) => boolean;
@@ -117,7 +122,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.8.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.9.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -146,6 +151,8 @@ function createStatItem(
 
 export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = document.body): HudController {
   let currentPlacementMode: PlacementMode = null;
+  let currentPlacementModel: CabinetModelId = 'video';
+  let currentPlacementFacing: CabinetFacing = 'S';
   let storedCount = 0;
   let storedCageCount = 0;
   let hireCounter = 0;
@@ -289,15 +296,26 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   // Drawer 1: Build
   const buildDrawer = drawers.createDrawer('hud-drawer-build', 'Build');
   const buildGrid = createEl('div', 'hud-drawer-grid');
-  const cabinetBtn = createEl('button', 'hud-btn hud-drawer-btn', `Cabinet (${currencyFmt.format(BUILD_COSTS.cabinet)})`);
+  const pennyBtn = createEl('button', 'hud-btn hud-drawer-btn', `Penny (${currencyFmt.format(CABINET_MODELS.penny.cost)})`);
+  const cabinetBtn = createEl('button', 'hud-btn hud-drawer-btn', `Video (${currencyFmt.format(CABINET_MODELS.video.cost)})`);
+  const highLimitBtn = createEl('button', 'hud-btn hud-drawer-btn', `High Limit (${currencyFmt.format(CABINET_MODELS.high_limit.cost)})`);
   const partsBtn = createEl('button', 'hud-btn hud-drawer-btn', `Parts Cage (${currencyFmt.format(BUILD_COSTS.parts_cage)})`);
   const storageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Storage (0)');
   const placeCageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Place Cage (0)');
   const cancelPlaceBtn = createEl('button', 'hud-btn hud-drawer-btn', 'Cancel Placement');
-  cabinetBtn.type = partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
+  pennyBtn.type = cabinetBtn.type = highLimitBtn.type = partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
   placeCageBtn.hidden = true;
   cancelPlaceBtn.hidden = true;
-  const togglePlacement = (target: 'cabinet' | 'parts_cage' | 'deploy_stored' | 'place_stored_cage'): void => {
+  const toggleCabinetModel = (modelId: CabinetModelId): void => {
+    const isSame = currentPlacementMode === 'cabinet' && currentPlacementModel === modelId;
+    currentPlacementModel = modelId;
+    callbacks.onPlacementModelChange?.(modelId);
+    const next: PlacementMode = isSame ? null : 'cabinet';
+    setPlacementMode(next);
+    callbacks.onPlacementModeChange(next);
+    if (next !== null) buildDrawer.close();
+  };
+  const togglePlacement = (target: 'parts_cage' | 'deploy_stored' | 'place_stored_cage'): void => {
     if (target === 'deploy_stored' && storedCount === 0) { announce('No cabinets in storage'); return; }
     if (target === 'place_stored_cage' && storedCageCount === 0) { announce('No cages in backroom'); return; }
     const next: PlacementMode = currentPlacementMode === target ? null : target;
@@ -305,12 +323,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     callbacks.onPlacementModeChange(next);
     if (next !== null) buildDrawer.close();
   };
-  cabinetBtn.addEventListener('click', () => togglePlacement('cabinet'));
+  pennyBtn.addEventListener('click', () => toggleCabinetModel('penny'));
+  cabinetBtn.addEventListener('click', () => toggleCabinetModel('video'));
+  highLimitBtn.addEventListener('click', () => toggleCabinetModel('high_limit'));
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
   storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
   placeCageBtn.addEventListener('click', () => togglePlacement('place_stored_cage'));
   cancelPlaceBtn.addEventListener('click', () => cancelPlacement());
-  buildGrid.append(cabinetBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
+  buildGrid.append(pennyBtn, cabinetBtn, highLimitBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
   buildDrawer.body.append(buildGrid);
 
   // Drawer 2: Staff
@@ -359,12 +379,28 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   statusEl.setAttribute('role', 'status');
   statusEl.hidden = true;
   const statusTextEl = createEl('span', 'hud-status-text');
+  const statusRotateBtn = createEl('button', 'hud-btn hud-status-rotate', `↻ Rotate (${currentPlacementFacing})`);
+  statusRotateBtn.type = 'button';
+  statusRotateBtn.hidden = true;
+  statusRotateBtn.dataset.tooltip = 'Rotate cabinet front facing (Hotkey: R)';
   const statusCancelBtn = createEl('button', 'hud-btn hud-status-cancel', '✕ Cancel');
   statusCancelBtn.type = 'button';
   statusCancelBtn.hidden = true;
   statusCancelBtn.dataset.tooltip = 'Cancel build or move (Esc / Right-click)';
   statusCancelBtn.setAttribute('aria-label', 'Cancel build or move');
-  statusEl.append(statusTextEl, statusCancelBtn);
+  statusEl.append(statusTextEl, statusRotateBtn, statusCancelBtn);
+
+  const rotatePlacementFacing = (): void => {
+    currentPlacementFacing = rotateFacing(currentPlacementFacing);
+    callbacks.onPlacementFacingChange?.(currentPlacementFacing);
+    statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
+    if (currentPlacementMode === 'cabinet') {
+      announce(`Placing ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
+    } else if (currentPlacementMode === 'deploy_stored' || currentPlacementMode === 'move_machine') {
+      announce(`Tap an empty tile to place cabinet (Facing ${currentPlacementFacing})`);
+    }
+  };
+  statusRotateBtn.addEventListener('click', rotatePlacementFacing);
 
   const cancelPlacement = (): void => {
     if (currentPlacementMode === null) return;
@@ -375,9 +411,23 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   statusCancelBtn.addEventListener('click', cancelPlacement);
 
   const handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && currentPlacementMode !== null && !document.querySelector('dialog[open]')) {
+    if (document.querySelector('dialog[open]')) return;
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (event.key === 'Escape' && currentPlacementMode !== null) {
       event.preventDefault();
       cancelPlacement();
+    } else if ((event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (
+        currentPlacementMode === 'cabinet' ||
+        currentPlacementMode === 'deploy_stored' ||
+        currentPlacementMode === 'move_machine'
+      ) {
+        event.preventDefault();
+        rotatePlacementFacing();
+      } else {
+        callbacks.onRotateSelectedCabinet?.();
+      }
     }
   };
   window.addEventListener('keydown', handleKeyDown);
@@ -395,6 +445,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
     onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Queued coin test on ${id.toUpperCase()}` : 'Coin test already queued or unavailable'),
     onForceReopen: (id) => announce(callbacks.onForceReopen?.(id) ? `Gaming violation! ${id.toUpperCase()} reopened without coin test` : 'Cannot reopen right now'),
+    onRotate: (id) => callbacks.onRotateCabinet?.(id),
+    onSetParHold: (id, pct) => {
+      if (callbacks.onSetParHold?.(id, pct)) {
+        announce(`Updated Par/Hold on ${id.toUpperCase()} — Coin Test required`);
+      }
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -452,19 +508,24 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   function setPlacementMode(mode: PlacementMode, message?: string): void {
     currentPlacementMode = mode;
-    cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet'));
+    pennyBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'penny'));
+    cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'video'));
+    highLimitBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'high_limit'));
     partsBtn.setAttribute('aria-pressed', String(mode === 'parts_cage'));
     storageBtn.setAttribute('aria-pressed', String(mode === 'deploy_stored'));
     placeCageBtn.setAttribute('aria-pressed', String(mode === 'place_stored_cage'));
     cancelPlaceBtn.hidden = mode === null;
     statusEl.dataset.placement = String(mode !== null);
     statusCancelBtn.hidden = mode === null;
+    const isCabinetMode = mode === 'cabinet' || mode === 'deploy_stored' || mode === 'move_machine';
+    statusRotateBtn.hidden = !isCabinetMode;
+    statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
     if (message) announce(message);
-    else if (mode === 'cabinet') announce('Tap an empty floor tile to place a cabinet');
+    else if (mode === 'cabinet') announce(`Tap an empty tile to place ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
     else if (mode === 'parts_cage') announce('Tap an empty floor tile to place a parts cage');
-    else if (mode === 'deploy_stored') announce('Tap an empty floor tile to deploy from storage');
+    else if (mode === 'deploy_stored') announce(`Tap an empty tile to deploy cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
-    else if (mode === 'move_machine') announce('Tap an empty floor tile to move cabinet');
+    else if (mode === 'move_machine') announce(`Tap an empty tile to move cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
     else {
       if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }

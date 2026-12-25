@@ -121,14 +121,24 @@ export function createDefaultWorld(): SimState {
     grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'parts_cage', walkable: false, entityId: null };
   }
 
-  // 8 starter cabinets in two banks with clear walking aisles
-  const cabinetCoords: readonly GridPos[] = [
-    { x: 4, y: 5 }, { x: 5, y: 5 }, { x: 6, y: 5 }, { x: 7, y: 5 },
-    { x: 4, y: 8 }, { x: 5, y: 8 }, { x: 6, y: 8 }, { x: 7, y: 8 },
+  // 8 starter cabinets in two back-to-back facing banks with mixed varieties
+  const starterSpecs: readonly { x: number; y: number; facing: 'N' | 'S'; modelId: 'penny' | 'video' | 'high_limit'; themeName: string }[] = [
+    { x: 4, y: 5, facing: 'N', modelId: 'penny', themeName: 'Lucky 7s' },
+    { x: 5, y: 5, facing: 'N', modelId: 'penny', themeName: 'Triple Cherry' },
+    { x: 6, y: 5, facing: 'N', modelId: 'video', themeName: "Pharaoh's Fortune" },
+    { x: 7, y: 5, facing: 'N', modelId: 'video', themeName: 'Neon Nights' },
+    { x: 4, y: 8, facing: 'S', modelId: 'penny', themeName: 'Bell Ringer' },
+    { x: 5, y: 8, facing: 'S', modelId: 'video', themeName: "Dragon's Pearl" },
+    { x: 6, y: 8, facing: 'S', modelId: 'high_limit', themeName: 'Diamond Reserve' },
+    { x: 7, y: 8, facing: 'S', modelId: 'high_limit', themeName: 'Royal Crown' },
   ];
-  const machines: Machine[] = cabinetCoords.map((pos, index) => {
-    const machine = createMachine(`cab-${index + 1}`, pos.x, pos.y);
-    grid.tiles[pos.y][pos.x] = { x: pos.x, y: pos.y, type: 'cabinet', walkable: false, entityId: machine.id };
+  const machines: Machine[] = starterSpecs.map((spec, index) => {
+    const machine = createMachine(`cab-${index + 1}`, spec.x, spec.y, {
+      facing: spec.facing,
+      modelId: spec.modelId,
+      themeName: spec.themeName,
+    });
+    grid.tiles[spec.y][spec.x] = { x: spec.x, y: spec.y, type: 'cabinet', walkable: false, entityId: machine.id };
     return machine;
   });
 

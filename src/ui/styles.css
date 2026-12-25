@@ -430,6 +430,18 @@ body {
   padding: 4px 6px 4px 12px;
 }
 
+.hud-status-rotate {
+  min-inline-size: auto;
+  min-block-size: 1.75rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
 .hud-status-cancel {
   min-inline-size: auto;
   min-block-size: 1.75rem;
@@ -501,6 +513,7 @@ body {
     padding: 8px 12px;
   }
 
+  .hud-status-rotate,
   .hud-status-cancel {
     min-block-size: 2.15rem;
     padding: 5px 12px;
@@ -629,6 +642,7 @@ body {
   .hud-board-chip,
   .hud-version-pill,
   .hud-status,
+  .hud-status-rotate,
   .hud-status-cancel,
   .hud-btn {
     background: Canvas;

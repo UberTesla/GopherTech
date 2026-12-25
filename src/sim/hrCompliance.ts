@@ -1,8 +1,9 @@
 import type { DisciplineLevel, SimState, SlotTech } from './types';
+import { findCabinetInteractionTile } from './cabinets';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
-import { findNearestWalkableAdjacent, findPath } from './pathfinding';
+import { findPath } from './pathfinding';
 import { getTechTier } from './progression';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
@@ -175,7 +176,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
     const tech = state.techs.find((t) => t.id === techId && !t.suspended && t.role !== 'attendant');
     if (tech) {
       const techTile = roundPos(tech.pos);
-      const adj = findNearestWalkableAdjacent(state.grid, techTile, updated.pos);
+      const adj = findCabinetInteractionTile(state.grid, techTile, updated);
       if (adj !== null) {
         const path = findPath(state.grid, techTile, adj);
         if (path.length > 0 || (techTile.x === adj.x && techTile.y === adj.y)) {
@@ -213,6 +214,7 @@ export function completeCoinTest(state: SimState, machineId: string, tech: SlotT
     needsCoinTest: false,
     coinTestQueued: false,
     coinTestReason: undefined,
+    parChangeNote: undefined,
     oosReason: undefined,
     assignedTechId: null,
     state:
@@ -222,13 +224,16 @@ export function completeCoinTest(state: SimState, machineId: string, tech: SlotT
     mealLog: [...(machine.mealLog ?? [])],
   };
 
+  const mealNote = machine.parChangeNote
+    ? `${machine.parChangeNote} / COIN TEST OK`
+    : `COIN TEST OK (${machine.coinTestReason ?? 'COMPLIANCE'})`;
   appendMealEntry(nextMachine, {
     timestampSec: state.elapsedSec,
     initials: getMealInitialsForTech(state, tech),
     role: tech.role === 'attendant' ? 'green_tech' : tech.role,
     authorRole: 'green_tech',
     reason: 'COIN_TEST_OK',
-    note: `COIN TEST OK (${machine.coinTestReason ?? 'COMPLIANCE'})`,
+    note: mealNote,
   });
 
   if (getPairedMentor(state, tech) && (tech.shadowRequiredRemaining ?? 0) > 0) {

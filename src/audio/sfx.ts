@@ -83,7 +83,26 @@ export function setSfxMuted(muted: boolean): void {
   }
 }
 
-export function playEventSfx(kind: SimEventKind, _text?: string): void {
+function playNoteSequence(
+  ctx: AudioContext,
+  notes: readonly { freq: number; delay: number; dur: number; gain: number; type: OscillatorType }[],
+): void {
+  const base = ctx.currentTime;
+  for (const n of notes) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = n.type;
+    osc.frequency.setValueAtTime(n.freq, base + n.delay);
+    gain.gain.setValueAtTime(n.gain, base + n.delay);
+    gain.gain.exponentialRampToValueAtTime(0.0001, base + n.delay + n.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(base + n.delay);
+    osc.stop(base + n.delay + n.dur + 0.01);
+  }
+}
+
+export function playEventSfx(kind: SimEventKind, text?: string): void {
   if (sfxMuted) return;
   const ctx = ensureAudioContext();
   if (!ctx) return;
@@ -95,6 +114,26 @@ export function playEventSfx(kind: SimEventKind, _text?: string): void {
   }
 
   try {
+    if (kind === 'cash' && text && /^\+\$[\d,]+!$/.test(text)) {
+      const amount = Number(text.replace(/[^0-9]/g, ''));
+      if (amount >= 1200) {
+        playNoteSequence(ctx, [
+          { freq: 523.25, delay: 0, dur: 0.14, gain: 0.06, type: 'triangle' },
+          { freq: 659.25, delay: 0.09, dur: 0.14, gain: 0.06, type: 'triangle' },
+          { freq: 783.99, delay: 0.18, dur: 0.14, gain: 0.065, type: 'triangle' },
+          { freq: 1046.5, delay: 0.27, dur: 0.3, gain: 0.075, type: 'sine' },
+        ]);
+        return;
+      }
+      if (amount >= 50) {
+        playNoteSequence(ctx, [
+          { freq: 783.99, delay: 0, dur: 0.09, gain: 0.05, type: 'triangle' },
+          { freq: 1174.66, delay: 0.07, dur: 0.14, gain: 0.055, type: 'triangle' },
+        ]);
+        return;
+      }
+    }
+
     const spec = EVENT_TONES[kind];
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();

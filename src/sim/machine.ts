@@ -1,4 +1,5 @@
-import type { FaultDef, FaultId, Machine, MachineState } from './types';
+import type { CabinetFacing, CabinetModelId, FaultDef, FaultId, Machine, MachineState } from './types';
+import { PAR_HOLD_TUNING, getCabinetModel, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
 import { MEAL_TUNING, createDefaultMetrics } from './meal';
 
@@ -17,6 +18,10 @@ export const MACHINE_TUNING = {
 export interface MachineTickResult {
   machine: Machine;
   revenueEarned: number;
+  coinInEarned?: number;
+  payoutDeducted?: number;
+  winPopupAmount?: number;
+  jackpotHitAmount?: number;
   faultTriggered: FaultDef | null;
   patronAbandoned: boolean;
   rebootCompleted: boolean;
@@ -40,7 +45,22 @@ function assertNonEmptyId(value: string, label: string, machineId: string): void
   }
 }
 
-export function createMachine(id: string, x: number, y: number): Machine {
+export interface CreateMachineOptions {
+  facing?: CabinetFacing;
+  modelId?: CabinetModelId;
+  themeName?: string;
+}
+
+export function createMachine(
+  id: string,
+  x: number,
+  y: number,
+  opts: CreateMachineOptions = {},
+): Machine {
+  const modelId: CabinetModelId = opts.modelId ?? 'video';
+  const model = getCabinetModel(modelId);
+  const numMatch = /\d+/.exec(id);
+  const idx = numMatch ? Math.max(0, Number(numMatch[0]) - 1) : 0;
   return {
     id,
     pos: { x, y },
@@ -53,6 +73,13 @@ export function createMachine(id: string, x: number, y: number): Machine {
     frustrationSec: 0,
     rebootRemainingSec: 0,
     totalRevenue: 0,
+    facing: opts.facing ?? 'S',
+    modelId,
+    themeName: opts.themeName ?? pickThemeName(modelId, idx),
+    parHoldPct: model.defaultParHoldPct,
+    totalCoinIn: 0,
+    totalPayouts: 0,
+    spinAccumSec: 0,
     mealLog: [],
     metrics: createDefaultMetrics(0),
   };
@@ -251,10 +278,36 @@ export function tickMachine(
 
   switch (machine.state) {
     case 'IN_USE': {
-      const revenueEarned = MACHINE_TUNING.revenuePerSec * dtSec;
+      const model = getCabinetModel(machine.modelId);
+      const parHoldPct = getEffectiveParHoldPct(machine);
+      const coinInEarned = model.coinInPerSec * dtSec;
+      const basePayoutRatio = 1 - parHoldPct / 100;
+      let payoutDeducted = coinInEarned * basePayoutRatio;
+      let winPopupAmount = 0;
+      let jackpotHitAmount = 0;
+      let spinAccumSec = (machine.spinAccumSec ?? 0) + dtSec;
+
+      while (spinAccumSec >= PAR_HOLD_TUNING.spinIntervalSec) {
+        spinAccumSec -= PAR_HOLD_TUNING.spinIntervalSec;
+        const spinRoll = rng();
+        if (spinRoll < model.jackpotChancePerSpin) {
+          const span = model.jackpotMax - model.jackpotMin;
+          jackpotHitAmount = Math.round(model.jackpotMin + Math.max(0, Math.min(1, rng())) * span);
+          break;
+        }
+        if (spinRoll < model.jackpotChancePerSpin + PAR_HOLD_TUNING.bigWinChance) {
+          const lineWin = Math.round(model.coinInPerSec * PAR_HOLD_TUNING.spinIntervalSec * (1.2 + rng() * 1.8));
+          payoutDeducted += lineWin;
+          winPopupAmount = Math.max(winPopupAmount, lineWin);
+        }
+      }
+
+      const revenueEarned = coinInEarned - payoutDeducted;
       const wear = Math.min(MACHINE_TUNING.maxWear, machine.wear + MACHINE_TUNING.wearPerSec * dtSec);
       let faultRollElapsedSec = machine.faultRollElapsedSec + dtSec;
-      const nextTotalRevenue = machine.totalRevenue + revenueEarned;
+      const nextTotalCoinIn = (machine.totalCoinIn ?? 0) + coinInEarned;
+      const nextTotalPayouts = (machine.totalPayouts ?? 0) + payoutDeducted;
+      const nextTotalRevenue = nextTotalCoinIn - nextTotalPayouts;
       const prevMetrics = machine.metrics ?? createDefaultMetrics(machine.totalRevenue);
       const prevShield = prevMetrics.rootCauseShieldSec ?? 0;
       const nextShield = Math.max(0, prevShield - dtSec);
@@ -263,13 +316,38 @@ export function tickMachine(
         ...machine,
         wear,
         faultRollElapsedSec,
+        totalCoinIn: nextTotalCoinIn,
+        totalPayouts: nextTotalPayouts,
         totalRevenue: nextTotalRevenue,
+        spinAccumSec,
         metrics: {
           ...prevMetrics,
           totalRevenue: nextTotalRevenue,
           rootCauseShieldSec: nextShield,
         },
       };
+
+      if (jackpotHitAmount > 0) {
+        updatedMachine = {
+          ...updatedMachine,
+          state: 'JACKPOT_LOCKUP',
+          pendingPayoutAmount: jackpotHitAmount,
+          assignedTechId: null,
+          faultRollElapsedSec: 0,
+          frustrationSec: 0,
+        };
+        return {
+          machine: updatedMachine,
+          revenueEarned,
+          coinInEarned,
+          payoutDeducted,
+          winPopupAmount,
+          jackpotHitAmount,
+          faultTriggered: null,
+          patronAbandoned: false,
+          rebootCompleted: false,
+        };
+      }
 
       while (faultRollElapsedSec >= MACHINE_TUNING.faultRollIntervalSec) {
         faultRollElapsedSec -= MACHINE_TUNING.faultRollIntervalSec;
@@ -286,6 +364,10 @@ export function tickMachine(
           return {
             machine: updatedMachine,
             revenueEarned,
+            coinInEarned,
+            payoutDeducted,
+            winPopupAmount,
+            jackpotHitAmount: 0,
             faultTriggered: fault,
             patronAbandoned: false,
             rebootCompleted: false,
@@ -301,6 +383,10 @@ export function tickMachine(
       return {
         machine: updatedMachine,
         revenueEarned,
+        coinInEarned,
+        payoutDeducted,
+        winPopupAmount,
+        jackpotHitAmount: 0,
         faultTriggered: null,
         patronAbandoned: false,
         rebootCompleted: false,
@@ -389,6 +475,7 @@ export function tickMachine(
     case 'AWAITING_PART':
     case 'AWAITING_INSPECTOR':
     case 'REPAIRING':
+    case 'JACKPOT_LOCKUP':
     case 'PARTS_DONOR':
     case 'OUT_OF_SERVICE':
     case 'POWERED_OFF':
