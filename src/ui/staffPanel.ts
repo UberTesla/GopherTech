@@ -11,6 +11,7 @@ import {
   countActiveStaffFilters,
   createEmptyStaffFilter,
   matchesStaffFilter,
+  sortStaffByPosition,
 } from '../sim/staffFilter';
 import type { StaffDepartment, StaffStatusFilter } from '../sim/staffFilter';
 import { TECH_TUNING } from '../sim/tech';
@@ -446,8 +447,10 @@ export function createStaffPanel(
     let tiredCount = 0;
     const canFireAny = staff.length > 1;
     const activeFilterCount = countActiveStaffFilters(filter);
+    const sortedStaff = sortStaffByPosition(staff);
 
-    for (const member of staff) {
+    for (let i = 0; i < sortedStaff.length; i += 1) {
+      const member = sortedStaff[i];
       activeIds.add(member.id);
       totalPayroll += member.wage;
       const pct = Math.max(0, Math.min(100, Math.round(member.stamina)));
@@ -458,6 +461,9 @@ export function createStaffPanel(
         ref = createRow(member);
         rows.set(member.id, ref);
         list.append(ref.row);
+      }
+      if (list.children[i] !== ref.row) {
+        list.insertBefore(ref.row, list.children[i] ?? null);
       }
       const isVisible = matchesStaffFilter(member, filter);
       ref.row.hidden = !isVisible;

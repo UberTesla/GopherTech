@@ -32,6 +32,34 @@ export const STAFF_POSITIONS: readonly StaffRoleBadge[] = [
   'HOST',
 ];
 
+export const STAFF_POSITION_RANK: Readonly<Record<StaffRoleBadge, number>> = {
+  BENCH: 9,
+  LEAD: 8,
+  T2: 7,
+  T1: 6,
+  T0: 5,
+  CAGE: 4,
+  HOST: 3,
+  BAR: 2,
+  ATT: 1,
+};
+
+export function getStaffPositionRank(badge: StaffRoleBadge): number {
+  return STAFF_POSITION_RANK[badge] ?? 0;
+}
+
+export function sortStaffByPosition<
+  T extends { readonly roleBadge: StaffRoleBadge; readonly fullName?: string; readonly name?: string; readonly id?: string },
+>(staff: readonly T[]): T[] {
+  return [...staff].sort((a, b) => {
+    const rankDiff = getStaffPositionRank(b.roleBadge) - getStaffPositionRank(a.roleBadge);
+    if (rankDiff !== 0) return rankDiff;
+    const nameDiff = (a.fullName ?? a.name ?? '').localeCompare(b.fullName ?? b.name ?? '');
+    if (nameDiff !== 0) return nameDiff;
+    return (a.id ?? '').localeCompare(b.id ?? '');
+  });
+}
+
 export const STAFF_STATUS_FILTERS: readonly StaffStatusFilter[] = [
   'on_duty',
   'off_shift',

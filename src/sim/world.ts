@@ -108,12 +108,15 @@ export {
   STAFF_DEPARTMENT_LABELS,
   STAFF_FILTER_TUNING,
   STAFF_POSITIONS,
+  STAFF_POSITION_RANK,
   STAFF_STATUS_FILTERS,
   STAFF_STATUS_LABELS,
   countActiveStaffFilters,
   createEmptyStaffFilter,
   getStaffDepartment,
+  getStaffPositionRank,
   matchesStaffFilter,
+  sortStaffByPosition,
 } from './staffFilter';
 export type {
   StaffDepartment,

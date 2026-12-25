@@ -9,6 +9,7 @@ import {
   CASINO_ROOM_DEFS,
   CASINO_ROOM_IDS,
   ROOM_TUNING,
+  countRoomStaff,
   getOnDutyRoomStaff,
   getRoom,
   hasRoom,

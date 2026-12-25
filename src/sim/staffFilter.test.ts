@@ -4,6 +4,7 @@ import {
   createEmptyStaffFilter,
   getStaffDepartment,
   matchesStaffFilter,
+  sortStaffByPosition,
 } from './world';
 import type { StaffFilterable } from './world';
 
@@ -120,5 +121,40 @@ describe('staffFilter', () => {
     expect(check('flagged', shadowing)).toBe(true);
     expect(check('flagged', suspended)).toBe(true);
     expect(check('flagged', onDuty)).toBe(false);
+  });
+
+  it('auto-sorts staff highest position first, breaks ties alphabetically, and stays pure', () => {
+    const input = [
+      { id: '1', roleBadge: 'ATT' as const, fullName: 'Zoe Reyes' },
+      { id: '2', roleBadge: 'BAR' as const, fullName: 'Mia Vega' },
+      { id: '3', roleBadge: 'LEAD' as const, fullName: 'Morgan Vance' },
+      { id: '4', roleBadge: 'BENCH' as const, fullName: 'Drew Chen' },
+      { id: '5', roleBadge: 'T1' as const, fullName: 'Sam Patel' },
+      { id: '6', roleBadge: 'T2' as const, fullName: 'Alex Lin' },
+      { id: '7', roleBadge: 'T0' as const, fullName: 'Casey Diaz' },
+      { id: '8', roleBadge: 'T0' as const, fullName: 'Avery Brooks' },
+      { id: '9', roleBadge: 'CAGE' as const, fullName: 'Jordan Sato' },
+      { id: '10', roleBadge: 'HOST' as const, fullName: 'Riley Kim' },
+    ];
+    const snapshot = input.map((m) => m.id);
+    const sorted = sortStaffByPosition(input);
+
+    expect(sorted.map((m) => m.roleBadge)).toEqual([
+      'BENCH',
+      'LEAD',
+      'T2',
+      'T1',
+      'T0',
+      'T0',
+      'CAGE',
+      'HOST',
+      'BAR',
+      'ATT',
+    ]);
+    // Tie-break alphabetically by fullName
+    expect(sorted[4].fullName).toBe('Avery Brooks');
+    expect(sorted[5].fullName).toBe('Casey Diaz');
+    // Original array not mutated
+    expect(input.map((m) => m.id)).toEqual(snapshot);
   });
 });
