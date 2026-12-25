@@ -13,6 +13,8 @@ export interface DrawerController {
 const SUPPORTS_POPOVER =
   typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
+const UI_KEEP_OPEN_SELECTOR = '.hud-overlay, .hud-drawer, .hud-diag-modal, .hud-tooltip, dialog';
+
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -27,24 +29,19 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 export class DrawerManager {
   private readonly drawers: DrawerController[] = [];
   private readonly handleDocPointerDown = (e: PointerEvent): void => {
-    if (SUPPORTS_POPOVER) return;
-    const target = e.target as Node | null;
-    for (const d of this.drawers) {
-      if (d.isOpen() && target && !d.element.contains(target)) {
-        d.close();
-      }
-    }
+    if (!this.drawers.some((d) => d.isOpen())) return;
+    if (e.target instanceof Element && e.target.closest(UI_KEEP_OPEN_SELECTOR) !== null) return;
+    this.closeAll();
   };
   private readonly handleDocKeyDown = (e: KeyboardEvent): void => {
-    if (SUPPORTS_POPOVER || e.key !== 'Escape') return;
+    if (e.key !== 'Escape') return;
+    if (document.querySelector('dialog[open]')) return;
     this.closeAll();
   };
 
   constructor() {
-    if (!SUPPORTS_POPOVER) {
-      document.addEventListener('pointerdown', this.handleDocPointerDown);
-      document.addEventListener('keydown', this.handleDocKeyDown);
-    }
+    document.addEventListener('pointerdown', this.handleDocPointerDown);
+    document.addEventListener('keydown', this.handleDocKeyDown);
   }
 
   public createDrawer(id: string, title: string): DrawerController {
@@ -55,7 +52,7 @@ export class DrawerManager {
     el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
     if (SUPPORTS_POPOVER) {
-      el.setAttribute('popover', 'auto');
+      el.setAttribute('popover', 'manual');
     } else {
       el.hidden = true;
     }
@@ -70,26 +67,56 @@ export class DrawerManager {
     const body = createEl('div', 'hud-drawer-body');
     el.append(head, body);
 
+    const triggers: HTMLButtonElement[] = [];
+    const syncTriggers = (expanded: boolean): void => {
+      for (const btn of triggers) {
+        btn.setAttribute('aria-expanded', String(expanded));
+      }
+    };
+
     const isOpen = (): boolean =>
       SUPPORTS_POPOVER ? el.matches(':popover-open') : el.classList.contains('is-open');
 
     const close = (): void => {
       if (SUPPORTS_POPOVER) {
-        if (el.matches(':popover-open')) (el as HTMLElement & { hidePopover: () => void }).hidePopover();
+        if (el.matches(':popover-open')) {
+          (el as HTMLElement & { hidePopover: () => void }).hidePopover();
+        }
       } else {
         el.classList.remove('is-open');
         el.hidden = true;
       }
+      syncTriggers(false);
     };
 
-    const open = (): void => {
-      if (!SUPPORTS_POPOVER) this.closeAll();
-      if (SUPPORTS_POPOVER) {
-        if (!el.matches(':popover-open')) (el as HTMLElement & { showPopover: () => void }).showPopover();
-      } else {
-        el.hidden = false;
-        el.classList.add('is-open');
-      }
+    const controller: DrawerController = {
+      id,
+      element: el,
+      body,
+      open: () => {
+        this.closeAll(controller);
+        if (SUPPORTS_POPOVER) {
+          if (!el.matches(':popover-open')) {
+            (el as HTMLElement & { showPopover: () => void }).showPopover();
+          }
+        } else {
+          el.hidden = false;
+          el.classList.add('is-open');
+        }
+        syncTriggers(true);
+      },
+      close,
+      isOpen,
+      bindTrigger: (btn: HTMLButtonElement): void => {
+        btn.setAttribute('aria-controls', id);
+        btn.setAttribute('aria-expanded', String(isOpen()));
+        triggers.push(btn);
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (isOpen()) close();
+          else controller.open();
+        });
+      },
     };
 
     closeBtn.addEventListener('click', (e) => {
@@ -97,34 +124,20 @@ export class DrawerManager {
       close();
     });
 
-    const bindTrigger = (btn: HTMLButtonElement): void => {
-      if (SUPPORTS_POPOVER) {
-        btn.setAttribute('popovertarget', id);
-        btn.setAttribute('popovertargetaction', 'toggle');
-      } else {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (isOpen()) close();
-          else open();
-        });
-      }
-    };
-
-    const controller: DrawerController = { id, element: el, body, open, close, isOpen, bindTrigger };
     this.drawers.push(controller);
     return controller;
   }
 
-  public closeAll(): void {
-    for (const d of this.drawers) d.close();
+  public closeAll(except?: DrawerController): void {
+    for (const d of this.drawers) {
+      if (d !== except) d.close();
+    }
   }
 
   public destroy(): void {
     this.closeAll();
-    if (!SUPPORTS_POPOVER) {
-      document.removeEventListener('pointerdown', this.handleDocPointerDown);
-      document.removeEventListener('keydown', this.handleDocKeyDown);
-    }
+    document.removeEventListener('pointerdown', this.handleDocPointerDown);
+    document.removeEventListener('keydown', this.handleDocKeyDown);
     for (const d of this.drawers) d.element.remove();
     this.drawers.length = 0;
   }

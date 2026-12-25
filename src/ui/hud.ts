@@ -139,7 +139,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.7';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.8';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -297,7 +297,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const staffPanel = createStaffPanel({
     onFireTech: (id) => announce(callbacks.onFireTech?.(id) ? 'Staff member dismissed' : 'Cannot dismiss the last staff member'),
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
-    onSelectTech: (id) => { drawers.closeAll(); callbacks.onSelectTech?.(id); },
+    onSelectTech: (id) => {
+      if (window.innerWidth < 600) drawers.closeAll();
+      callbacks.onSelectTech?.(id);
+    },
     onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
     onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
     onPromoteStaff: (id, branch) => {
@@ -320,7 +323,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const ticketQueue = createTicketQueue({ embedded: true });
   const analyticsPanel = createAnalyticsPanel({
     onFocusMachine: (id) => {
-      drawers.closeAll();
+      if (window.innerWidth < 600) drawers.closeAll();
       callbacks.onFocusMachine?.(id);
     },
   });

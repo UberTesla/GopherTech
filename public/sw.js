@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gophertech-v0.33.7';
+const CACHE_NAME = 'gophertech-v0.33.8';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
