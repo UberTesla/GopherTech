@@ -1,4 +1,4 @@
-import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
+import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -9,6 +9,7 @@ import {
   triggerJackpotLockup,
 } from './cabinets';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
+import { appendDisciplineEntry } from './disciplineLog';
 import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import {
@@ -23,8 +24,8 @@ import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
-import { runPayForSkillsCheck, triggerSurpriseGamingAudit } from './policies';
-import { clampGamingMood } from './policyConfig';
+import { runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
+import { POLICY_TUNING, clampGamingMood } from './policyConfig';
 import { getStaffRoleLabel } from './progression';
 import { transitionToShift } from './shifts';
 import { TECH_TUNING } from './techHelpers';
@@ -537,4 +538,49 @@ export function debugFlagMultipleCoinTests(state: SimState, count = 3): number {
     flagged += 1;
   }
   return flagged;
+}
+
+export function debugSetPrioritySlotCap(state: SimState, mode: PrioritySlotCapMode): number {
+  setFloorPolicy(state, 'prioritySlotCap', mode);
+  return POLICY_TUNING.prioritySlots[mode];
+}
+
+export function debugLogSampleDiscipline(
+  state: SimState,
+  kind: 'verbal' | 'written' | 'internal_audit',
+  techId?: string,
+): { staffName: string; action: string } | null {
+  const tech =
+    (techId ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => !t.suspended) ??
+    state.techs[0];
+  if (!tech) return null;
+
+  if (kind === 'internal_audit') {
+    const entry = appendDisciplineEntry(state, {
+      tech,
+      action: 'coaching',
+      reason: 'Sample internal audit coaching note',
+      issuedBy: 'internal_audit',
+      levelAfter: tech.disciplineLevel ?? 0,
+    });
+    return { staffName: entry.staffName, action: entry.action };
+  }
+
+  const level = kind === 'written' ? 2 : 1;
+  tech.disciplineLevel = Math.max(tech.disciplineLevel ?? 0, level) as 0 | 1 | 2 | 3;
+  if (!Array.isArray(tech.disciplineHistory)) tech.disciplineHistory = [];
+  tech.disciplineHistory.push({
+    level,
+    reason: kind === 'written' ? 'Sample written warning (debug)' : 'Sample verbal coaching (debug)',
+    timestampSec: state.elapsedSec,
+  });
+  const entry = appendDisciplineEntry(state, {
+    tech,
+    action: kind,
+    reason: kind === 'written' ? 'Sample written warning (debug)' : 'Sample verbal coaching (debug)',
+    issuedBy: 'manual',
+    levelAfter: tech.disciplineLevel,
+  });
+  return { staffName: entry.staffName, action: entry.action };
 }

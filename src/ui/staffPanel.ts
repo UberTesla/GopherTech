@@ -29,7 +29,7 @@ export interface StaffPanelCallbacks {
 
 export interface StaffPanelController {
   readonly element: HTMLElement;
-  update: (staff: readonly StaffSnapshot[]) => { count: number; tiredCount: number };
+  update: (staff: readonly StaffSnapshot[], maxPrioritySlots?: number) => { count: number; tiredCount: number };
   destroy: () => void;
 }
 
@@ -81,6 +81,7 @@ interface StaffRowRefs {
   nameEl: HTMLSpanElement;
   roleEl: HTMLSpanElement;
   loyalEl: HTMLSpanElement;
+  warnBadgeEl: HTMLSpanElement;
   stateEl: HTMLSpanElement;
   tipRing: TimerRingController;
   overrideRow: HTMLDivElement;
@@ -179,7 +180,9 @@ export function createStaffPanel(
     roleEl.dataset.badge = member.roleBadge;
     const loyalEl = createEl('span', 'hud-staff-loyal', 'LOYAL');
     loyalEl.hidden = !member.promotedFromWithin;
-    focusBtn.append(nameEl, roleEl, loyalEl);
+    const warnBadgeEl = createEl('span', 'hud-staff-warn-badge', '');
+    warnBadgeEl.hidden = true;
+    focusBtn.append(nameEl, roleEl, loyalEl, warnBadgeEl);
     focusBtn.addEventListener('click', () => callbacks.onSelectTech(member.id));
 
     const wageEl = createEl('span', 'hud-staff-wage', `$${member.wage}/cyc`);
@@ -271,7 +274,7 @@ export function createStaffPanel(
     shiftWrap.append(shiftSelect);
 
     const ref: StaffRowRefs = {
-      row, focusBtn, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
+      row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
@@ -321,7 +324,7 @@ export function createStaffPanel(
     return ref;
   }
 
-  function update(staff: readonly StaffSnapshot[]): { count: number; tiredCount: number } {
+  function update(staff: readonly StaffSnapshot[], maxPrioritySlots = 3): { count: number; tiredCount: number } {
     badge.textContent = `(${staff.length})`;
     const activeIds = new Set<string>();
     let totalPayroll = 0;
@@ -381,6 +384,12 @@ export function createStaffPanel(
       ref.roleEl.dataset.badge = member.roleBadge;
       ref.roleEl.dataset.tooltip = `${ROLE_LABELS[member.role]} (${member.initials})`;
       ref.loyalEl.hidden = !member.promotedFromWithin;
+      ref.warnBadgeEl.hidden = member.disciplineLevel <= 0;
+      if (member.disciplineLevel > 0) {
+        ref.warnBadgeEl.textContent = `⚠ L${member.disciplineLevel}`;
+        ref.warnBadgeEl.dataset.severe = String(member.disciplineLevel >= 2);
+        ref.warnBadgeEl.dataset.tooltip = `${member.disciplineLabel} (${member.disciplineCount} record${member.disciplineCount === 1 ? '' : 's'})`;
+      }
       ref.wageEl.textContent = `$${member.wage}/cyc`;
 
       const promo = member.promotion;
@@ -448,7 +457,7 @@ export function createStaffPanel(
         pill.dataset.tooltip = `${FAULT_META[f.id].label}: ${val}% mastery${val >= 100 ? ' (autonomous)' : ' (needs 100% for autonomous repair)'}`;
       }
 
-      ref.prioList.update(member.role, member.taskPriorities);
+      ref.prioList.update(member.role, member.taskPriorities, maxPrioritySlots);
 
       ref.summaryEl.textContent = member.role === 'lead_tech'
         ? 'Mastery (All) · Tasks'

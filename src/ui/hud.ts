@@ -4,7 +4,7 @@ import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -13,6 +13,7 @@ import { createControlStrip } from './controlStrip';
 import { createDebugPanel } from './debugPanel';
 import type { DebugPanelCallbacks } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
+import { createDisciplineLogView } from './disciplineLogView';
 import { createEntityCard } from './entityCard';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
@@ -120,6 +121,7 @@ export interface HudController {
     policies?: PolicyBandwidthSnapshot,
     canDismissGaming?: { ok: boolean; reason?: string },
     shiftRecaps?: readonly ShiftRecapEntry[],
+    disciplineLog?: readonly DisciplineEntry[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -137,7 +139,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.3';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.4';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -369,6 +371,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   // Drawer 2: Staff
   const staffDrawer = drawers.createDrawer('hud-drawer-staff', 'Staff');
+  const staffTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const staffRosterTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Roster (0)');
+  const staffDiscTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Discipline (0)');
+  staffRosterTabBtn.type = staffDiscTabBtn.type = 'button';
+  const disciplineLogView = createDisciplineLogView();
   const hireGrid = createEl('div', 'hud-drawer-grid');
   const hireRoles: readonly { role: StaffRole; label: string }[] = [
     { role: 'attendant', label: '+ Attendant' }, { role: 'green_tech', label: '+ Tech 0' },
@@ -384,7 +391,18 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     });
     hireGrid.append(btn);
   }
-  staffDrawer.body.append(hireGrid, staffPanel.element);
+  const selectStaffTab = (tab: 'roster' | 'discipline'): void => {
+    staffRosterTabBtn.setAttribute('aria-pressed', String(tab === 'roster'));
+    staffDiscTabBtn.setAttribute('aria-pressed', String(tab === 'discipline'));
+    hireGrid.hidden = tab !== 'roster';
+    staffPanel.element.hidden = tab !== 'roster';
+    disciplineLogView.element.hidden = tab !== 'discipline';
+  };
+  staffRosterTabBtn.addEventListener('click', () => selectStaffTab('roster'));
+  staffDiscTabBtn.addEventListener('click', () => selectStaffTab('discipline'));
+  staffTabs.append(staffRosterTabBtn, staffDiscTabBtn);
+  staffDrawer.body.append(staffTabs, hireGrid, staffPanel.element, disciplineLogView.element);
+  selectStaffTab('roster');
 
   // Drawer 3: Ops (Tickets / Parts / Analytics / Log)
   const opsDrawer = drawers.createDrawer('hud-drawer-ops', 'Operations');
@@ -651,6 +669,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     policies?: PolicyBandwidthSnapshot,
     canDismissGaming?: { ok: boolean; reason?: string },
     shiftRecaps?: readonly ShiftRecapEntry[],
+    disciplineLog?: readonly DisciplineEntry[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -703,7 +722,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
-    const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
+    const sSummary = staff ? staffPanel.update(staff, snapshot.maxPrioritySlots) : { count: snapshot.techCount, tiredCount: 0 };
+    const discEntries = disciplineLog ?? [];
+    disciplineLogView.update(discEntries, staff ?? []);
+    staffRosterTabBtn.textContent = `Roster (${sSummary.count})`;
+    staffDiscTabBtn.textContent = `Discipline (${discEntries.length})`;
     const aSummary = analytics ? analyticsPanel.update(analytics, shiftRecaps) : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
     if (policies) {

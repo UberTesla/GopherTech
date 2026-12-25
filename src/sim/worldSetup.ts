@@ -34,6 +34,7 @@ export interface WorldStatsSnapshot {
   readonly shiftDurationSec: number;
   readonly pendingCoinTests: number;
   readonly suppressGamingAlert: boolean;
+  readonly maxPrioritySlots: number;
 }
 
 export const WORLD_TUNING = {

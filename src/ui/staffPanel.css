@@ -271,13 +271,209 @@
   user-select: none;
 }
 
+.hud-prio-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.hud-prio-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.62rem;
+}
+
+.hud-prio-title {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-prio-slots {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-accent);
+}
+
+.hud-prio-slots[data-full='true'] {
+  color: var(--hud-warn);
+}
+
+.hud-prio-slots[data-over='true'] {
+  color: var(--hud-danger);
+}
+
 .hud-prio-list {
   list-style: none;
-  margin: 5px 0 0;
+  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.hud-prio-row[data-trimmed='true'] {
+  border-style: dashed;
+  border-color: var(--hud-warn);
+  opacity: 0.68;
+}
+
+.hud-prio-toggle[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.hud-staff-warn-badge {
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-warn);
+  background: var(--hud-warn-bg);
+  color: #fef3c7;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.hud-staff-warn-badge[data-severe='true'] {
+  border-color: var(--hud-danger);
+  background: var(--hud-danger-bg);
+  color: #fee2e2;
+}
+
+.hud-disc-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-disc-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-disc-filter-lbl {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-disc-select {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.hud-disc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-block-size: min(46vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hud-disc-empty {
+  margin: 0;
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 0.74rem;
+  color: var(--hud-muted);
+}
+
+.hud-disc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface-strong);
+  font-size: 0.7rem;
+}
+
+.hud-disc-row[data-action='written'],
+.hud-disc-row[data-action='pip'],
+.hud-disc-row[data-action='suspend'] {
+  border-color: var(--hud-danger);
+}
+
+.hud-disc-row[data-action='verbal'] {
+  border-color: var(--hud-warn);
+}
+
+.hud-disc-row[data-action='reinstate'] {
+  border-color: var(--hud-ok);
+}
+
+.hud-disc-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hud-disc-time {
+  font-size: 0.62rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-muted);
+}
+
+.hud-disc-initials {
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--hud-text);
+}
+
+.hud-disc-action {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hud-border);
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--hud-text);
+}
+
+.hud-disc-action[data-action='verbal'] { border-color: var(--hud-warn); color: #fde68a; }
+.hud-disc-action[data-action='written'],
+.hud-disc-action[data-action='pip'],
+.hud-disc-action[data-action='suspend'] { border-color: var(--hud-danger); color: #fecaca; }
+.hud-disc-action[data-action='reinstate'] { border-color: var(--hud-ok); color: #dcfce7; }
+.hud-disc-action[data-action='coaching'] { border-color: var(--hud-accent); color: #bae6fd; }
+
+.hud-disc-source {
+  margin-inline-start: auto;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--hud-muted);
+}
+
+.hud-disc-source[data-source='gaming'] { color: #fca5a5; }
+.hud-disc-source[data-source='internal_audit'] { color: #7dd3fc; }
+
+.hud-disc-reason {
+  font-size: 0.68rem;
+  line-height: 1.25;
+  color: var(--hud-muted);
 }
 
 .hud-prio-row {

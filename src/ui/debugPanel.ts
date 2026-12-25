@@ -3,7 +3,7 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId, PatronTier, ShiftName } from '../sim/types';
+import type { FaultId, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -34,6 +34,8 @@ export interface DebugPanelCallbacks {
   onAdvanceShift?: () => void;
   onJumpToShift?: (shift: ShiftName) => void;
   onFlagMultipleCoinTests?: () => void;
+  onSetPrioritySlotCap?: (mode: PrioritySlotCapMode) => void;
+  onLogSampleDiscipline?: (kind: 'verbal' | 'written' | 'internal_audit') => void;
 }
 
 export interface DebugPanelController {
@@ -274,6 +276,12 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Swing', () => callbacks.onJumpToShift?.('swing'), 'warn'),
     makeDebugBtn('Graveyard', () => callbacks.onJumpToShift?.('graveyard')),
     makeDebugBtn('Flag 3 CT', () => callbacks.onFlagMultipleCoinTests?.(), 'danger'),
+    makeDebugBtn('Cap: 3', () => callbacks.onSetPrioritySlotCap?.('base')),
+    makeDebugBtn('Cap: 4', () => callbacks.onSetPrioritySlotCap?.('expanded'), 'accent'),
+    makeDebugBtn('Cap: Full', () => callbacks.onSetPrioritySlotCap?.('full'), 'ok'),
+    makeDebugBtn('Log Verbal', () => callbacks.onLogSampleDiscipline?.('verbal'), 'warn'),
+    makeDebugBtn('Log Written', () => callbacks.onLogSampleDiscipline?.('written'), 'danger'),
+    makeDebugBtn('Log Audit Coach', () => callbacks.onLogSampleDiscipline?.('internal_audit'), 'accent'),
   );
 
   panel.append(

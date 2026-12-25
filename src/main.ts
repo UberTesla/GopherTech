@@ -20,6 +20,7 @@ import {
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
   debugJumpToShift,
+  debugLogSampleDiscipline,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
@@ -28,6 +29,7 @@ import {
   debugSetGamingMood,
   debugSetPartsStock,
   debugSetPatronHappiness,
+  debugSetPrioritySlotCap,
   debugSetReputation,
   debugSimulateVariance,
   debugSpawnHappyAnonymousGuest,
@@ -618,6 +620,24 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Flagged ${count} cabinet(s) NEEDS COIN TEST`);
     },
+    onSetPrioritySlotCap: (mode) => {
+      const maxSlots = debugSetPrioritySlotCap(gameScene.getSimState(), mode);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Priority Slot Cap -> ${mode === 'full' ? `Full (${maxSlots})` : maxSlots}`);
+    },
+    onLogSampleDiscipline: (kind) => {
+      const res = debugLogSampleDiscipline(
+        gameScene.getSimState(),
+        kind,
+        gameScene.getSelectedTechId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(
+        res
+          ? `[DEBUG] Logged ${res.action.toUpperCase()} for ${res.staffName}`
+          : '[DEBUG] No staff available for discipline entry',
+      );
+    },
   },
 });
 
@@ -647,6 +667,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     getPolicyBandwidthSnapshot(state),
     canDismissInspectorEarly(state),
     state.shiftRecaps ?? [],
+    state.disciplineLog ?? [],
   );
 });
 

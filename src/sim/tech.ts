@@ -27,12 +27,13 @@ import {
   completeInternalAudit,
   recordGamingSealCleared,
 } from './policies';
-import { POLICY_TUNING, isPolicyEffective } from './policyConfig';
+import { POLICY_TUNING, getMaxPrioritySlots, isPolicyEffective } from './policyConfig';
 import {
   AUTO_RESTOCK_TUNING,
   getActiveTaskOrder,
   getTaskPriority,
   getTicketTaskCategory,
+  isTaskCategoryActiveWithinCap,
 } from './priorities';
 import { PROMOTION_TUNING, getTechTier } from './progression';
 import {
@@ -105,6 +106,7 @@ export {
   getRelevantTaskCategories,
   getTaskPriority,
   getTicketTaskCategory,
+  isTaskCategoryActiveWithinCap,
   moveTechTaskPriority,
   normalizeTaskPriorities,
   setAutoRestockEnabled,
@@ -304,13 +306,13 @@ export function tickTech(
       let claimed = false;
       if (
         tech.role === 'bench_tech' &&
-        getTaskPriority(tech, 'MALFUNCTIONS') > 0 &&
+        isTaskCategoryActiveWithinCap(state, tech, 'MALFUNCTIONS') &&
         countUrgentMalfunctions(state) >= AUTO_RESTOCK_TUNING.urgentBackupThreshold
       ) {
         claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, undefined, hlPrio) !== null;
       }
       if (!claimed) {
-        for (const category of getActiveTaskOrder(tech)) {
+        for (const category of getActiveTaskOrder(tech, getMaxPrioritySlots(state))) {
           if (category === 'BENCH_REPAIR') {
             if (tech.role === 'bench_tech' && tryStartBenchRefurb(tech, state)) {
               claimed = true;

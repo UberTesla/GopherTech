@@ -8,7 +8,7 @@ import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
 import { autoClearOosForPart } from './overrides';
 import { findEntranceTile } from './patron';
 import { getEffectiveAutoRestockMode } from './policyConfig';
-import { getPartParLevel, getTaskPriority } from './priorities';
+import { getPartParLevel, isTaskCategoryActiveWithinCap } from './priorities';
 import { isTechOnDuty } from './shiftConfig';
 import {
   PART_COSTS,
@@ -229,7 +229,7 @@ function startBenchRefurb(tech: SlotTech, state: SimState, part: PartType): bool
 }
 
 export function tryStartBenchRefurb(tech: SlotTech, state: SimState): boolean {
-  if (tech.role !== 'bench_tech' || !isTechOnDuty(state, tech) || getTaskPriority(tech, 'BENCH_REPAIR') <= 0) {
+  if (tech.role !== 'bench_tech' || !isTechOnDuty(state, tech) || !isTaskCategoryActiveWithinCap(state, tech, 'BENCH_REPAIR')) {
     return false;
   }
   const part = findNextRefurbCandidate(state);
@@ -258,7 +258,7 @@ export function runBenchAutoRestock(state: SimState): PartOrder[] {
       t.role === 'bench_tech' &&
       isTechOnDuty(state, t) &&
       t.state !== 'RESTING' &&
-      getTaskPriority(t, 'ORDERS') > 0,
+      isTaskCategoryActiveWithinCap(state, t, 'ORDERS'),
   );
   if (!hasActiveBench) return [];
 

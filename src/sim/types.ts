@@ -252,6 +252,36 @@ export type AutoCompOnKickMode = 'off' | 'vip' | 'all';
 
 export type AutoRestockMode = 'off' | 'standard' | 'rush_critical';
 
+export type PrioritySlotCapMode = 'base' | 'expanded' | 'full';
+
+export type DisciplineActionKind =
+  | 'coaching'
+  | 'verbal'
+  | 'written'
+  | 'pip'
+  | 'suspend'
+  | 'reinstate';
+
+export type DisciplineIssuer =
+  | 'manual'
+  | 'policy'
+  | 'internal_audit'
+  | 'gaming';
+
+export interface DisciplineEntry {
+  readonly id: string;
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly staffId: string;
+  readonly initials: string;
+  readonly staffName: string;
+  readonly action: DisciplineActionKind;
+  readonly reason: string;
+  readonly issuedBy: DisciplineIssuer;
+  readonly levelAfter: DisciplineLevel;
+}
+
 export type ShiftName = 'day' | 'swing' | 'graveyard';
 
 export type StaffShiftAssignment = ShiftName | 'flex';
@@ -297,6 +327,7 @@ export interface FloorPolicies {
   autoInternalAudit: boolean;
   diagnosticFirst: boolean;
   highLimitPriority: boolean;
+  prioritySlotCap: PrioritySlotCapMode;
 }
 
 export type PolicyKey = keyof FloorPolicies;
@@ -464,5 +495,6 @@ export interface SimState {
   shiftRecaps?: ShiftRecapEntry[];
   shiftAccum?: ShiftAccumulators;
   activityLog?: ActivityLogEntry[];
+  disciplineLog?: DisciplineEntry[];
   inspector: InspectorState;
 }

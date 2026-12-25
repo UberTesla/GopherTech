@@ -7,6 +7,7 @@ import type {
 } from './types';
 import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
+import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import {
@@ -124,7 +125,7 @@ export function applyGamingFine(
     }
   }
   if (techId) {
-    issueDiscipline(state, techId, reason);
+    issueDiscipline(state, techId, reason, 'gaming');
   }
 
   appendFineLog(state, {
@@ -346,6 +347,16 @@ export function completeInternalAudit(
         entry.auditResolved = true;
         mealFixed += 1;
         cabFixed += 1;
+        const primaryInitials = entry.initials.split('+')[0];
+        const signer =
+          state.techs.find((t) => getStaffInitials(t) === primaryInitials) ?? tech;
+        appendDisciplineEntry(state, {
+          tech: signer,
+          action: 'coaching',
+          reason: `Internal audit cleared MEAL sign-off flag on ${m.id.toUpperCase()}`,
+          issuedBy: 'internal_audit',
+          levelAfter: signer.disciplineLevel ?? 0,
+        });
       }
     }
     if (cabFixed > 0) {

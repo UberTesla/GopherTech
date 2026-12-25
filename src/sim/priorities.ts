@@ -1,5 +1,6 @@
 import type { PartType, SimState, SlotTech, StaffRole, TaskCategory, Ticket } from './types';
 import { FAULTS_BY_ID } from './faults';
+import { getMaxPrioritySlots } from './policyConfig';
 
 export const TASK_CATEGORIES: readonly TaskCategory[] = [
   'MALFUNCTIONS',
@@ -125,11 +126,24 @@ export function getTaskPriority(
 
 export function getActiveTaskOrder(
   tech: Pick<SlotTech, 'role' | 'taskPriorities'>,
+  maxSlots?: number,
 ): TaskCategory[] {
   const effective = getEffectiveTaskPriorities(tech);
-  return getRelevantTaskCategories(tech.role)
+  const active = getRelevantTaskCategories(tech.role)
     .filter((cat) => effective[cat] > 0)
     .sort((a, b) => effective[a] - effective[b]);
+  if (maxSlots !== undefined && Number.isFinite(maxSlots)) {
+    return active.slice(0, Math.max(0, Math.floor(maxSlots)));
+  }
+  return active;
+}
+
+export function isTaskCategoryActiveWithinCap(
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
+  tech: Pick<SlotTech, 'role' | 'taskPriorities'>,
+  category: TaskCategory,
+): boolean {
+  return getActiveTaskOrder(tech, getMaxPrioritySlots(state)).includes(category);
 }
 
 export function getOrderedTaskCategories(
@@ -169,8 +183,13 @@ export function setTechTaskPriority(
   if (!tech) return false;
   if (!getRelevantTaskCategories(tech.role).includes(category)) return false;
 
-  const active = getActiveTaskOrder(tech).filter((c) => c !== category);
+  const existingActive = getActiveTaskOrder(tech);
+  const wasActive = existingActive.includes(category);
+  const active = existingActive.filter((c) => c !== category);
   if (Number.isFinite(level) && level > 0) {
+    if (!wasActive && active.length >= getMaxPrioritySlots(state)) {
+      return false;
+    }
     const insertIdx = Math.max(0, Math.min(active.length, Math.round(level) - 1));
     active.splice(insertIdx, 0, category);
   }
@@ -215,6 +234,9 @@ export function toggleTechTaskPriority(
     active.splice(idx, 1);
     writeActiveOrder(tech, active);
     return 0;
+  }
+  if (active.length >= getMaxPrioritySlots(state)) {
+    return null;
   }
   active.push(category);
   writeActiveOrder(tech, active);

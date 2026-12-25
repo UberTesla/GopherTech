@@ -75,7 +75,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const titleWrap = createEl('div', 'hud-entity-title-wrap');
   const titleEl = createEl('span', 'hud-entity-title', '');
   const badgeEl = createEl('span', 'hud-entity-badge', '');
-  titleWrap.append(titleEl, badgeEl);
+  const warnBadgeEl = createEl('span', 'hud-staff-warn-badge', '');
+  warnBadgeEl.hidden = true;
+  titleWrap.append(titleEl, badgeEl, warnBadgeEl);
   const closeBtn = createEl('button', 'hud-entity-close', '×');
   closeBtn.type = 'button';
   closeBtn.setAttribute('aria-label', 'Close entity card');
@@ -297,6 +299,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       return;
     }
     card.hidden = false;
+    warnBadgeEl.hidden = true;
     techPane.hidden = entity.kind !== 'tech';
     patronPane.hidden = entity.kind !== 'patron';
     inspectorPane.hidden = entity.kind !== 'inspector';
@@ -328,6 +331,12 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       badgeEl.textContent = entity.roleBadge;
       badgeEl.dataset.tone = entity.role;
       badgeEl.dataset.tooltip = entity.roleLabel;
+      warnBadgeEl.hidden = entity.disciplineLevel <= 0;
+      if (entity.disciplineLevel > 0) {
+        warnBadgeEl.textContent = `⚠ L${entity.disciplineLevel}`;
+        warnBadgeEl.dataset.severe = String(entity.disciplineLevel >= 2);
+        warnBadgeEl.dataset.tooltip = `${entity.disciplineLabel} (${entity.disciplineCount} record${entity.disciplineCount === 1 ? '' : 's'})`;
+      }
 
       const promo = entity.promotion;
       currentPromoBranch = promo.requiresBranchChoice;
@@ -378,7 +387,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       techStaminaBar.dataset.tone = pct < 25 ? 'high' : pct < 55 ? 'warn' : 'ok';
       techStaminaVal.textContent = `${pct}%`;
 
-      techPrioList.update(entity.role, entity.taskPriorities);
+      techPrioList.update(entity.role, entity.taskPriorities, entity.maxPrioritySlots);
 
       techOverrideEl.hidden = !entity.override;
       if (entity.override) {

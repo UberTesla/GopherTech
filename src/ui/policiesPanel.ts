@@ -1,5 +1,5 @@
 import './policiesPanel.css';
-import type { AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorStatus, InspectorVisitType, PolicyKey } from '../sim/types';
+import type { AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorStatus, InspectorVisitType, PolicyKey, PrioritySlotCapMode } from '../sim/types';
 import { POLICY_TUNING, getGamingMoodTier } from '../sim/policyConfig';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 
@@ -116,6 +116,12 @@ const RESTOCK_MODES: readonly { value: AutoRestockMode; label: string; cost: num
   { value: 'off', label: 'Off', cost: 0 },
   { value: 'standard', label: 'Std', cost: 1 },
   { value: 'rush_critical', label: 'Rush HL', cost: 2 },
+];
+
+const SLOT_CAP_MODES: readonly { value: PrioritySlotCapMode; label: string; cost: number }[] = [
+  { value: 'base', label: '3', cost: POLICY_TUNING.costs.prioritySlotCap.base },
+  { value: 'expanded', label: '4', cost: POLICY_TUNING.costs.prioritySlotCap.expanded },
+  { value: 'full', label: 'Full', cost: POLICY_TUNING.costs.prioritySlotCap.full },
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -251,6 +257,33 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
   restockRow.append(restockHead, restockDesc, restockGroup);
   list.append(restockRow);
 
+  // Segmented: Priority Slot Cap
+  const capRow = createEl('div', 'hud-policy-row hud-policy-row-stack');
+  const capHead = createEl('div', 'hud-policy-head');
+  const capPaused = createEl('span', 'hud-policy-paused', 'PAUSED');
+  capPaused.hidden = true;
+  capHead.append(
+    createEl('span', 'hud-policy-title', 'Priority Slot Cap'),
+    createEl('span', 'hud-policy-cost', 'BW 0/1/2'),
+    capPaused,
+  );
+  const capDesc = createEl(
+    'p',
+    'hud-policy-desc',
+    'Active task priority slots allowed per staff member (3 / 4 / Full).',
+  );
+  const capGroup = createEl('div', 'hud-policy-seg');
+  const capBtns = new Map<PrioritySlotCapMode, HTMLButtonElement>();
+  for (const mode of SLOT_CAP_MODES) {
+    const btn = createEl('button', 'hud-btn hud-policy-seg-btn', `${mode.label} (${mode.cost})`);
+    btn.type = 'button';
+    btn.addEventListener('click', () => callbacks.onSetPolicy('prioritySlotCap', mode.value));
+    capBtns.set(mode.value, btn);
+    capGroup.append(btn);
+  }
+  capRow.append(capHead, capDesc, capGroup);
+  list.append(capRow);
+
   // Compliance & Internal Audit section
   const compSection = createEl('div', 'hud-policies-compliance');
   const compTitle = createEl('div', 'hud-policy-head');
@@ -338,6 +371,14 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     for (const mode of RESTOCK_MODES) {
       const btn = restockBtns.get(mode.value)!;
       btn.setAttribute('aria-pressed', String(snapshot.configured.autoRestockMode === mode.value));
+    }
+
+    const capPausedFlag = pausedSet.has('prioritySlotCap');
+    capRow.dataset.paused = String(capPausedFlag);
+    capPaused.hidden = !capPausedFlag;
+    for (const mode of SLOT_CAP_MODES) {
+      const btn = capBtns.get(mode.value)!;
+      btn.setAttribute('aria-pressed', String(snapshot.configured.prioritySlotCap === mode.value));
     }
 
     const roundedMood = Math.round(gamingMood);

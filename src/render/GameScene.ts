@@ -16,7 +16,7 @@ import type { StaffContextResult } from '../sim/guests';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
-import { countWaitingForGaming, getGamingMood, isPolicyEffective } from '../sim/policyConfig';
+import { countWaitingForGaming, getGamingMood, getMaxPrioritySlots, isPolicyEffective } from '../sim/policyConfig';
 import { getEffectiveTaskPriorities } from '../sim/priorities';
 import { getStaffAssignedShift } from '../sim/shiftConfig';
 import {
@@ -170,12 +170,14 @@ export type EntityInspectionSnapshot =
       readonly shadowRequiredRemaining: number;
       readonly disciplineLevel: DisciplineLevel;
       readonly disciplineLabel: string;
+      readonly disciplineCount: number;
       readonly suspended: boolean;
       readonly suspendedReason?: string;
       readonly assignedShift: StaffShiftAssignment;
       readonly clockedOut: boolean;
       readonly eligibleMentors: readonly { id: string; fullName: string; roleBadge: StaffRoleBadge }[];
       readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
+      readonly maxPrioritySlots: number;
       readonly state: TechState;
       readonly stamina: number;
       readonly carriedPart: PartType | null;
@@ -1115,12 +1117,14 @@ export class GameScene extends Phaser.Scene {
         shadowRequiredRemaining: tech.shadowRequiredRemaining ?? 0,
         disciplineLevel: discLevel,
         disciplineLabel: DISCIPLINE_LABELS[discLevel],
+        disciplineCount: tech.disciplineHistory?.length ?? 0,
         suspended: Boolean(tech.suspended),
         ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
         assignedShift: getStaffAssignedShift(tech),
         clockedOut: Boolean(tech.clockedOut),
         eligibleMentors,
         taskPriorities: getEffectiveTaskPriorities(tech),
+        maxPrioritySlots: getMaxPrioritySlots(this.simState),
         state: tech.state,
         stamina: tech.stamina,
         carriedPart: tech.carriedPart,

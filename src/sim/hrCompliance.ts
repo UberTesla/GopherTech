@@ -1,6 +1,7 @@
-import type { DisciplineLevel, SimState, SlotTech } from './types';
+import type { DisciplineIssuer, DisciplineLevel, SimState, SlotTech } from './types';
 import { appendFineLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
+import { appendDisciplineEntry, disciplineLevelToAction } from './disciplineLog';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
@@ -113,6 +114,7 @@ export function issueDiscipline(
   state: SimState,
   techId: string,
   reason: string,
+  issuedBy: DisciplineIssuer = 'policy',
 ): DisciplineLevel | null {
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech) return null;
@@ -120,6 +122,13 @@ export function issueDiscipline(
   // Rookie Protection: Tech 0 gets mandatory shadowing instead of write-ups
   if (tech.role === 'green_tech' && getTechTier(tech) === '0') {
     const req = recordRookieShadowNeed(tech);
+    appendDisciplineEntry(state, {
+      tech,
+      action: 'coaching',
+      reason: `${reason} (shadow req: ${req})`,
+      issuedBy,
+      levelAfter: 0,
+    });
     appendTechLog(state, tech, 'SHADOW', `${reason} (shadow req: ${req})`, 'warn');
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'NEEDS SHADOW', 'warn');
     return 0;
@@ -134,24 +143,48 @@ export function issueDiscipline(
     reason,
     timestampSec: state.elapsedSec,
   });
+  appendDisciplineEntry(state, {
+    tech,
+    action: disciplineLevelToAction(next),
+    reason,
+    issuedBy,
+    levelAfter: next,
+  });
   appendTechLog(state, tech, 'DISCIPLINE', `L${next} ${DISCIPLINE_LABELS[next]}: ${reason}`, 'error');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'DISCIPLINE!', 'warn');
   return next;
 }
 
-export function clearDisciplineStep(state: SimState, techId: string): DisciplineLevel | null {
+export function clearDisciplineStep(
+  state: SimState,
+  techId: string,
+  issuedBy: DisciplineIssuer = 'manual',
+): DisciplineLevel | null {
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech) return null;
   const current = tech.disciplineLevel ?? 0;
   if (current <= 0) return 0;
   const next = (current - 1) as DisciplineLevel;
   tech.disciplineLevel = next;
-  appendTechLog(state, tech, 'COACHED', `Cleared discipline to L${next} (${DISCIPLINE_LABELS[next]})`, 'ok');
+  const reason = `Cleared discipline to L${next} (${DISCIPLINE_LABELS[next]})`;
+  appendDisciplineEntry(state, {
+    tech,
+    action: 'coaching',
+    reason,
+    issuedBy,
+    levelAfter: next,
+  });
+  appendTechLog(state, tech, 'COACHED', reason, 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'COACHED', 'repair');
   return next;
 }
 
-export function suspendStaff(state: SimState, techId: string, reason = 'Suspended'): boolean {
+export function suspendStaff(
+  state: SimState,
+  techId: string,
+  reason = 'Suspended',
+  issuedBy: DisciplineIssuer = 'manual',
+): boolean {
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech || tech.suspended) return false;
 
@@ -161,18 +194,36 @@ export function suspendStaff(state: SimState, techId: string, reason = 'Suspende
   tech.state = 'IDLE';
   tech.suspended = true;
   tech.suspendedReason = reason;
+  appendDisciplineEntry(state, {
+    tech,
+    action: 'suspend',
+    reason,
+    issuedBy,
+    levelAfter: tech.disciplineLevel ?? 0,
+  });
   appendTechLog(state, tech, 'SUSPENDED', reason, 'warn');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'SUSPENDED', 'warn');
   return true;
 }
 
-export function reinstateStaff(state: SimState, techId: string): boolean {
+export function reinstateStaff(
+  state: SimState,
+  techId: string,
+  issuedBy: DisciplineIssuer = 'manual',
+): boolean {
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech || !tech.suspended) return false;
 
   tech.suspended = false;
   tech.suspendedReason = undefined;
   tech.state = 'IDLE';
+  appendDisciplineEntry(state, {
+    tech,
+    action: 'reinstate',
+    reason: 'Returned to active roster',
+    issuedBy,
+    levelAfter: tech.disciplineLevel ?? 0,
+  });
   appendTechLog(state, tech, 'REINSTATED', 'Returned to active roster', 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REINSTATED', 'repair');
   return true;
@@ -316,7 +367,7 @@ export function forceReopenWithoutCoinTest(
   state.machines[idx] = nextMachine;
 
   if (techId !== undefined) {
-    issueDiscipline(state, techId, 'Skipped mandatory Coin Test');
+    issueDiscipline(state, techId, 'Skipped mandatory Coin Test', 'gaming');
   }
   appendFineLog(state, {
     tier: 'MODERATE',

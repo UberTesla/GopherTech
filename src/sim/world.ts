@@ -31,6 +31,7 @@ import {
   countWaitingForGaming,
   getGamingMood,
   getGamingMoodTier,
+  getMaxPrioritySlots,
   getPolicyBandwidthSnapshot,
   isPolicyEffective,
 } from './policyConfig';
@@ -108,6 +109,13 @@ export {
   suspendStaff,
   unpairTech,
 } from './hrCompliance';
+export {
+  DISCIPLINE_LOG_TUNING,
+  appendDisciplineEntry,
+  disciplineLevelToAction,
+  formatDottedInitials,
+} from './disciplineLog';
+export type { AppendDisciplineInput } from './disciplineLog';
 export type { MachineAnalyticsRow, MachineAnalyticsSnapshot, MachineAnalyticsSummary } from './meal';
 export { completeMachineInstall, completeMachineRemoval, deployStoredMachine, moveMachine, storeMachine } from './floorActions';
 export {
@@ -187,6 +195,7 @@ export {
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
   debugJumpToShift,
+  debugLogSampleDiscipline,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
@@ -195,6 +204,7 @@ export {
   debugSetGamingMood,
   debugSetPartsStock,
   debugSetPatronHappiness,
+  debugSetPrioritySlotCap,
   debugSetReputation,
   debugSimulateVariance,
   debugSpawnHappyAnonymousGuest,
@@ -221,9 +231,11 @@ export {
   getConfiguredPolicies,
   getEffectiveAutoCompMode,
   getEffectiveAutoRestockMode,
+  getEffectivePrioritySlotCap,
   getGamingFineMultiplier,
   getGamingMood,
   getGamingMoodTier,
+  getMaxPrioritySlots,
   getPolicyBandwidthSnapshot,
   getPolicyCapacity,
   getSinglePolicyCost,
@@ -317,6 +329,7 @@ export {
   getRelevantTaskCategories,
   getTaskPriority,
   getTicketTaskCategory,
+  isTaskCategoryActiveWithinCap,
   moveTechTaskPriority,
   normalizeTaskPriorities,
   setAutoRestockEnabled,
@@ -768,6 +781,7 @@ export interface StaffSnapshot {
   readonly shadowRequiredRemaining: number;
   readonly disciplineLevel: DisciplineLevel;
   readonly disciplineLabel: string;
+  readonly disciplineCount: number;
   readonly suspended: boolean;
   readonly suspendedReason?: string;
   readonly assignedShift: StaffShiftAssignment;
@@ -832,6 +846,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       shadowRequiredRemaining: tech.shadowRequiredRemaining ?? 0,
       disciplineLevel: discLevel,
       disciplineLabel: DISCIPLINE_LABELS[discLevel],
+      disciplineCount: tech.disciplineHistory?.length ?? 0,
       suspended: Boolean(tech.suspended),
       ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
       assignedShift: getStaffAssignedShift(tech),
@@ -901,5 +916,6 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
     suppressGamingAlert:
       isPolicyEffective(state, 'autoBatchGaming') &&
       countWaitingForGaming(state) < POLICY_TUNING.autoBatchGamingAlertThreshold,
+    maxPrioritySlots: getMaxPrioritySlots(state),
   };
 }

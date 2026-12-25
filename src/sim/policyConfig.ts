@@ -4,6 +4,7 @@ import type {
   FloorPolicies,
   GamingMoodTier,
   PolicyKey,
+  PrioritySlotCapMode,
   SimState,
 } from './types';
 import { isTechOnDuty } from './shiftConfig';
@@ -21,6 +22,7 @@ export const POLICY_KEYS: readonly PolicyKey[] = [
   'autoInternalAudit',
   'diagnosticFirst',
   'highLimitPriority',
+  'prioritySlotCap',
 ];
 
 export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
@@ -36,6 +38,7 @@ export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
   autoInternalAudit: false,
   diagnosticFirst: false,
   highLimitPriority: false,
+  prioritySlotCap: 'base',
 };
 
 export const POLICY_TUNING = {
@@ -62,7 +65,9 @@ export const POLICY_TUNING = {
     autoInternalAudit: 2,
     diagnosticFirst: 1,
     highLimitPriority: 1,
+    prioritySlotCap: { base: 0, expanded: 1, full: 2 } as Readonly<Record<PrioritySlotCapMode, number>>,
   },
+  prioritySlots: { base: 3, expanded: 4, full: 6 } as Readonly<Record<PrioritySlotCapMode, number>>,
 } as const;
 
 export const GAMING_MOOD_TUNING = {
@@ -134,6 +139,7 @@ export function getConfiguredPolicies(
     autoInternalAudit: Boolean(stored?.autoInternalAudit ?? DEFAULT_FLOOR_POLICIES.autoInternalAudit),
     diagnosticFirst: Boolean(stored?.diagnosticFirst ?? DEFAULT_FLOOR_POLICIES.diagnosticFirst),
     highLimitPriority: Boolean(stored?.highLimitPriority ?? DEFAULT_FLOOR_POLICIES.highLimitPriority),
+    prioritySlotCap: stored?.prioritySlotCap ?? DEFAULT_FLOOR_POLICIES.prioritySlotCap,
   };
 }
 
@@ -163,6 +169,8 @@ export function getSinglePolicyCost(policies: FloorPolicies, key: PolicyKey): nu
       return policies.diagnosticFirst ? POLICY_TUNING.costs.diagnosticFirst : 0;
     case 'highLimitPriority':
       return policies.highLimitPriority ? POLICY_TUNING.costs.highLimitPriority : 0;
+    case 'prioritySlotCap':
+      return POLICY_TUNING.costs.prioritySlotCap[policies.prioritySlotCap];
   }
 }
 
@@ -186,6 +194,8 @@ function resetPolicyValue(policies: FloorPolicies, key: PolicyKey): void {
     policies.autoCompOnKick = 'off';
   } else if (key === 'autoRestockMode') {
     policies.autoRestockMode = 'off';
+  } else if (key === 'prioritySlotCap') {
+    policies.prioritySlotCap = 'base';
   } else {
     policies[key] = false;
   }
@@ -257,6 +267,19 @@ export function getEffectiveAutoRestockMode(
     return snapshot.effective.autoRestockMode;
   }
   return state.autoRestockEnabled ? 'standard' : 'off';
+}
+
+export function getEffectivePrioritySlotCap(
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
+): PrioritySlotCapMode {
+  return getPolicyBandwidthSnapshot(state).effective.prioritySlotCap;
+}
+
+export function getMaxPrioritySlots(
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
+): number {
+  const mode = getEffectivePrioritySlotCap(state);
+  return POLICY_TUNING.prioritySlots[mode];
 }
 
 export function clampGamingMood(value: number): number {
