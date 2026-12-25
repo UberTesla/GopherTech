@@ -12,16 +12,18 @@ import {
   getRoomTileFrameKey,
   getStaffFrameKey,
 } from './assetManifest';
-import { ISO_DEPTH_LAYERS, computeIsoDepth } from './depthSort';
+import { ISO_DEPTH_LAYERS, computeFloorDepth, computeIsoDepth, computeShadowDepth } from './depthSort';
 import { gridToIso, rotateGrid } from './iso';
 import type { IsoLayout } from './iso';
 import { RENDER_CONFIG, diamondPath } from './isoDraw';
+import type { ViewMode } from './isoDraw';
 import type { SpriteRegistry } from './proceduralSprites';
 import { buildRoomWallSegments, getRoomPropTiles } from './roomGeometry';
 import type { SpritePool } from './spritePool';
 
 export interface SpritePassOptions {
   readonly layout: IsoLayout;
+  readonly viewMode: ViewMode;
   readonly elapsedMs: number;
   readonly flashBright: boolean;
   readonly slowPulseAlpha: number;
@@ -49,9 +51,11 @@ function drawWallSegment(
   wallH: number,
   fill: number,
   border: number,
+  fillAlpha = 0.88,
+  borderAlpha = 0.72,
 ): void {
-  g.fillStyle(fill, 0.88);
-  g.lineStyle(1, border, 0.72);
+  g.fillStyle(fill, fillAlpha);
+  g.lineStyle(1, border, borderAlpha);
   g.beginPath();
   if (side === 'N') {
     g.moveTo(sx, sy - halfH);
@@ -84,22 +88,72 @@ function getRotDepth(x: number, y: number, layer: number, layout: IsoLayout): nu
   return computeIsoDepth(rx, ry, layer);
 }
 
+function getRotFloorDepth(x: number, y: number, layout: IsoLayout): number {
+  const { rx, ry } = rotateGrid(x, y, layout.gridW, layout.gridH, layout.rotation);
+  return computeFloorDepth(rx, ry);
+}
+
+function getRotShadowDepth(x: number, y: number, layout: IsoLayout): number {
+  const { rx, ry } = rotateGrid(x, y, layout.gridW, layout.gridH, layout.rotation);
+  return computeShadowDepth(rx, ry);
+}
+
+function drawOutlineCabinetWireframe(
+  g: Phaser.GameObjects.Graphics,
+  sx: number,
+  sy: number,
+  halfW: number,
+  halfH: number,
+  boxH: number,
+): void {
+  const bw = halfW * 0.62;
+  const bh = halfH * 0.62;
+  g.lineStyle(1.4, 0x38bdf8, 0.85);
+  diamondPath(g, sx, sy, bw, bh);
+  g.strokePath();
+  diamondPath(g, sx, sy - boxH, bw, bh);
+  g.strokePath();
+  g.beginPath();
+  g.moveTo(sx - bw, sy);
+  g.lineTo(sx - bw, sy - boxH);
+  g.moveTo(sx + bw, sy);
+  g.lineTo(sx + bw, sy - boxH);
+  g.moveTo(sx, sy - bh);
+  g.lineTo(sx, sy - bh - boxH);
+  g.moveTo(sx, sy + bh);
+  g.lineTo(sx, sy + bh - boxH);
+  g.strokePath();
+}
+
 export function renderSpritePass(
   state: SimState,
   pool: SpritePool,
   registry: SpriteRegistry,
   gFloor: Phaser.GameObjects.Graphics,
+  gBackWalls: Phaser.GameObjects.Graphics,
   gFrontWalls: Phaser.GameObjects.Graphics,
   gOverlay: Phaser.GameObjects.Graphics,
   opts: SpritePassOptions,
 ): { roomLabels: Map<string, { sx: number; y: number; text: string; color: string }> } {
-  const { layout, elapsedMs, flashBright, slowPulseAlpha, selectedMachineId, showDepthGrid, escalatedIds } = opts;
+  const { layout, viewMode, elapsedMs, flashBright, slowPulseAlpha, selectedMachineId, showDepthGrid, escalatedIds } = opts;
   const { halfW, halfH, scale } = layout;
   const roomLabels = new Map<string, { sx: number; y: number; text: string; color: string }>();
+
+  const tileAlpha = viewMode === 'solid' ? 1 : viewMode === 'xray' ? 0.78 : 0.35;
+  const backFillAlpha = viewMode === 'solid' ? 0.88 : viewMode === 'xray' ? 0.28 : 0.08;
+  const backBorderAlpha = viewMode === 'solid' ? 0.72 : viewMode === 'xray' ? 0.6 : 0.85;
+  const frontFillAlpha = viewMode === 'solid' ? 0.88 : viewMode === 'xray' ? 0.22 : 0.06;
+  const frontBorderAlpha = viewMode === 'solid' ? 0.72 : viewMode === 'xray' ? 0.55 : 0.85;
+  const propAlpha = viewMode === 'solid' ? 1 : viewMode === 'xray' ? 0.38 : 0.18;
+  const stoolAlpha = viewMode === 'solid' ? 1 : viewMode === 'xray' ? 0.55 : 0.35;
+  const cabTint = viewMode === 'xray' ? 0xbae6fd : viewMode === 'outline' ? 0x7dd3fc : undefined;
 
   pool.beginFrame();
   pool.beginDebug();
   gFloor.clear();
+  gFloor.setDepth(-1400);
+  gBackWalls.clear();
+  gBackWalls.setDepth(-400);
   gFrontWalls.clear();
   gFrontWalls.setDepth(3200);
   gOverlay.clear();
@@ -128,22 +182,31 @@ export function renderSpritePass(
           : 'tile_carpet';
       const ref = registry.get(tileKey) ?? carpetRef;
       if (ref) {
-        pool.place(ref, sx, sy, getRotDepth(x, y, ISO_DEPTH_LAYERS.floor, layout));
+        pool.place(ref, sx, sy, getRotFloorDepth(x, y, layout), { alpha: tileAlpha });
       }
       if (tile.type === 'entrance') {
         gFloor.lineStyle(2, 0xf5b942, 0.85);
         diamondPath(gFloor, sx, sy, halfW * 0.72, halfH * 0.72);
         gFloor.strokePath();
       }
-      if (showDepthGrid) {
+      if (viewMode === 'outline') {
+        gFloor.lineStyle(1, 0x38bdf8, 0.35);
+        diamondPath(gFloor, sx, sy, halfW * 0.98, halfH * 0.98);
+        gFloor.strokePath();
+      } else if (showDepthGrid) {
         gFloor.lineStyle(0.8, 0x38bdf8, 0.28);
         diamondPath(gFloor, sx, sy, halfW * 0.98, halfH * 0.98);
         gFloor.strokePath();
       }
       if (tile.type === 'parts_cage') {
+        if (viewMode === 'outline') {
+          gFloor.lineStyle(1.2, 0x38bdf8, 0.75);
+          diamondPath(gFloor, sx, sy, halfW * 0.78, halfH * 0.78);
+          gFloor.strokePath();
+        }
         const propRef = registry.get(getRoomPropFrameKey('parts_cage'));
         if (propRef) {
-          pool.place(propRef, sx, sy, getRotDepth(x, y, ISO_DEPTH_LAYERS.cabinet, layout));
+          pool.place(propRef, sx, sy, getRotDepth(x, y, ISO_DEPTH_LAYERS.cabinet, layout), { alpha: propAlpha });
         }
       }
     }
@@ -158,9 +221,15 @@ export function renderSpritePass(
       for (const seg of segs) {
         const { sx, sy } = gridToIso(seg.x, seg.y, layout);
         if (seg.kind === 'back') {
-          drawWallSegment(gFloor, sx, sy, halfW, halfH, seg.side, 18 * scale, colors.back, colors.border);
+          drawWallSegment(
+            gBackWalls, sx, sy, halfW, halfH, seg.side, 18 * scale,
+            colors.back, colors.border, backFillAlpha, backBorderAlpha,
+          );
         } else {
-          drawWallSegment(gFrontWalls, sx, sy, halfW, halfH, seg.side, 7 * scale, colors.front, colors.border);
+          drawWallSegment(
+            gFrontWalls, sx, sy, halfW, halfH, seg.side, 7 * scale,
+            colors.front, colors.border, frontFillAlpha, frontBorderAlpha,
+          );
         }
       }
     }
@@ -173,7 +242,15 @@ export function renderSpritePass(
     if (propRef) {
       for (const pTile of getRoomPropTiles(room, state.grid.width, state.grid.height)) {
         const { sx, sy } = gridToIso(pTile.x, pTile.y, layout);
-        pool.place(propRef, sx, sy, getRotDepth(pTile.x, pTile.y, ISO_DEPTH_LAYERS.room_prop, layout), { scale: 0.9 });
+        if (viewMode === 'outline') {
+          gFloor.lineStyle(1.1, 0x38bdf8, 0.7);
+          diamondPath(gFloor, sx, sy, halfW * 0.72, halfH * 0.72);
+          gFloor.strokePath();
+        }
+        pool.place(propRef, sx, sy, getRotDepth(pTile.x, pTile.y, ISO_DEPTH_LAYERS.room_prop, layout), {
+          scale: 0.9,
+          alpha: propAlpha,
+        });
       }
     }
     const center = gridToIso(room.x + (room.width - 1) / 2, room.y + (room.height - 1) / 2, layout);
@@ -215,7 +292,19 @@ export function renderSpritePass(
 
     const cabRef = registry.get(getCabinetFrameKey(cabType, facing));
     if (cabRef) {
-      pool.place(cabRef, sx, sy, cabDepth, { alpha: m.state === 'POWERED_OFF' ? 0.65 : 1 });
+      const cabAlpha =
+        viewMode === 'xray'
+          ? 0.36
+          : viewMode === 'outline'
+            ? 0.16
+            : m.state === 'POWERED_OFF'
+              ? 0.65
+              : 1;
+      pool.place(cabRef, sx, sy, cabDepth, { alpha: cabAlpha, tint: cabTint });
+    }
+    if (viewMode === 'outline') {
+      const boxH = (cabType === 'poker' ? 38 : cabType === 'video' ? 54 : 52) * scale;
+      drawOutlineCabinetWireframe(gOverlay, sx, sy, halfW, halfH, boxH);
     }
 
     const off = getChairTileOffset(facing);
@@ -223,7 +312,10 @@ export function renderSpritePass(
       const chairX = m.pos.x + off.x * 0.56;
       const chairY = m.pos.y + off.y * 0.56;
       const cPt = gridToIso(chairX, chairY, layout);
-      pool.place(stoolRef, cPt.sx, cPt.sy, getRotDepth(chairX, chairY, ISO_DEPTH_LAYERS.stool, layout), { scale: 0.85 });
+      pool.place(stoolRef, cPt.sx, cPt.sy, getRotDepth(chairX, chairY, ISO_DEPTH_LAYERS.stool, layout), {
+        scale: 0.85,
+        alpha: stoolAlpha,
+      });
     }
 
     const ovDepth = getRotDepth(m.pos.x, m.pos.y, ISO_DEPTH_LAYERS.overlay, layout);
@@ -258,7 +350,7 @@ export function renderSpritePass(
     const moving = p.path.length > 0;
     const seatShift = p.state === 'PLAYING' ? -4 : 0;
     const flipX = moving && p.path[0] ? p.path[0].x < p.x : false;
-    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotDepth(p.x, p.y, ISO_DEPTH_LAYERS.shadow, layout));
+    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotShadowDepth(p.x, p.y, layout));
     const pRef = registry.get(getGuestFrameKey(p.tier ?? 'bronze'));
     if (pRef) {
       pool.place(pRef, sx, sy + seatShift - (moving ? bob : 0), getRotDepth(p.x, p.y, ISO_DEPTH_LAYERS.entity, layout), { flipX, scale: 0.86 });
@@ -273,7 +365,7 @@ export function renderSpritePass(
     const moving = t.path.length > 0;
     const flipX = moving && t.path[0] ? t.path[0].x < t.pos.x : false;
     const d = getRotDepth(t.pos.x, t.pos.y, ISO_DEPTH_LAYERS.entity, layout);
-    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotDepth(t.pos.x, t.pos.y, ISO_DEPTH_LAYERS.shadow, layout));
+    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotShadowDepth(t.pos.x, t.pos.y, layout));
     const tRef = registry.get(getStaffFrameKey(t.role, getTechTier(t)));
     if (tRef) {
       pool.place(tRef, sx, sy - (moving ? bob : 0), d, { flipX, scale: 0.92, alpha: t.suspended ? 0.5 : 1 });
@@ -286,7 +378,7 @@ export function renderSpritePass(
   if (state.inspector.status === 'ON_SITE' && state.inspector.x !== undefined && state.inspector.y !== undefined) {
     const { sx, sy } = gridToIso(state.inspector.x, state.inspector.y, layout);
     const d = getRotDepth(state.inspector.x, state.inspector.y, ISO_DEPTH_LAYERS.entity, layout);
-    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotDepth(state.inspector.x, state.inspector.y, ISO_DEPTH_LAYERS.shadow, layout));
+    if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotShadowDepth(state.inspector.x, state.inspector.y, layout));
     const iRef = registry.get('char_gaming_inspector');
     if (iRef) pool.place(iRef, sx, sy, d, { scale: 0.96 });
   }

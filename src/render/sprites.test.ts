@@ -7,7 +7,7 @@ import {
   getGuestFrameKey,
   getStaffFrameKey,
 } from './assetManifest';
-import { ISO_DEPTH_LAYERS, computeIsoDepth } from './depthSort';
+import { ISO_DEPTH_LAYERS, computeFloorDepth, computeIsoDepth, computeShadowDepth } from './depthSort';
 import { buildRoomWallSegments, getRoomPropTiles } from './roomGeometry';
 
 describe('Task 40: Isometric Sprite Atlas Pipeline & Pure Render Helpers', () => {
@@ -34,6 +34,18 @@ describe('Task 40: Isometric Sprite Atlas Pipeline & Pure Render Helpers', () =>
     expect(cabinet).toBeLessThan(overlay);
     expect(overlay).toBeLessThan(frontWall);
     expect(frontWall).toBeLessThan(overhead);
+  });
+
+  it('keeps floor and shadow depth bands strictly below all standing entities', () => {
+    const frontmostFloor = computeFloorDepth(15, 11);
+    const backmostShadow = computeShadowDepth(0, 0);
+    const frontmostShadow = computeShadowDepth(15, 11);
+    const backmostEntity = computeIsoDepth(0, 0, ISO_DEPTH_LAYERS.entity);
+
+    expect(frontmostFloor).toBeLessThan(backmostShadow);
+    expect(frontmostShadow).toBeLessThan(backmostEntity);
+    expect(computeFloorDepth(5, 6)).toBeGreaterThan(computeFloorDepth(5, 5));
+    expect(computeShadowDepth(5, 6)).toBeGreaterThan(computeShadowDepth(5, 5));
   });
 
   it('has unique assetManifest keys covering every cabinetType × facing, role, and guest tier', () => {

@@ -29,3 +29,18 @@ export function computeIsoDepth(
   const depth = (gridX + gridY) * stride + gridX * 0.01 + layerOffset * 10;
   return Math.round(depth * 1000) / 1000;
 }
+
+/**
+ * Dedicated ground depth band strictly below shadows and all standing objects.
+ * Prevents character feet from clipping under adjacent front floor tiles.
+ */
+export function computeFloorDepth(gridX: number, gridY: number): number {
+  return -2000 + Math.round(((gridX + gridY) + gridX * 0.01) * 1000) / 1000;
+}
+
+/**
+ * Dedicated contact-shadow depth band strictly above floor tiles and below standing entities.
+ */
+export function computeShadowDepth(gridX: number, gridY: number): number {
+  return -1000 + Math.round(((gridX + gridY) + gridX * 0.01) * 1000) / 1000;
+}

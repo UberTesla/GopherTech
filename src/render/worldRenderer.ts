@@ -60,6 +60,7 @@ export interface WorldRenderOptions {
 export class WorldRenderer {
   private readonly scene: Phaser.Scene;
   private readonly gridGraphics: Phaser.GameObjects.Graphics;
+  private readonly backWallGraphics: Phaser.GameObjects.Graphics;
   private readonly dynamicGraphics: Phaser.GameObjects.Graphics;
   private readonly frontWallGraphics: Phaser.GameObjects.Graphics;
   private readonly overlayGraphics: Phaser.GameObjects.Graphics;
@@ -76,6 +77,7 @@ export class WorldRenderer {
     this.scene = scene;
     this.sprites = sprites;
     this.gridGraphics = scene.add.graphics();
+    this.backWallGraphics = scene.add.graphics();
     this.dynamicGraphics = scene.add.graphics();
     this.frontWallGraphics = scene.add.graphics();
     this.overlayGraphics = scene.add.graphics();
@@ -120,7 +122,7 @@ export class WorldRenderer {
     const gGrid = this.gridGraphics;
     gGrid.clear();
     const isTopDown = layout.projection === 'topdown';
-    const useSprites = renderMode === 'sprites' && !isTopDown && viewMode === 'solid' && this.sprites !== undefined;
+    const useSprites = renderMode === 'sprites' && !isTopDown && this.sprites !== undefined;
     const flashBright = Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
     const slowPulseAlpha = 0.5 + 0.5 * Math.sin(elapsedMs / 450);
     const escalatedIds = new Set(
@@ -136,10 +138,12 @@ export class WorldRenderer {
         this.spritePool,
         this.sprites,
         gGrid,
+        this.backWallGraphics,
         this.frontWallGraphics,
         this.overlayGraphics,
         {
           layout,
+          viewMode,
           elapsedMs,
           flashBright,
           slowPulseAlpha,
@@ -261,6 +265,7 @@ export class WorldRenderer {
     }
 
     this.spritePool.hideAll();
+    this.backWallGraphics.clear();
     this.frontWallGraphics.clear();
     this.overlayGraphics.clear();
     for (let y = 0; y < state.grid.height; y += 1) {
