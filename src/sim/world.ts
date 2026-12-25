@@ -332,6 +332,7 @@ export {
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
   debugSpawnTieredCrowd,
+  debugSpawnArtShowcase,
   debugSpawnDeepCase,
   debugSpawnUnpairedTech0,
   debugStaffAction,

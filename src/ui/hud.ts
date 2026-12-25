@@ -167,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.39.3';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -217,10 +217,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   const cashStat = createStatItem('Cash', '$', currencyFmt.format(WORLD_TUNING.startingCash), 'Available casino cash');
   const repStat = createStatItem('Rep', '★', String(WORLD_TUNING.startingReputation), 'Floor reputation (0–100)');
+  const moodStat = createStatItem('Mood', '☺', '75%', 'Average guest happiness across the floor');
   const activeStat = createStatItem('Active', '●', '0', 'Cabinets currently in use by guests');
   const faultedStat = createStatItem('Faulted', '!', '0', 'Faulted or stalled cabinets needing attention');
   const statsWrap = createEl('div', 'hud-stats');
-  statsWrap.append(cashStat.root, repStat.root, activeStat.root, faultedStat.root);
+  statsWrap.append(cashStat.root, repStat.root, moodStat.root, activeStat.root, faultedStat.root);
 
   const boardChip = createEl('span', 'hud-board-chip');
   const boardRing = createTimerRing({ size: 18, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
@@ -935,6 +936,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
+    if (analytics) {
+      moodStat.valueEl.textContent = `${Math.round(analytics.summary.floorAvgHappiness)}%`;
+    }
     activeStat.valueEl.textContent = String(snapshot.activeMachines);
     faultedStat.valueEl.textContent = String(snapshot.faultedMachines);
     faultedStat.root.dataset.alert = String(snapshot.faultedMachines > 0);

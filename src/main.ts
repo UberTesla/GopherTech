@@ -49,6 +49,7 @@ import {
   debugSetReputation,
   debugSimulateVariance,
   debugSpawnAmbiguousTilt,
+  debugSpawnArtShowcase,
   debugSpawnDeepCase,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
@@ -905,6 +906,19 @@ export const hud = initHud({
       const shown = debugToggleRevealHiddenCause(gameScene.getSimState());
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Reveal Hidden Cause: ${shown ? 'ON' : 'OFF'}`);
+    },
+    onToggleRenderMode: () => {
+      const mode = gameScene.toggleRenderMode();
+      hud.announce(`[DEBUG] Render Mode: ${mode === 'sprites' ? 'Sprites (Atlas/Procedural)' : 'Minimal Placeholder'}`);
+    },
+    onToggleDepthGrid: () => {
+      const on = gameScene.toggleDepthGridOverlay();
+      hud.announce(`[DEBUG] Depth & Grid Overlay: ${on ? 'ON' : 'OFF'}`);
+    },
+    onSpawnArtShowcase: () => {
+      const res = debugSpawnArtShowcase(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] ${res.message}`);
     },
   },
 });

@@ -66,6 +66,9 @@ export interface DebugPanelCallbacks {
   ) => void;
   onTriggerRepeatCallNow?: (machineId?: string) => void;
   onToggleRevealHiddenCause?: () => void;
+  onToggleRenderMode?: () => void;
+  onToggleDepthGrid?: () => void;
+  onSpawnArtShowcase?: () => void;
 }
 
 export interface DebugPanelController {
@@ -464,6 +467,15 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }, 'accent'),
   );
 
+  // 17. Task 40: Sprites & Visuals
+  const task40Section = makeSection('Task 40: Sprites & Visuals');
+  task40Section.body.classList.add('hud-debug-grid-3');
+  task40Section.body.append(
+    makeDebugBtn('Sprites / Min', () => callbacks.onToggleRenderMode?.(), 'accent'),
+    makeDebugBtn('Depth & Grid', () => callbacks.onToggleDepthGrid?.(), 'warn'),
+    makeDebugBtn('Art Showcase', () => callbacks.onSpawnArtShowcase?.(), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -477,6 +489,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task37Section.root,
     task38Section.root,
     task39Section.root,
+    task40Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

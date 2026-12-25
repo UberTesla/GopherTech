@@ -79,8 +79,10 @@ import {
   tickWorld,
 } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import { ATLAS_DATA_PATH, ATLAS_IMAGE_PATH, ATLAS_KEY } from './assetManifest';
 import { IsoCameraInput } from './cameraInput';
 import { pickMovingEntityAtWorld } from './entityPicking';
+import { ensureFloorSprites } from './proceduralSprites';
 import {
   DEFAULT_CAMERA,
   ISO_LAYOUT_CONFIG,
@@ -311,6 +313,8 @@ export class GameScene extends Phaser.Scene {
   private projection: ProjectionMode = loadSavedProjection();
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
+  private renderMode: 'sprites' | 'placeholder' = 'sprites';
+  private showDepthGrid = false;
   private onProjectionChange?: (mode: ProjectionMode) => void;
   private layout: IsoLayout;
   private worldBounds: IsoWorldBounds;
@@ -597,8 +601,29 @@ export class GameScene extends Phaser.Scene {
     return pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height ? pos : null;
   }
 
+  public getRenderMode(): 'sprites' | 'placeholder' { return this.renderMode; }
+  public toggleRenderMode(): 'sprites' | 'placeholder' {
+    this.renderMode = this.renderMode === 'sprites' ? 'placeholder' : 'sprites';
+    this.renderFrame();
+    return this.renderMode;
+  }
+  public getShowDepthGrid(): boolean { return this.showDepthGrid; }
+  public toggleDepthGridOverlay(): boolean {
+    this.showDepthGrid = !this.showDepthGrid;
+    this.renderFrame();
+    return this.showDepthGrid;
+  }
+
+  public preload(): void {
+    this.load.on('loaderror', () => {
+      // Optional drop-in atlas missing — procedural canvas fallback takes over seamlessly.
+    });
+    this.load.atlas(ATLAS_KEY, ATLAS_IMAGE_PATH, ATLAS_DATA_PATH);
+  }
+
   public create(): void {
-    this.worldRenderer = new WorldRenderer(this);
+    const sprites = ensureFloorSprites(this);
+    this.worldRenderer = new WorldRenderer(this, sprites);
     this.rebuildWorldLayout();
     this.recenterCamera(false);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
@@ -1140,6 +1165,9 @@ export class GameScene extends Phaser.Scene {
     this.worldRenderer?.render(this.simState, {
       layout: this.layout,
       viewMode: this.viewMode,
+      renderMode: this.renderMode,
+      showDepthGrid: this.showDepthGrid,
+      cameraZoom: this.cameras?.main?.zoom ?? 1,
       selectedMachineId: this.selectedMachineId,
       selectedEntity: this.selectedEntity,
       hoveredTile: this.hoveredTile,

@@ -864,3 +864,43 @@ export function debugToggleRevealHiddenCause(state: SimState): boolean {
   state.debugRevealHiddenCause = next;
   return next;
 }
+
+export function debugSpawnArtShowcase(state: SimState): { placed: number; message: string } {
+  const types: readonly ('reel' | 'video' | 'poker')[] = ['reel', 'video', 'poker'];
+  const facings: readonly CabinetFacing[] = ['N', 'S', 'E', 'W'];
+  let placed = 0;
+
+  for (let i = 0; i < state.machines.length && i < 12; i += 1) {
+    const m = state.machines[i];
+    const t = types[Math.floor(i / 4) % 3];
+    const f = facings[i % 4];
+    m.cabinetType = t;
+    m.facing = f;
+    m.denom = i === 0 || i === 6 ? 25 : i % 3 === 0 ? 5 : 0.25;
+    m.modelId = m.denom >= 5 ? 'high_limit' : 'video';
+    if (i === 0) {
+      m.state = 'IN_USE';
+      m.activeFaultId = null;
+    } else if (i === 1) {
+      m.state = 'FAULTED';
+      m.activeFaultId = 'BILL_VAL_JAM';
+    } else if (i === 2) {
+      m.state = 'JACKPOT_LOCKUP';
+      m.pendingPayoutAmount = 2500;
+      m.needsPayout = false;
+    } else if (i === 3) {
+      m.state = 'OUT_OF_SERVICE';
+      m.oosReason = 'MANUAL';
+      m.oosDetail = 'Showcase';
+    } else if (i === 4) {
+      m.state = 'REPAIRING';
+      m.activeFaultId = 'TOUCH_DRIFT';
+    }
+    placed += 1;
+  }
+
+  return {
+    placed,
+    message: `Showcase applied across ${placed} cabinets (Reel/Video/Poker × N/S/E/W + overlays + $25 high-denom)`,
+  };
+}

@@ -1,17 +1,18 @@
 :root {
   color-scheme: dark;
   --hud-font-size: 14px;
-  --hud-bg: rgba(15, 23, 42, 0.88);
-  --hud-surface: #1e293b;
-  --hud-surface-strong: #0f172a;
-  --hud-border: #475569;
-  --hud-text: #f8fafc;
-  --hud-muted: #cbd5e1;
-  --hud-accent: #38bdf8;
-  --hud-accent-bg: #0369a1;
+  --hud-bg: rgba(7, 26, 34, 0.92);
+  --hud-surface: #0e2a36;
+  --hud-surface-strong: #061820;
+  --hud-border: rgba(45, 212, 191, 0.28);
+  --hud-text: #f0fdfa;
+  --hud-muted: #99cbd0;
+  --hud-accent: #2dd4bf;
+  --hud-accent-bg: #0f766e;
+  --hud-gold: #f5b942;
   --hud-danger: #f87171;
   --hud-danger-bg: #7f1d1d;
-  --hud-warn: #fbbf24;
+  --hud-warn: #f5b942;
   --hud-warn-bg: #78350f;
   --hud-ok: #4ade80;
 }
@@ -140,11 +141,13 @@ body {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 6px 10px;
-  border: 1px solid var(--hud-border);
-  border-radius: 10px;
-  background: var(--hud-bg);
-  backdrop-filter: blur(6px);
+  padding: 6px 11px;
+  border: 1px solid rgba(245, 185, 66, 0.34);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(10, 34, 44, 0.95), rgba(6, 22, 30, 0.92));
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(8px);
+  -webkit-font-smoothing: antialiased;
 }
 
 .hud-stats {

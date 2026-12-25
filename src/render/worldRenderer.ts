@@ -23,6 +23,9 @@ import {
 } from './isoDraw';
 import type { PlacementPreview, ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
+import type { SpriteRegistry } from './proceduralSprites';
+import { SpritePool } from './spritePool';
+import { renderSpritePass } from './spriteRenderPass';
 import { drawWorldTimerRing } from './timerRingDraw';
 
 type Renderable =
@@ -43,6 +46,9 @@ import type { SelectedEntityRef } from './GameScene';
 export interface WorldRenderOptions {
   readonly layout: IsoLayout;
   readonly viewMode: ViewMode;
+  readonly renderMode?: 'sprites' | 'placeholder';
+  readonly showDepthGrid?: boolean;
+  readonly cameraZoom?: number;
   readonly selectedMachineId: string | null;
   readonly selectedEntity?: SelectedEntityRef | null;
   readonly hoveredTile?: GridPos | null;
@@ -55,6 +61,10 @@ export class WorldRenderer {
   private readonly scene: Phaser.Scene;
   private readonly gridGraphics: Phaser.GameObjects.Graphics;
   private readonly dynamicGraphics: Phaser.GameObjects.Graphics;
+  private readonly frontWallGraphics: Phaser.GameObjects.Graphics;
+  private readonly overlayGraphics: Phaser.GameObjects.Graphics;
+  private readonly spritePool: SpritePool;
+  private readonly sprites?: SpriteRegistry;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
   private readonly cabinetBadges = new Map<string, Phaser.GameObjects.Text>();
   private readonly roomLabels = new Map<string, Phaser.GameObjects.Text>();
@@ -62,10 +72,14 @@ export class WorldRenderer {
   private activePopups: FloatingPopup[] = [];
   private readonly textRes: number;
 
-  constructor(scene: Phaser.Scene) {
+  constructor(scene: Phaser.Scene, sprites?: SpriteRegistry) {
     this.scene = scene;
+    this.sprites = sprites;
     this.gridGraphics = scene.add.graphics();
     this.dynamicGraphics = scene.add.graphics();
+    this.frontWallGraphics = scene.add.graphics();
+    this.overlayGraphics = scene.add.graphics();
+    this.spritePool = new SpritePool(scene);
     this.textRes = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
   }
 
@@ -88,12 +102,167 @@ export class WorldRenderer {
   }
 
   public render(state: SimState, opts: WorldRenderOptions): void {
-    const { layout, viewMode, selectedMachineId, selectedEntity, hoveredTile, placementPreview, focusedTechId, elapsedMs } = opts;
+    const {
+      layout,
+      viewMode,
+      renderMode = 'sprites',
+      showDepthGrid = false,
+      cameraZoom = 1,
+      selectedMachineId,
+      selectedEntity,
+      hoveredTile,
+      placementPreview,
+      focusedTechId,
+      elapsedMs,
+    } = opts;
     const { halfW, halfH, scale } = layout;
 
     const gGrid = this.gridGraphics;
     gGrid.clear();
     const isTopDown = layout.projection === 'topdown';
+    const useSprites = renderMode === 'sprites' && !isTopDown && viewMode === 'solid' && this.sprites !== undefined;
+    const flashBright = Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
+    const slowPulseAlpha = 0.5 + 0.5 * Math.sin(elapsedMs / 450);
+    const escalatedIds = new Set(
+      state.tickets.filter((t) => t.status !== 'RESOLVED' && t.needsEscalation === true).map((t) => t.machineId),
+    );
+    const condenseBadges = cameraZoom < 0.85;
+
+    if (useSprites && this.sprites) {
+      this.dynamicGraphics.clear();
+      this.dynamicGraphics.setDepth(3350);
+      const { roomLabels } = renderSpritePass(
+        state,
+        this.spritePool,
+        this.sprites,
+        gGrid,
+        this.frontWallGraphics,
+        this.overlayGraphics,
+        {
+          layout,
+          elapsedMs,
+          flashBright,
+          slowPulseAlpha,
+          selectedMachineId,
+          cameraZoom,
+          showDepthGrid,
+          escalatedIds,
+        },
+      );
+      const activeRoomIds = new Set<string>();
+      const roomLabelSize = Math.max(9, Math.min(11, Math.floor(10 * scale)));
+      for (const [id, info] of roomLabels.entries()) {
+        activeRoomIds.add(id);
+        let rLabel = this.roomLabels.get(id);
+        if (!rLabel) {
+          rLabel = this.scene.add.text(info.sx, info.y, info.text, {
+            fontFamily: 'system-ui, sans-serif',
+            fontSize: `${roomLabelSize}px`,
+            fontStyle: 'bold',
+            color: info.color,
+            backgroundColor: 'rgba(7, 26, 34, 0.86)',
+            padding: { x: 4, y: 1 },
+          }).setOrigin(0.5, 0.5).setResolution(this.textRes).setDepth(3800);
+          this.roomLabels.set(id, rLabel);
+        } else {
+          rLabel.setText(info.text).setFontSize(`${roomLabelSize}px`).setColor(info.color).setPosition(info.sx, info.y).setVisible(!condenseBadges);
+        }
+      }
+      for (const [id, rLabel] of this.roomLabels.entries()) {
+        if (!activeRoomIds.has(id)) { rLabel.destroy(); this.roomLabels.delete(id); }
+      }
+
+      const activeTechIds = new Set<string>();
+      for (const t of state.techs) {
+        activeTechIds.add(t.id);
+        const pt = gridToIso(t.pos.x, t.pos.y, layout);
+        const initials = getStaffInitials(t);
+        const color = RENDER_CONFIG.roleLabelColors[t.role];
+        let lbl = this.techLabels.get(t.id);
+        if (!lbl) {
+          lbl = this.scene.add.text(pt.sx, pt.sy - 48, initials, {
+            fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontStyle: 'bold',
+            color, backgroundColor: 'rgba(7, 26, 34, 0.85)', padding: { x: 3, y: 1 },
+          }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(3850);
+          this.techLabels.set(t.id, lbl);
+        } else {
+          lbl.setText(initials).setColor(color).setPosition(pt.sx, pt.sy - 48).setVisible(!condenseBadges);
+        }
+      }
+      for (const [id, lbl] of this.techLabels.entries()) {
+        if (!activeTechIds.has(id)) { lbl.destroy(); this.techLabels.delete(id); }
+      }
+
+      const activeBadgeIds = new Set<string>();
+      for (const m of state.machines) {
+        const txt =
+          m.state === 'JACKPOT_LOCKUP' ? (m.needsPayout ? 'PAYOUT!' : 'JACKPOT!')
+            : m.diagnosticCase?.isRepeatCall ? 'REPEAT CALL'
+              : m.diagnosticCase?.stumpedByTechId || escalatedIds.has(m.id) ? 'STUMPED'
+                : !condenseBadges && m.state === 'OUT_OF_SERVICE' ? 'OOS'
+                  : !condenseBadges && m.needsCoinTest && m.state === 'IDLE' ? 'COIN TEST'
+                    : null;
+        if (!txt) continue;
+        activeBadgeIds.add(m.id);
+        const pt = gridToIso(m.pos.x, m.pos.y, layout);
+        const by = pt.sy - 72;
+        const bCol = txt === 'JACKPOT!' ? '#fef08a' : txt === 'PAYOUT!' || txt === 'REPEAT CALL' ? '#fecaca' : '#e0f2fe';
+        let b = this.cabinetBadges.get(m.id);
+        if (!b) {
+          b = this.scene.add.text(pt.sx, by, txt, {
+            fontFamily: 'system-ui, sans-serif', fontSize: '9px', fontStyle: 'bold',
+            color: bCol, backgroundColor: 'rgba(7, 26, 34, 0.9)', padding: { x: 3, y: 1 },
+          }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(3900);
+          this.cabinetBadges.set(m.id, b);
+        } else {
+          b.setText(txt).setColor(bCol).setPosition(pt.sx, by).setVisible(true);
+        }
+      }
+      for (const [id, b] of this.cabinetBadges.entries()) {
+        if (!activeBadgeIds.has(id)) { b.destroy(); this.cabinetBadges.delete(id); }
+      }
+
+      if (hoveredTile && isInBounds(state.grid, hoveredTile)) {
+        const { sx, sy } = gridToIso(hoveredTile.x, hoveredTile.y, layout);
+        this.dynamicGraphics.lineStyle(1.8, 0x2dd4bf, 0.8);
+        diamondPath(this.dynamicGraphics, sx, sy, halfW * 0.94, halfH * 0.94);
+        this.dynamicGraphics.strokePath();
+      }
+
+      if (placementPreview) {
+        if ((placementPreview.mode === 'place_room' || placementPreview.mode === 'move_room') && placementPreview.roomId) {
+          const def = CASINO_ROOM_DEFS[placementPreview.roomId];
+          const w = placementPreview.roomWidth ?? def.width;
+          const h = placementPreview.roomHeight ?? def.height;
+          const existingRoom = getRoom(state, placementPreview.roomId);
+          const origin = hoveredTile ?? placementPreview.anchorPos ?? (existingRoom ? { x: existingRoom.x, y: existingRoom.y } : null);
+          if (origin) {
+            const validation = validateRoomFootprint(state, placementPreview.roomId, origin.x, origin.y, w, h, {
+              ignoreRoomId: placementPreview.mode === 'move_room' ? placementPreview.roomId : undefined,
+              facing: placementPreview.facing,
+            });
+            drawRoomPlacementPreview(this.dynamicGraphics, origin, w, h, validation, layout);
+          }
+        } else if (placementPreview.mode === 'set_room_door' && placementPreview.roomId) {
+          const room = getRoom(state, placementPreview.roomId);
+          if (room) drawRoomDoorCandidates(this.dynamicGraphics, room, layout, hoveredTile ?? null);
+        } else {
+          const previewPos = hoveredTile ?? placementPreview.anchorPos ?? null;
+          if (previewPos && isInBounds(state.grid, previewPos)) {
+            const tile = state.grid.tiles[previewPos.y][previewPos.x];
+            const validTile = tile.type === 'floor' && tile.entityId === null;
+            const front = getCabinetFrontTile(previewPos, placementPreview.facing);
+            const frontClear = isInBounds(state.grid, front) && isWalkableTile(state.grid, front);
+            drawPlacementPreview(this.dynamicGraphics, previewPos, placementPreview, validTile, frontClear, layout);
+          }
+        }
+      }
+      return;
+    }
+
+    this.spritePool.hideAll();
+    this.frontWallGraphics.clear();
+    this.overlayGraphics.clear();
     for (let y = 0; y < state.grid.height; y += 1) {
       for (let x = 0; x < state.grid.width; x += 1) {
         const { sx, sy } = gridToIso(x, y, layout);
@@ -164,8 +333,6 @@ export class WorldRenderer {
     }
 
     const g = this.dynamicGraphics;
-    const flashBright = Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
-    const slowPulseAlpha = 0.5 + 0.5 * Math.sin(elapsedMs / 450);
     g.clear();
 
     const items: Renderable[] = [];
@@ -196,9 +363,6 @@ export class WorldRenderer {
     }
     items.sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.rx - b.rx));
 
-    const escalatedIds = new Set(
-      state.tickets.filter((t) => t.status !== 'RESOLVED' && t.needsEscalation === true).map((t) => t.machineId),
-    );
     const activeTechIds = new Set<string>();
     const activeBadgeIds = new Set<string>();
     let sawInspector = false;
@@ -459,6 +623,7 @@ export class WorldRenderer {
   }
 
   public clearPooledLabels(): void {
+    this.spritePool.destroy();
     for (const label of this.techLabels.values()) label.destroy();
     this.techLabels.clear();
     for (const label of this.cabinetBadges.values()) label.destroy();
@@ -479,7 +644,7 @@ export class WorldRenderer {
     const text = this.scene.add.text(sx, startY, ev.text, {
       fontFamily: 'system-ui, sans-serif', fontSize: '12px', fontStyle: 'bold',
       color: RENDER_CONFIG.eventColors[ev.kind], stroke: '#020617', strokeThickness: 3,
-    }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(1000);
+    }).setOrigin(0.5, 1).setResolution(this.textRes).setDepth(5000);
     this.activePopups.push({ text, elapsedMs: 0, startY });
   }
 }
