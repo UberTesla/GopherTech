@@ -152,6 +152,7 @@ export interface HudController {
     opsKpis?: OpsKpiSummary,
     auditLog?: readonly AuditReportEntry[],
     rooms?: readonly RoomSnapshot[],
+    flaggedMachines?: readonly { id: string; label: string; tag: string; tone: 'warn' | 'danger' | 'accent' }[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -169,7 +170,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.42.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.42.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });

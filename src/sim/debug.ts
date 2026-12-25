@@ -894,14 +894,6 @@ export function debugSetCoinTestOutcome(
   return mode;
 }
 
-export function debugSetCoinTestOutcome(
-  state: SimState,
-  mode: CoinTestDebugOutcome,
-): CoinTestDebugOutcome {
-  state.debugCoinTestOutcome = mode;
-  return mode;
-}
-
 export function debugFlagMachineMeal(
   state: SimState,
   machineId?: string,

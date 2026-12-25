@@ -316,7 +316,7 @@ export function completeMachineAudit(
 
   const shift = getEffectiveShiftState(state);
   const initials = getStaffInitials(tech);
-  const dotted = formatDottedInitials(initials);
+  const dotted = formatDottedInitials(tech);
   const cabLabel = machine.id.toUpperCase();
 
   if (mode === 'audit_only') {
