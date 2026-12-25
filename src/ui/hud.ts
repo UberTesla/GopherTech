@@ -110,7 +110,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.5.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.6.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -295,7 +295,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
   storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
   placeCageBtn.addEventListener('click', () => togglePlacement('place_stored_cage'));
-  cancelPlaceBtn.addEventListener('click', () => { setPlacementMode(null); callbacks.onPlacementModeChange(null); buildDrawer.close(); });
+  cancelPlaceBtn.addEventListener('click', () => cancelPlacement());
   buildGrid.append(cabinetBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
   buildDrawer.body.append(buildGrid);
 
@@ -341,8 +341,32 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   selectOpsTab('tickets');
 
   // Cabinet Inspector & live status banner
-  const statusEl = createEl('p', 'hud-status');
-  statusEl.setAttribute('role', 'status'); statusEl.hidden = true;
+  const statusEl = createEl('div', 'hud-status');
+  statusEl.setAttribute('role', 'status');
+  statusEl.hidden = true;
+  const statusTextEl = createEl('span', 'hud-status-text');
+  const statusCancelBtn = createEl('button', 'hud-btn hud-status-cancel', '✕ Cancel');
+  statusCancelBtn.type = 'button';
+  statusCancelBtn.hidden = true;
+  statusCancelBtn.dataset.tooltip = 'Cancel build or move (Esc / Right-click)';
+  statusCancelBtn.setAttribute('aria-label', 'Cancel build or move');
+  statusEl.append(statusTextEl, statusCancelBtn);
+
+  const cancelPlacement = (): void => {
+    if (currentPlacementMode === null) return;
+    setPlacementMode(null);
+    callbacks.onPlacementModeChange(null);
+    buildDrawer.close();
+  };
+  statusCancelBtn.addEventListener('click', cancelPlacement);
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape' && currentPlacementMode !== null && !document.querySelector('dialog[open]')) {
+      event.preventDefault();
+      cancelPlacement();
+    }
+  };
+  window.addEventListener('keydown', handleKeyDown);
   const inspector = createCabinetInspector({
     onPrioritize: (id) => { if (callbacks.onPrioritizeMachine?.(id)) announce(`Priority dispatch queued for ${id}`); },
     onTogglePower: (id) => announce(callbacks.onTogglePower?.(id) ? `Toggled power on ${id}` : `Cannot toggle power on ${id} right now`),
@@ -416,20 +440,27 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     storageBtn.setAttribute('aria-pressed', String(mode === 'deploy_stored'));
     placeCageBtn.setAttribute('aria-pressed', String(mode === 'place_stored_cage'));
     cancelPlaceBtn.hidden = mode === null;
+    statusEl.dataset.placement = String(mode !== null);
+    statusCancelBtn.hidden = mode === null;
     if (message) announce(message);
     else if (mode === 'cabinet') announce('Tap an empty floor tile to place a cabinet');
     else if (mode === 'parts_cage') announce('Tap an empty floor tile to place a parts cage');
     else if (mode === 'deploy_stored') announce('Tap an empty floor tile to deploy from storage');
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
+    else if (mode === 'move_machine') announce('Tap an empty floor tile to move cabinet');
     else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
-    else if (statusTimer === undefined) { statusEl.hidden = true; statusEl.textContent = ''; }
+    else {
+      if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }
+      statusEl.hidden = true;
+      statusTextEl.textContent = '';
+    }
   }
 
   function announce(message: string): void {
     if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }
-    statusEl.textContent = message; statusEl.hidden = false;
+    statusTextEl.textContent = message; statusEl.hidden = false;
     if (currentPlacementMode === null) {
-      statusTimer = window.setTimeout(() => { statusEl.hidden = true; statusEl.textContent = ''; statusTimer = undefined; }, HUD_CONFIG.statusClearDelayMs);
+      statusTimer = window.setTimeout(() => { statusEl.hidden = true; statusTextEl.textContent = ''; statusTimer = undefined; }, HUD_CONFIG.statusClearDelayMs);
     }
   }
 
@@ -488,6 +519,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   function destroy(): void {
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
+    window.removeEventListener('keydown', handleKeyDown);
     controlStrip.destroy();
     staffPanel.destroy();
     drawers.destroy();

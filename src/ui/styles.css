@@ -408,6 +408,12 @@ body {
 }
 
 .hud-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-inline-size: 100%;
   margin: 0;
   padding: 5px 12px;
   border: 1px solid var(--hud-accent);
@@ -416,6 +422,25 @@ body {
   font-size: 0.8rem;
   font-weight: 600;
   text-align: center;
+}
+
+.hud-status[data-placement='true'] {
+  border-width: 2px;
+  border-color: var(--hud-warn);
+  padding: 4px 6px 4px 12px;
+}
+
+.hud-status-cancel {
+  min-inline-size: auto;
+  min-block-size: 1.75rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border-color: var(--hud-danger);
+  background: var(--hud-danger-bg);
+  color: #fee2e2;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.1;
 }
 
 .hud-bottom-bar {
@@ -475,6 +500,11 @@ body {
     min-block-size: 2.75rem;
     padding: 8px 12px;
   }
+
+  .hud-status-cancel {
+    min-block-size: 2.15rem;
+    padding: 5px 12px;
+  }
 }
 
 @media (max-width: 599px) {
@@ -532,6 +562,10 @@ body {
   .hud-bottom-wrap {
     inline-size: 100%;
     align-items: stretch;
+  }
+
+  .hud-status {
+    align-self: center;
   }
 
   .hud-bottom-bar {
@@ -595,6 +629,7 @@ body {
   .hud-board-chip,
   .hud-version-pill,
   .hud-status,
+  .hud-status-cancel,
   .hud-btn {
     background: Canvas;
     color: ButtonText;

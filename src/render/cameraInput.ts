@@ -7,6 +7,7 @@ const SUPPORTS_POPOVER =
 
 export interface CameraInputCallbacks {
   onTap: (sx: number, sy: number) => void;
+  onRightClick?: () => void;
   onEscape: () => void;
   onPan: (dx: number, dy: number) => void;
   onZoomAt: (zoomFactor: number, screenX: number, screenY: number) => void;
@@ -285,15 +286,16 @@ export class IsoCameraInput {
       this.isDragging = false;
     }
     const isPrimaryTap = pointer.wasTouch || pointer.button === 0;
+    const isRightClick = !pointer.wasTouch && pointer.button === 2;
     if (
       hadOrigin &&
       !wasDragging &&
       !this.isCanvasInputBlocked() &&
-      isPrimaryTap &&
       this.isCanvasElement(pointer.downElement) &&
       this.isCanvasElement(pointer.upElement)
     ) {
-      this.callbacks.onTap(pointer.x, pointer.y);
+      if (isPrimaryTap) this.callbacks.onTap(pointer.x, pointer.y);
+      else if (isRightClick) this.callbacks.onRightClick?.();
     }
   }
 }

@@ -478,10 +478,16 @@ export class GameScene extends Phaser.Scene {
 
     this.cameraInput = new IsoCameraInput(this, {
       onTap: (sx, sy) => this.handleTap(sx, sy),
-      onEscape: () => {
-        if (this.selectedMachineId !== null || this.isPlacementActive) {
-          this.clearSelection();
+      onRightClick: () => {
+        if (this.isPlacementActive) {
           this.onTileClick?.({ x: -1, y: -1 });
+        }
+      },
+      onEscape: () => {
+        if (this.isPlacementActive) {
+          this.onTileClick?.({ x: -1, y: -1 });
+        } else if (this.selectedMachineId !== null || this.selectedEntity !== null) {
+          this.clearSelection();
         }
       },
       onPan: (dx, dy) => this.panByScreen(dx, dy),
