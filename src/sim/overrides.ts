@@ -133,6 +133,9 @@ export function setMachineOos(
     state: 'OUT_OF_SERVICE',
     oosReason: reason,
     oosDetail: detail,
+    ...(reason === 'fine' || reason === 'GAMING_SHUTDOWN' || reason === 'gaming' || reason === 'AWAITING_BOARD'
+      ? { lastAudited: undefined }
+      : {}),
     patronId: null,
     assignedTechId: null,
     frustrationSec: 0,

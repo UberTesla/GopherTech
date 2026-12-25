@@ -246,7 +246,7 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
     expect(fail1.requiresSeniorRetry).toBe(false);
     expect(state.machines[0].needsCoinTest).toBe(true);
     expect(state.machines[0].state).toBe('IDLE');
-    expect(state.machines[0].oosReason).toBeUndefined();
+    expect(state.machines[0].oosReason).toBe('coin_test');
     expect(state.machines[0].coinTestFailures).toBe(1);
     expect(state.machines[0].mealLog.at(-1)?.missedSignOff).toBe(true);
     expect(t0.disciplineLevel).toBe(0);

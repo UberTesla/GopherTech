@@ -54,7 +54,7 @@ function getInspectorAnchor(state: SimState): { x: number; y: number } {
     state.machines.find(
       (m) =>
         m.state === 'AWAITING_INSPECTOR' ||
-        (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+        (m.state === 'OUT_OF_SERVICE' && (m.oosReason === 'AWAITING_BOARD' || m.oosReason === 'gaming')),
     ) ??
     state.machines.find(
       (m) =>
@@ -71,7 +71,7 @@ function attributeBoardFee(state: SimState, fee: number): void {
   const waiting = state.machines.filter(
     (m) =>
       m.state === 'AWAITING_INSPECTOR' ||
-      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+      (m.state === 'OUT_OF_SERVICE' && (m.oosReason === 'AWAITING_BOARD' || m.oosReason === 'gaming')),
   );
   if (waiting.length === 0) return;
   const share = fee / waiting.length;
@@ -178,7 +178,7 @@ function hasMachineAwaitingGaming(state: SimState): boolean {
   return state.machines.some(
     (m) =>
       m.state === 'AWAITING_INSPECTOR' ||
-      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+      (m.state === 'OUT_OF_SERVICE' && (m.oosReason === 'AWAITING_BOARD' || m.oosReason === 'gaming')),
   );
 }
 

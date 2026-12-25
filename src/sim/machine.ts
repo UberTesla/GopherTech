@@ -197,6 +197,7 @@ export function setAwaitingInspector(machine: Machine): Machine {
     state: 'AWAITING_INSPECTOR',
     assignedTechId: null,
     inspectorCleared: false,
+    lastAudited: undefined,
   };
 }
 

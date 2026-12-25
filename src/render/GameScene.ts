@@ -15,6 +15,7 @@ import {
 } from '../sim/guests';
 import type { StaffContextResult } from '../sim/guests';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
+import { hasEligibleAuditorOnShift } from '../sim/machineAudit';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
 import { countWaitingForGaming, getGamingMood, getMaxPrioritySlots, isPolicyEffective } from '../sim/policyConfig';
@@ -147,6 +148,7 @@ export interface MachineInspectionSnapshot {
   readonly waitingForGaming?: number;
   readonly canDismissGaming?: boolean;
   readonly dismissGamingReason?: string;
+  readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
 }
 
@@ -1214,6 +1216,7 @@ export class GameScene extends Phaser.Scene {
       waitingForGaming: countWaitingForGaming(this.simState),
       canDismissGaming: dismissCheck.ok,
       ...(dismissCheck.reason ? { dismissGamingReason: dismissCheck.reason } : {}),
+      hasEligibleAuditorOnShift: hasEligibleAuditorOnShift(this.simState),
       debugRevealHiddenCause: Boolean(this.simState.debugRevealHiddenCause),
     });
   }

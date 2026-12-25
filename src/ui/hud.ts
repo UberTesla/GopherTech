@@ -8,7 +8,7 @@ import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -78,6 +78,8 @@ export interface HudCallbacks {
   onSweepCoinTests?: () => number;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
+  onRequestMachineAudit?: (machineId: string, mode: MachineAuditMode, forceClearSeat?: boolean) => { ok: boolean; reason?: string; queued?: boolean; requiresSeatConfirm?: boolean };
+  onCancelMachineAudit?: (machineId: string) => boolean;
   onSelectTech?: (techId: string) => void;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
@@ -167,7 +169,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.41.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.42.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -680,6 +682,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
           : 'Cannot dismiss Gaming inspector right now',
       );
     },
+    onFocusMachine: focusMachineFromDrawer,
   });
   const selectPoliciesTab = (tab: 'policies' | 'audits'): void => {
     policiesMainTabBtn.setAttribute('aria-pressed', String(tab === 'policies'));
@@ -770,6 +773,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
     onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Queued coin test on ${id.toUpperCase()}` : 'Coin test already queued or unavailable'),
     onForceReopen: (id) => announce(callbacks.onForceReopen?.(id) ? `Gaming violation! ${id.toUpperCase()} reopened without coin test` : 'Cannot reopen right now'),
+    onRequestMachineAudit: (id, mode, forceClearSeat) => {
+      const res = callbacks.onRequestMachineAudit?.(id, mode, forceClearSeat);
+      if (!res) return;
+      if (!res.ok) announce(res.reason ?? 'Cannot audit cabinet right now');
+      else announce(`${mode === 'audit_only' ? 'Spot audit' : 'Audit & remediate'} ${res.queued ? 'queued' : 'dispatched'} for ${id.toUpperCase()}`);
+    },
+    onCancelMachineAudit: (id) => announce(callbacks.onCancelMachineAudit?.(id) ? `Cancelled audit on ${id.toUpperCase()}` : 'No pending audit'),
     onRotate: (id) => callbacks.onRotateCabinet?.(id),
     onSetParHold: (id, pct) => {
       if (callbacks.onSetParHold?.(id, pct)) {
@@ -944,6 +954,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     opsKpis?: OpsKpiSummary,
     auditLog?: readonly AuditReportEntry[],
     rooms?: readonly RoomSnapshot[],
+    flaggedMachines?: readonly { id: string; label: string; tag: string; tone: 'warn' | 'danger' | 'accent' }[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -1094,6 +1105,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         canDismissGaming,
         snapshot.pendingCoinTests,
         latestInternalAudit,
+        flaggedMachines ?? [],
       );
     }
 

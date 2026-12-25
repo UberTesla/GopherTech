@@ -147,6 +147,19 @@ export {
 } from './coinTest';
 export type { CoinTestResolutionResult } from './coinTest';
 export {
+  MACHINE_AUDIT_TUNING,
+  cancelMachineAudit,
+  claimNextMachineAuditJob,
+  completeMachineAudit,
+  getMachineAuditBlockReason,
+  hasEligibleAuditorOnShift,
+  hasGamingSealDiscrepancy,
+  invalidateMachineAudit,
+  isEligibleMachineAuditor,
+  requestMachineAudit,
+} from './machineAudit';
+export type { MachineAuditCompletionResult, MachineAuditRequestResult } from './machineAudit';
+export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   TERMINATION_DISPUTE_TUNING,
@@ -317,11 +330,14 @@ export {
   debugAdvanceShift,
   debugClearFloorEvent,
   debugClearMetricsHistory,
+  debugCompleteMachineAuditNow,
   debugDeliverPartOrders,
   debugDropStaffStamina,
   debugFireWithoutFinal,
+  debugFlagMachineMeal,
   debugFlagMultipleCoinTests,
   debugForceBlindSwapBreakage,
+  debugInjectUnflaggedSealIssue,
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,

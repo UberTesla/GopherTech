@@ -120,7 +120,9 @@ export function createInspectorOos(callbacks: InspectorOosCallbacks): InspectorO
     }
 
     currentMachineId = machine.id;
-    const isOos = machine.state === 'OUT_OF_SERVICE';
+    const isOos =
+      machine.state === 'OUT_OF_SERVICE' &&
+      !(machine.oosReason === 'coin_test' && Boolean(machine.needsCoinTest));
     const isPending = Boolean(machine.pendingRemoval || machine.pendingInstall);
 
     oosElement.hidden = !isOos;

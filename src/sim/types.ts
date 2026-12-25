@@ -141,6 +141,26 @@ export interface CoinTestStats {
 
 export type CoinTestDebugOutcome = 'normal' | 'force_pass' | 'force_fail';
 
+export type MachineAuditMode = 'audit_only' | 'remediate';
+
+export type MachineAuditStatus = 'verified' | 'flagged';
+
+export interface MachineAuditRecord {
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly byTechId: string;
+  status: MachineAuditStatus;
+}
+
+export interface PendingMachineAudit {
+  readonly mode: MachineAuditMode;
+  assignedTechId?: string;
+  readonly requestedAt: number;
+  progressSec: number;
+  readonly durationSec: number;
+}
+
 export type FaultSeverity = 1 | 2 | 3;
 
 export interface FaultDef {
@@ -336,6 +356,9 @@ export interface Machine {
   coinTestFailures?: number;
   requiresSeniorCoinTest?: boolean;
   lastCoinTest?: LastCoinTestRecord;
+  lastAudited?: MachineAuditRecord;
+  pendingAudit?: PendingMachineAudit;
+  unflaggedSealIssue?: boolean;
   facing?: CabinetFacing;
   modelId?: CabinetModelId;
   cabinetType?: CabinetType;
@@ -361,6 +384,7 @@ export type FloorJobKind =
   | 'coin_test'
   | 'hand_pay'
   | 'internal_audit'
+  | 'machine_audit'
   | 'convert_player'
   | 'serve_drink'
   | 'host_pitch';

@@ -19,7 +19,7 @@ import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineAuditMode, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
@@ -42,6 +42,7 @@ export interface CabinetInspectorData {
   readonly waitingForGaming?: number;
   readonly canDismissGaming?: boolean;
   readonly dismissGamingReason?: string;
+  readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
 }
 
@@ -60,6 +61,8 @@ export interface InspectorCallbacks {
   onDispatchTech: (techId: string, machineId: string) => void;
   onRunCoinTest?: (machineId: string) => void;
   onForceReopen?: (machineId: string) => void;
+  onRequestMachineAudit?: (machineId: string, mode: MachineAuditMode, forceClearSeat?: boolean) => void;
+  onCancelMachineAudit?: (machineId: string) => void;
   onRotate?: (machineId: string) => void;
   onSetParHold?: (machineId: string, pct: number) => void;
   onSetDenom?: (machineId: string, denom: DenomValue) => void;
@@ -166,6 +169,7 @@ export function createCabinetInspector(
 ): CabinetInspectorController {
   let currentMachineId: string | null = null;
   let lastData: CabinetInspectorData | null = null;
+  let armedSeatAuditMode: MachineAuditMode | null = null;
   let canPrioritize = false;
   let canTogglePower = false;
   let canRelocate = false;
@@ -367,6 +371,38 @@ export function createCabinetInspector(
   varPctVal.parentElement!.dataset.tooltip = 'Actual hold % minus Par/Hold %';
   holdBox.append(denomRow, holdTop, holdMetrics);
 
+  // Compliance / Single-Machine Audit panel
+  const auditBox = createEl('div', 'hud-inspector-audit');
+  const auditHead = createEl('div', 'hud-audit-row-head');
+  const auditStatusBadge = createEl('span', 'hud-audit-row-badge', 'Unverified');
+  auditHead.append(createEl('span', 'hud-audit-row-lbl', 'Audit'), auditStatusBadge);
+  const auditActions = createEl('div', 'hud-audit-row-actions');
+  const auditRemediateBtn = createEl('button', 'hud-btn hud-inspector-btn hud-audit-row-btn', 'Audit & Remediate');
+  const auditSpotBtn = createEl('button', 'hud-btn hud-inspector-btn hud-audit-row-spot', 'Spot Audit');
+  const auditCancelBtn = createEl('button', 'hud-btn hud-inspector-btn hud-audit-row-cancel', 'Cancel Audit');
+  auditRemediateBtn.type = auditSpotBtn.type = auditCancelBtn.type = 'button';
+  auditCancelBtn.hidden = true;
+  const triggerAuditClick = (mode: MachineAuditMode): void => {
+    const btn = mode === 'remediate' ? auditRemediateBtn : auditSpotBtn;
+    if (btn.getAttribute('aria-disabled') === 'true' || !currentMachineId || !lastData) return;
+    const occupied = lastData.machine.patronId !== null || lastData.machine.state === 'IN_USE';
+    if (occupied && armedSeatAuditMode !== mode) {
+      armedSeatAuditMode = mode;
+      btn.textContent = mode === 'remediate' ? 'Clear Seat & Audit' : 'Clear Seat & Spot';
+      return;
+    }
+    armedSeatAuditMode = null;
+    callbacks.onRequestMachineAudit?.(currentMachineId, mode, occupied);
+  };
+  auditRemediateBtn.addEventListener('click', () => triggerAuditClick('remediate'));
+  auditSpotBtn.addEventListener('click', () => triggerAuditClick('audit_only'));
+  auditCancelBtn.addEventListener('click', () => {
+    armedSeatAuditMode = null;
+    if (currentMachineId) callbacks.onCancelMachineAudit?.(currentMachineId);
+  });
+  auditActions.append(auditRemediateBtn, auditSpotBtn, auditCancelBtn);
+  auditBox.append(auditHead, auditActions);
+
   // Coin-test compliance gate panel
   const coinTestBox = createEl('div', 'hud-inspector-cointest');
   coinTestBox.hidden = true;
@@ -545,6 +581,7 @@ export function createCabinetInspector(
     swapBox,
     donorBox,
     rebootBox,
+    auditBox,
     coinTestBox,
     complianceBox,
     meters,
@@ -556,6 +593,7 @@ export function createCabinetInspector(
     if (data === null) {
       currentMachineId = null;
       lastData = null;
+      armedSeatAuditMode = null;
       canPrioritize = false;
       canTogglePower = false;
       canRelocate = false;
@@ -788,6 +826,75 @@ export function createCabinetInspector(
       rebootRing.update(machine.rebootRemainingSec, getRebootTime(fault), 'accent');
     }
 
+    // Compliance / Single-Machine Audit box
+    if (currentMachineId !== machine.id) armedSeatAuditMode = null;
+    const isPendingAudit = Boolean(machine.pendingAudit);
+    const isHeldGaming =
+      machine.state === 'AWAITING_INSPECTOR' ||
+      (machine.state === 'OUT_OF_SERVICE' &&
+        (machine.oosReason === 'AWAITING_BOARD' || machine.oosReason === 'gaming'));
+    const hasOpenMeal = (machine.mealLog ?? []).some((e) => e.missedSignOff === true);
+    const isFineHold =
+      machine.state === 'OUT_OF_SERVICE' &&
+      (machine.oosReason === 'fine' || machine.oosReason === 'GAMING_SHUTDOWN');
+
+    if (isPendingAudit) {
+      auditStatusBadge.textContent = machine.pendingAudit?.assignedTechId
+        ? 'Audit In Progress'
+        : 'Audit Queued';
+      auditStatusBadge.dataset.tone = 'accent';
+    } else if (isHeldGaming) {
+      auditStatusBadge.textContent = 'Held for Gaming';
+      auditStatusBadge.dataset.tone = 'danger';
+    } else if (machine.needsCoinTest && machine.lastAudited) {
+      auditStatusBadge.textContent = 'Awaiting Coin Test';
+      auditStatusBadge.dataset.tone = 'warn';
+    } else if (machine.lastAudited?.status === 'verified' && !hasOpenMeal && !isFineHold) {
+      auditStatusBadge.textContent = `Verified (Day ${machine.lastAudited.day})`;
+      auditStatusBadge.dataset.tone = 'ok';
+    } else if (machine.lastAudited?.status === 'flagged' || hasOpenMeal || isFineHold || machine.unflaggedSealIssue) {
+      auditStatusBadge.textContent = 'Flagged';
+      auditStatusBadge.dataset.tone = 'warn';
+    } else {
+      auditStatusBadge.textContent = 'Unverified';
+      auditStatusBadge.dataset.tone = '';
+    }
+
+    auditRemediateBtn.hidden = isPendingAudit;
+    auditSpotBtn.hidden = isPendingAudit;
+    auditCancelBtn.hidden = !isPendingAudit;
+
+    if (!isPendingAudit) {
+      const hasAuditor = data.hasEligibleAuditorOnShift ?? true;
+      const isMidRepair =
+        machine.state === 'DIAGNOSING' ||
+        machine.state === 'REPAIRING' ||
+        machine.state === 'REBOOTING';
+      const isDisputed = Boolean(machine.diagnosticCase?.disputedJackpot);
+      const isOccupied = machine.patronId !== null || machine.state === 'IN_USE';
+      const baseDisabled = !hasAuditor || isMidRepair || Boolean(machine.pendingInstall || machine.pendingRemoval);
+      const remDisabled = baseDisabled || isDisputed;
+
+      auditRemediateBtn.setAttribute('aria-disabled', String(remDisabled));
+      auditSpotBtn.setAttribute('aria-disabled', String(baseDisabled));
+
+      const baseReason = !hasAuditor
+        ? 'Requires an active Lead Tech or Tech II on the current shift'
+        : isMidRepair
+          ? 'Cabinet is currently being serviced by another tech'
+          : machine.pendingInstall || machine.pendingRemoval
+            ? 'Cabinet is being installed or removed'
+            : null;
+      auditRemediateBtn.dataset.tooltip = isDisputed
+        ? 'Blocked: disputed jackpot active — preserve evidence for Gaming'
+        : (baseReason ?? (isOccupied ? 'Guest seated — click twice to clear seat & run remediation' : 'Audit cabinet, reconcile MEAL ! flags, and escalate through Coin Test if affected'));
+      auditSpotBtn.dataset.tooltip =
+        baseReason ?? (isOccupied ? 'Guest seated — click twice to clear seat & spot-audit' : 'Fast read-only compliance check (does not modify flags)');
+
+      if (armedSeatAuditMode !== 'remediate') auditRemediateBtn.textContent = 'Audit & Remediate';
+      if (armedSeatAuditMode !== 'audit_only') auditSpotBtn.textContent = 'Spot Audit';
+    }
+
     const showCoinTest = Boolean(machine.needsCoinTest);
     coinTestBox.hidden = !showCoinTest;
     if (showCoinTest) {
@@ -847,7 +954,8 @@ export function createCabinetInspector(
 
     const isAwaitingBoard =
       machine.state === 'AWAITING_INSPECTOR' ||
-      (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'AWAITING_BOARD');
+      (machine.state === 'OUT_OF_SERVICE' &&
+        (machine.oosReason === 'AWAITING_BOARD' || machine.oosReason === 'gaming'));
     complianceBox.hidden = !isAwaitingBoard;
     if (isAwaitingBoard) {
       const gm = data.gamingMood;

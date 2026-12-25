@@ -16,6 +16,7 @@ import {
   shouldFlagMissedSignOff,
 } from './meal';
 import { completeCoinTest } from './coinTest';
+import { claimNextMachineAuditJob, completeMachineAudit } from './machineAudit';
 import {
   HR_COMPLIANCE_TUNING,
   getMealInitialsForTech,
@@ -88,6 +89,19 @@ export {
   resolveCoinTest,
 } from './coinTest';
 export type { CoinTestResolutionResult } from './coinTest';
+export {
+  MACHINE_AUDIT_TUNING,
+  cancelMachineAudit,
+  claimNextMachineAuditJob,
+  completeMachineAudit,
+  getMachineAuditBlockReason,
+  hasEligibleAuditorOnShift,
+  hasGamingSealDiscrepancy,
+  invalidateMachineAudit,
+  isEligibleMachineAuditor,
+  requestMachineAudit,
+} from './machineAudit';
+export type { MachineAuditCompletionResult, MachineAuditRequestResult } from './machineAudit';
 export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
@@ -337,6 +351,10 @@ export function tickTech(
         }
         return tech;
       }
+      if (claimNextMachineAuditJob(tech, state)) {
+        if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
+        return tech;
+      }
       const inspectorOnSite = state.inspector.status === 'ON_SITE';
       const hlPrio = isPolicyEffective(state, 'highLimitPriority');
       const autoPairActive = isPolicyEffective(state, 'autoPairTrainees');
@@ -427,7 +445,9 @@ export function tickTech(
                 ? m.state === 'JACKPOT_LOCKUP' && !m.needsPayout
                 : job.kind === 'coin_test'
                   ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
-                  : m.state === 'PARTS_DONOR'),
+                  : job.kind === 'machine_audit'
+                    ? Boolean(m.pendingAudit)
+                    : m.state === 'PARTS_DONOR'),
         );
         if (!machine) { resetTechToIdle(tech); return tech; }
         const baseSec =
@@ -435,9 +455,11 @@ export function tickTech(
             ? PAR_HOLD_TUNING.handPayDurationSec * getHandPayDurationMultiplier(state)
             : job.kind === 'coin_test'
               ? HR_COMPLIANCE_TUNING.coinTestDurationSec
-              : job.kind === 'remove'
-                ? TECH_TUNING.baseRemovalSec
-                : TECH_TUNING.baseInstallSec;
+              : job.kind === 'machine_audit'
+                ? (machine.pendingAudit?.durationSec ?? 5)
+                : job.kind === 'remove'
+                  ? TECH_TUNING.baseRemovalSec
+                  : TECH_TUNING.baseInstallSec;
         tech.state = 'REPAIRING';
         setTechActionTimer(tech, baseSec * (1 - clampStat(tech.speed) / 200));
         return tech;
@@ -693,11 +715,19 @@ export function tickTech(
                 ? m.state === 'JACKPOT_LOCKUP' && !m.needsPayout
                 : job.kind === 'coin_test'
                   ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
-                  : m.state === 'PARTS_DONOR'),
+                  : job.kind === 'machine_audit'
+                    ? Boolean(m.pendingAudit)
+                    : m.state === 'PARTS_DONOR'),
         );
         if (!target) { resetTechToIdle(tech); return tech; }
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
         tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
+        if (job.kind === 'machine_audit' && target.pendingAudit) {
+          target.pendingAudit.progressSec = Math.min(
+            target.pendingAudit.durationSec,
+            target.pendingAudit.progressSec + dtSec,
+          );
+        }
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
         if (job.kind === 'install') {
           completeMachineInstall(state, job.machineId);
@@ -707,6 +737,7 @@ export function tickTech(
           appendTechLog(state, tech, 'REMOVED', `Removed ${job.machineId.toUpperCase()} to storage`, 'info', job.machineId);
         } else if (job.kind === 'hand_pay') completeHandPay(state, job.machineId, tech);
         else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech, rng);
+        else if (job.kind === 'machine_audit') completeMachineAudit(state, job.machineId, tech);
         else {
           restoreDonorMachine(state, job.machineId);
           appendTechLog(state, tech, 'RESTORED', `Restored donor ${job.machineId.toUpperCase()}`, 'ok', job.machineId);
@@ -810,6 +841,7 @@ export function tickTech(
         }
       }
       const rebootMachine = startReboot(ctx.machine);
+      rebootMachine.lastAudited = undefined;
       if (fault.id === 'RAM_CLEAR_TILT') {
         rebootMachine.needsCoinTest = true;
         rebootMachine.coinTestReason = 'RAM_CLEAR';

@@ -192,6 +192,7 @@ export function resolveCoinTest(
     }
 
     const blocked = hasRemainingServiceBlocker(machine);
+    const hasOpenMeal = (machine.mealLog ?? []).some((e) => e.missedSignOff === true);
     const canClearToIdle =
       !blocked &&
       (machine.state === 'IDLE' ||
@@ -216,6 +217,9 @@ export function resolveCoinTest(
       coinTestFailures: 0,
       requiresSeniorCoinTest: false,
       lastCoinTest,
+      ...(canClearToIdle && !hasOpenMeal && machine.lastAudited
+        ? { lastAudited: { ...machine.lastAudited, status: 'verified' as const } }
+        : {}),
       parChangeNote: undefined,
       assignedTechId: null,
       state: canClearToIdle ? 'IDLE' : machine.state,
@@ -281,10 +285,11 @@ export function resolveCoinTest(
     coinTestFailures: nextFailures,
     requiresSeniorCoinTest: requiresSenior,
     lastCoinTest,
+    lastAudited: undefined,
     assignedTechId: null,
     state: canHoldInCoinTestIdle ? 'IDLE' : machine.state,
-    oosReason: canHoldInCoinTestIdle ? undefined : machine.oosReason,
-    oosDetail: canHoldInCoinTestIdle ? undefined : machine.oosDetail,
+    oosReason: canHoldInCoinTestIdle ? 'coin_test' : machine.oosReason,
+    oosDetail: canHoldInCoinTestIdle ? `Coin test failed (${nextFailures}): ${reason}` : machine.oosDetail,
     mealLog: [...(machine.mealLog ?? [])],
   };
 

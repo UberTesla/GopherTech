@@ -30,7 +30,10 @@ import { runDiagnosticAction, spawnAmbiguousTilt, startDiagnosticSession } from 
 import { getSymptomEntry } from './symptomMatrix';
 import { fireStaff, reinstateStaff, suspendStaff } from './hrCompliance';
 import type { FireStaffResult } from './hrCompliance';
+import { completeMachineAudit, isEligibleMachineAuditor } from './machineAudit';
+import type { MachineAuditCompletionResult } from './machineAudit';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
+import { appendMealEntry, getStaffInitials } from './meal';
 import { autoClearOosForPart, releaseTechAssignments, setMachineOos } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
@@ -889,6 +892,81 @@ export function debugSetCoinTestOutcome(
 ): CoinTestDebugOutcome {
   state.debugCoinTestOutcome = mode;
   return mode;
+}
+
+export function debugSetCoinTestOutcome(
+  state: SimState,
+  mode: CoinTestDebugOutcome,
+): CoinTestDebugOutcome {
+  state.debugCoinTestOutcome = mode;
+  return mode;
+}
+
+export function debugFlagMachineMeal(
+  state: SimState,
+  machineId?: string,
+  techId?: string,
+): string | null {
+  const m =
+    machineId !== undefined
+      ? state.machines.find((x) => x.id === machineId && !x.pendingInstall && !x.pendingRemoval)
+      : state.machines.find((x) => !x.pendingInstall && !x.pendingRemoval);
+  if (!m) return null;
+  const tech =
+    (techId !== undefined ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => t.role === 'green_tech') ??
+    state.techs[0];
+  if (!tech) return null;
+  appendMealEntry(m, {
+    timestampSec: state.elapsedSec,
+    initials: getStaffInitials(tech),
+    role: tech.role,
+    authorRole: 'green_tech',
+    reason: 'SLOPPY_ENTRY',
+    missedSignOff: true,
+    note: 'Debug: unsigned MEAL ! discrepancy',
+  });
+  return m.id;
+}
+
+export function debugInjectUnflaggedSealIssue(
+  state: SimState,
+  machineId?: string,
+): string | null {
+  const m =
+    machineId !== undefined
+      ? state.machines.find((x) => x.id === machineId && !x.pendingInstall && !x.pendingRemoval)
+      : state.machines.find((x) => !x.pendingInstall && !x.pendingRemoval);
+  if (!m) return null;
+  m.unflaggedSealIssue = true;
+  m.lastAudited = undefined;
+  return m.id;
+}
+
+export function debugCompleteMachineAuditNow(
+  state: SimState,
+  machineId?: string,
+): MachineAuditCompletionResult | null {
+  const m =
+    (machineId !== undefined ? state.machines.find((x) => x.id === machineId && x.pendingAudit) : undefined) ??
+    state.machines.find((x) => Boolean(x.pendingAudit));
+  if (!m || !m.pendingAudit) return null;
+  const tech =
+    (m.pendingAudit.assignedTechId
+      ? state.techs.find((t) => t.id === m.pendingAudit?.assignedTechId)
+      : undefined) ??
+    state.techs.find((t) => isEligibleMachineAuditor(state, t)) ??
+    state.techs[0];
+  if (!tech) return null;
+  const res = completeMachineAudit(state, m.id, tech);
+  if (tech.floorJob?.kind === 'machine_audit' && tech.floorJob.machineId === m.id) {
+    tech.floorJob = null;
+    tech.state = 'IDLE';
+    tech.path = [];
+    tech.actionRemainingSec = 0;
+    if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
+  }
+  return res;
 }
 
 export function debugSpawnArtShowcase(state: SimState): { placed: number; message: string } {

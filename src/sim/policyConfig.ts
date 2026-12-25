@@ -317,7 +317,7 @@ export function countWaitingForGaming(state: Pick<SimState, 'machines'>): number
   for (const m of state.machines) {
     if (
       m.state === 'AWAITING_INSPECTOR' ||
-      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD') ||
+      (m.state === 'OUT_OF_SERVICE' && (m.oosReason === 'AWAITING_BOARD' || m.oosReason === 'gaming')) ||
       Boolean(m.denomGamingSealRequired)
     ) {
       count += 1;

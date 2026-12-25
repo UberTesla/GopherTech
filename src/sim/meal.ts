@@ -148,6 +148,9 @@ export function getStaffInitials(
 
 export function appendMealEntry(machine: Machine, entry: MealEntry): void {
   if (!Array.isArray(machine.mealLog)) machine.mealLog = [];
+  if (entry.missedSignOff === true) {
+    machine.lastAudited = undefined;
+  }
   machine.mealLog.push({
     ...entry,
     authorRole: entry.authorRole ?? entry.role,

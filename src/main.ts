@@ -9,6 +9,7 @@ import {
   CASINO_ROOM_DEFS,
   assignTechToMachine,
   canDismissInspectorEarly,
+  cancelMachineAudit,
   cancelTechOverride,
   clearDisciplineStep,
   clearMachineOos,
@@ -22,11 +23,14 @@ import {
   debugAdvanceShift,
   debugClearFloorEvent,
   debugClearMetricsHistory,
+  debugCompleteMachineAuditNow,
   debugDeliverPartOrders,
   debugDropStaffStamina,
   debugFireWithoutFinal,
+  debugFlagMachineMeal,
   debugFlagMultipleCoinTests,
   debugForceBlindSwapBreakage,
+  debugInjectUnflaggedSealIssue,
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
@@ -102,6 +106,7 @@ import {
   recycleBrokenPart,
   reinstateStaff,
   resizeRoom,
+  requestMachineAudit,
   restoreDonorMachine,
   returnRoomToBlueprint,
   rotateCabinet,
@@ -363,6 +368,16 @@ export const hud = initHud({
   },
   onForceReopen: (machineId) => {
     const ok = forceReopenWithoutCoinTest(gameScene.getSimState(), machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onRequestMachineAudit: (machineId, mode, forceClearSeat) => {
+    const res = requestMachineAudit(gameScene.getSimState(), machineId, mode, { forceClearSeat });
+    if (res.ok) gameScene.notifyHud();
+    return res;
+  },
+  onCancelMachineAudit: (machineId) => {
+    const ok = cancelMachineAudit(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
     return ok;
   },
@@ -935,6 +950,31 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Coin Test outcome override: ${next}`);
     },
+    onFlagMachineMeal: (machineId) => {
+      const id = debugFlagMachineMeal(
+        gameScene.getSimState(),
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+        gameScene.getSelectedTechId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Flagged MEAL ! on ${id.toUpperCase()}` : '[DEBUG] No eligible cabinet');
+    },
+    onInjectUnflaggedSeal: (machineId) => {
+      const id = debugInjectUnflaggedSealIssue(
+        gameScene.getSimState(),
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Injected unflagged seal issue on ${id.toUpperCase()}` : '[DEBUG] No eligible cabinet');
+    },
+    onCompleteMachineAuditNow: (machineId) => {
+      const res = debugCompleteMachineAuditNow(
+        gameScene.getSimState(),
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Audit completed (${res.status}): ${res.findings.join(', ')}` : '[DEBUG] No pending machine audit');
+    },
   },
 });
 
@@ -969,6 +1009,23 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     computeOpsKpis(state),
     state.auditLog ?? [],
     getRoomsSnapshot(state),
+    state.machines
+      .filter((m) =>
+        (m.mealLog ?? []).some((e) => e.missedSignOff === true) ||
+        m.oosReason === 'fine' ||
+        m.oosReason === 'GAMING_SHUTDOWN' ||
+        m.oosReason === 'gaming' ||
+        Boolean(m.unflaggedSealIssue) ||
+        Boolean(m.needsCoinTest),
+      )
+      .map((m) => {
+        const isFine = m.oosReason === 'fine' || m.oosReason === 'GAMING_SHUTDOWN';
+        const isSeal = Boolean(m.unflaggedSealIssue) || m.oosReason === 'gaming';
+        const hasMeal = (m.mealLog ?? []).some((e) => e.missedSignOff === true);
+        const tag = isFine ? 'Fine OOS' : isSeal ? 'Seal' : hasMeal ? 'MEAL !' : 'Coin Test';
+        const tone: 'warn' | 'danger' | 'accent' = isFine || isSeal ? 'danger' : hasMeal ? 'warn' : 'accent';
+        return { id: m.id, label: m.id.toUpperCase(), tag, tone };
+      }),
   );
 });
 

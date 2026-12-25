@@ -589,6 +589,7 @@ export function completeDeepDiagnosticCase(
     rebooting.coinTestOrigin = 'repair';
   }
   rebooting.diagnosticCase = undefined;
+  rebooting.lastAudited = undefined;
   rebooting.pendingRepeatCall = needsRepeat
     ? {
         dueAtSec:

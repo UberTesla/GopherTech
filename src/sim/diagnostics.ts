@@ -627,6 +627,7 @@ export function completeDiagnosticRepair(
   rebooting.diagnosticSession = undefined;
   rebooting.symptomId = undefined;
   rebooting.hiddenRootCauseId = undefined;
+  rebooting.lastAudited = undefined;
   state.machines[idx] = rebooting;
 
   const resolvedTicketIds = new Set<string>();

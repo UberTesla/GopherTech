@@ -162,31 +162,37 @@ export function runGamingAuditChecks(state: SimState): number {
   for (const m of state.machines) {
     let machineViolations = 0;
     const mealLog = m.mealLog ?? [];
-    for (const entry of mealLog) {
-      if (entry.missedSignOff && !entry.auditResolved) {
-        entry.auditResolved = true;
-        const primaryInitials = entry.initials.split('+')[0];
-        const offender = state.techs.find((t) => getStaffInitials(t) === primaryInitials);
-        const fine = applyGamingFine(
-          state,
-          'minor',
-          'Missing MEAL sign-off found during Gaming audit',
-          m.id,
-          undefined,
-          offender ? { logOnlyTechId: offender.id } : undefined,
-        );
+    const verifiedClean =
+      m.lastAudited?.status === 'verified' &&
+      !m.needsCoinTest &&
+      !mealLog.some((e) => e.missedSignOff && !e.auditResolved);
+    if (!verifiedClean) {
+      for (const entry of mealLog) {
+        if (entry.missedSignOff && !entry.auditResolved) {
+          entry.auditResolved = true;
+          const primaryInitials = entry.initials.split('+')[0];
+          const offender = state.techs.find((t) => getStaffInitials(t) === primaryInitials);
+          const fine = applyGamingFine(
+            state,
+            'minor',
+            'Missing MEAL sign-off found during Gaming audit',
+            m.id,
+            undefined,
+            offender ? { logOnlyTechId: offender.id } : undefined,
+          );
+          finesTotal += fine.cashFine;
+          findings.push(`${m.id.toUpperCase()}: Missing MEAL sign-off (-$${fine.cashFine})`);
+          violations += 1;
+          machineViolations += 1;
+        }
+      }
+      if (m.needsCoinTest && m.state === 'IN_USE') {
+        const fine = applyGamingFine(state, 'moderate', 'Cabinet in play with uncleared NEEDS_COIN_TEST', m.id);
         finesTotal += fine.cashFine;
-        findings.push(`${m.id.toUpperCase()}: Missing MEAL sign-off (-$${fine.cashFine})`);
+        findings.push(`${m.id.toUpperCase()}: In play with uncleared Coin Test (-$${fine.cashFine})`);
         violations += 1;
         machineViolations += 1;
       }
-    }
-    if (m.needsCoinTest && m.state === 'IN_USE') {
-      const fine = applyGamingFine(state, 'moderate', 'Cabinet in play with uncleared NEEDS_COIN_TEST', m.id);
-      finesTotal += fine.cashFine;
-      findings.push(`${m.id.toUpperCase()}: In play with uncleared Coin Test (-$${fine.cashFine})`);
-      violations += 1;
-      machineViolations += 1;
     }
     if (isSurprise && machineViolations === 0 && !m.pendingInstall && !m.pendingRemoval) {
       appendMealEntry(m, {
@@ -290,7 +296,7 @@ export function runGamingPriorityCheck(state: SimState): boolean {
   const sealedCab = state.machines.find((m) => {
     const needsSeal =
       m.state === 'AWAITING_INSPECTOR' ||
-      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD') ||
+      (m.state === 'OUT_OF_SERVICE' && (m.oosReason === 'AWAITING_BOARD' || m.oosReason === 'gaming')) ||
       ((m.state === 'FAULTED' || m.state === 'DIAGNOSING') &&
         m.activeFaultId !== null &&
         Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard));

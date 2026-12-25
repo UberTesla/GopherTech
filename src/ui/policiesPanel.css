@@ -191,6 +191,48 @@
   font-weight: 600;
 }
 
+.hud-policies-watchlist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-policy-watchlist-title {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-policy-watchlist-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hud-policy-watch-btn {
+  min-inline-size: 0;
+  min-block-size: 1.7rem;
+  padding: 2px 7px;
+  font-size: 0.66rem;
+}
+
+.hud-policy-watch-btn[data-tone='danger'] {
+  border-color: var(--hud-danger);
+  color: #fecaca;
+}
+
+.hud-policy-watch-btn[data-tone='warn'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-policy-watch-btn[data-tone='accent'] {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
 .hud-gaming-mood-inline,
 .hud-gaming-mood-chip {
   display: inline-flex;

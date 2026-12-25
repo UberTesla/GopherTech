@@ -3,12 +3,20 @@ import type { AuditReportEntry, AutoCompOnKickMode, AutoRestockMode, FloorPolici
 import { POLICY_TUNING, getGamingMoodTier } from '../sim/policyConfig';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 
+export interface ComplianceFlaggedMachineItem {
+  readonly id: string;
+  readonly label: string;
+  readonly tag: string;
+  readonly tone: 'warn' | 'danger' | 'accent';
+}
+
 export interface PoliciesPanelCallbacks {
   onSetPolicy: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
   onRunInternalAudit: () => void;
   onSweepCoinTests?: () => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
   onDismissInspector?: () => void;
+  onFocusMachine?: (machineId: string) => void;
 }
 
 export interface PoliciesPanelController {
@@ -22,6 +30,7 @@ export interface PoliciesPanelController {
     canDismiss?: { ok: boolean; reason?: string },
     pendingCoinTests?: number,
     latestInternalAudit?: AuditReportEntry | null,
+    flaggedMachines?: readonly ComplianceFlaggedMachineItem[],
   ) => void;
 }
 
@@ -331,8 +340,15 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     if (sweepBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onSweepCoinTests?.();
   });
+  const watchlistWrap = createEl('div', 'hud-policies-watchlist');
+  watchlistWrap.hidden = true;
+  const watchlistHead = createEl('span', 'hud-policy-watchlist-title', 'Flagged Cabinets');
+  const watchlistGrid = createEl('div', 'hud-policy-watchlist-grid');
+  watchlistWrap.append(watchlistHead, watchlistGrid);
+  let lastWatchlistSig = '';
+
   compActions.append(auditBtn, callGamingBtn, dismissGamingBtn);
-  compSection.append(compTitle, compActions, auditNoteEl, sweepBtn);
+  compSection.append(compTitle, compActions, auditNoteEl, sweepBtn, watchlistWrap);
 
   panel.append(bwBox, list, compSection);
 
@@ -345,6 +361,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     canDismiss: { ok: boolean; reason?: string } = { ok: false },
     pendingCoinTests = 0,
     latestInternalAudit: AuditReportEntry | null = null,
+    flaggedMachines: readonly ComplianceFlaggedMachineItem[] = [],
   ): void {
     const pausedSet = new Set(snapshot.pausedPolicies);
     bwLabel.textContent = `Bandwidth: ${snapshot.used} / ${snapshot.capacity}`;
@@ -435,6 +452,21 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
       : pendingCoinTests <= 0
         ? 'No unqueued cabinets need a coin test'
         : `Queue coin tests on all ${pendingCoinTests} flagged cabinet(s)`;
+
+    const wSig = flaggedMachines.map((m) => `${m.id}:${m.tag}:${m.tone}`).join('|');
+    if (wSig !== lastWatchlistSig) {
+      lastWatchlistSig = wSig;
+      watchlistWrap.hidden = flaggedMachines.length === 0;
+      const btns = flaggedMachines.map((m) => {
+        const b = createEl('button', 'hud-btn hud-policy-watch-btn', `${m.label} · ${m.tag}`);
+        b.type = 'button';
+        b.dataset.tone = m.tone;
+        b.dataset.tooltip = `Jump to ${m.label} to inspect or run Audit & Remediate`;
+        b.addEventListener('click', () => callbacks.onFocusMachine?.(m.id));
+        return b;
+      });
+      watchlistGrid.replaceChildren(...btns);
+    }
   }
 
   return { element: panel, update };

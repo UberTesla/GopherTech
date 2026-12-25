@@ -72,6 +72,9 @@ export interface DebugPanelCallbacks {
   onSpawnArtShowcase?: () => void;
   onMarkOosFine?: (machineId?: string) => void;
   onSetCoinTestOutcome?: (mode: CoinTestDebugOutcome) => void;
+  onFlagMachineMeal?: (machineId?: string) => void;
+  onInjectUnflaggedSeal?: (machineId?: string) => void;
+  onCompleteMachineAuditNow?: (machineId?: string) => void;
 }
 
 export interface DebugPanelController {
@@ -512,6 +515,15 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Mark OOS (Fine)', () => callbacks.onMarkOosFine?.(cabSelect.value || undefined), 'danger'),
   );
 
+  // 19. Task 42: Single-Cab Audit
+  const task42Section = makeSection('Task 42: Single-Cab Audit');
+  task42Section.body.classList.add('hud-debug-grid-3');
+  task42Section.body.append(
+    makeDebugBtn('Flag MEAL !', () => callbacks.onFlagMachineMeal?.(cabSelect.value || undefined), 'warn'),
+    makeDebugBtn('Inject Seal Issue', () => callbacks.onInjectUnflaggedSeal?.(cabSelect.value || undefined), 'danger'),
+    makeDebugBtn('Complete Audit', () => callbacks.onCompleteMachineAuditNow?.(cabSelect.value || undefined), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -527,6 +539,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task39Section.root,
     task40Section.root,
     task41Section.root,
+    task42Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,
