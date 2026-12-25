@@ -9,11 +9,14 @@ export const TASK_CATEGORIES: readonly TaskCategory[] = [
   'ORDERS',
 ];
 
-export const PRIORITY_LABELS: Readonly<Record<0 | 1 | 2 | 3, string>> = {
+export const MAX_PRIORITY_RANK = 4;
+
+export const PRIORITY_LABELS: Readonly<Record<0 | 1 | 2 | 3 | 4, string>> = {
   0: 'Off',
-  1: 'Low',
-  2: 'Norm',
-  3: 'High',
+  1: '#1',
+  2: '#2',
+  3: '#3',
+  4: '#4',
 };
 
 export const TASK_CATEGORY_LABELS: Readonly<Record<TaskCategory, string>> = {
@@ -33,10 +36,10 @@ export const TASK_CATEGORY_SHORT: Readonly<Record<TaskCategory, string>> = {
 };
 
 export const DEFAULT_TASK_PRIORITIES: Readonly<Record<StaffRole, Readonly<Record<TaskCategory, number>>>> = {
-  attendant: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 3, BENCH_REPAIR: 0, ORDERS: 0 },
-  green_tech: { MALFUNCTIONS: 3, INSTALLS: 2, CUSTOMER_SERVICE: 1, BENCH_REPAIR: 0, ORDERS: 0 },
-  lead_tech: { MALFUNCTIONS: 3, INSTALLS: 2, CUSTOMER_SERVICE: 1, BENCH_REPAIR: 0, ORDERS: 0 },
-  bench_tech: { MALFUNCTIONS: 1, INSTALLS: 0, CUSTOMER_SERVICE: 0, BENCH_REPAIR: 3, ORDERS: 3 },
+  attendant: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 1, BENCH_REPAIR: 0, ORDERS: 0 },
+  green_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, BENCH_REPAIR: 0, ORDERS: 0 },
+  lead_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, BENCH_REPAIR: 0, ORDERS: 0 },
+  bench_tech: { MALFUNCTIONS: 3, INSTALLS: 0, CUSTOMER_SERVICE: 0, BENCH_REPAIR: 1, ORDERS: 2 },
 };
 
 export const DEFAULT_PART_PAR_LEVELS: Readonly<Record<PartType, number>> = {
@@ -53,12 +56,12 @@ export const AUTO_RESTOCK_TUNING = {
   urgentBackupThreshold: 2,
 } as const;
 
-export function clampPriorityLevel(level: number): 0 | 1 | 2 | 3 {
+export function clampPriorityLevel(level: number): 0 | 1 | 2 | 3 | 4 {
   if (!Number.isFinite(level)) return 0;
   const rounded = Math.round(level);
   if (rounded <= 0) return 0;
-  if (rounded >= 3) return 3;
-  return rounded as 1 | 2;
+  if (rounded >= MAX_PRIORITY_RANK) return MAX_PRIORITY_RANK;
+  return rounded as 1 | 2 | 3;
 }
 
 export function getDefaultTaskPriorities(role: StaffRole): Record<TaskCategory, number> {
@@ -115,7 +118,7 @@ export function cycleTechTaskPriority(
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech) return null;
   const next = getEffectiveTaskPriorities(tech);
-  const cycled = ((next[category] + 1) % 4) as 0 | 1 | 2 | 3;
+  const cycled = ((next[category] + 1) % (MAX_PRIORITY_RANK + 1)) as 0 | 1 | 2 | 3 | 4;
   next[category] = cycled;
   tech.taskPriorities = next;
   return cycled;

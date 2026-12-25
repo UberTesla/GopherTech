@@ -5,6 +5,7 @@ import {
   TASK_CATEGORIES,
   TASK_CATEGORY_LABELS,
   TASK_CATEGORY_SHORT,
+  clampPriorityLevel,
   getRelevantTaskCategories,
 } from '../sim/priorities';
 import { TECH_TUNING } from '../sim/tech';
@@ -429,10 +430,10 @@ export function createStaffPanel(
         const chip = ref.prioChips.get(cat)!;
         chip.hidden = !relevantCats.has(cat);
         if (chip.hidden) continue;
-        const lvl = Math.max(0, Math.min(3, Math.round(member.taskPriorities[cat] ?? 0))) as 0 | 1 | 2 | 3;
+        const lvl = clampPriorityLevel(member.taskPriorities[cat] ?? 0);
         chip.textContent = `${TASK_CATEGORY_SHORT[cat]}: ${PRIORITY_LABELS[lvl]}`;
         chip.dataset.level = String(lvl);
-        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${PRIORITY_LABELS[lvl]} (click to cycle)`;
+        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${lvl === 0 ? 'Off' : `Rank ${PRIORITY_LABELS[lvl]}${lvl === 1 ? ' (highest)' : ''}`} (click to cycle)`;
       }
 
       ref.summaryEl.textContent = member.role === 'lead_tech'

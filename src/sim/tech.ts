@@ -72,6 +72,7 @@ export {
   AUTO_RESTOCK_TUNING,
   DEFAULT_PART_PAR_LEVELS,
   DEFAULT_TASK_PRIORITIES,
+  MAX_PRIORITY_RANK,
   PRIORITY_LABELS,
   TASK_CATEGORIES,
   TASK_CATEGORY_LABELS,
@@ -174,8 +175,8 @@ export function claimNextTicket(
     })
     .sort((a, b) => {
       const prioDiff =
-        getTaskPriority(tech, getTicketTaskCategory(b)) -
-        getTaskPriority(tech, getTicketTaskCategory(a));
+        getTaskPriority(tech, getTicketTaskCategory(a)) -
+        getTaskPriority(tech, getTicketTaskCategory(b));
       if (prioDiff !== 0) return prioDiff;
       const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
       if (boostDiff !== 0) return boostDiff;
@@ -252,23 +253,23 @@ export function tickTech(
         claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite) !== null;
       }
       if (!claimed) {
-        for (const level of [3, 2, 1] as const) {
-          if (tech.role === 'bench_tech' && getTaskPriority(tech, 'BENCH_REPAIR') === level) {
+        for (const rank of [1, 2, 3, 4] as const) {
+          if (tech.role === 'bench_tech' && getTaskPriority(tech, 'BENCH_REPAIR') === rank) {
             if (tryStartBenchRefurb(tech, state)) {
               claimed = true;
               break;
             }
           }
           if (
-            getTaskPriority(tech, 'MALFUNCTIONS') === level ||
-            getTaskPriority(tech, 'CUSTOMER_SERVICE') === level
+            getTaskPriority(tech, 'MALFUNCTIONS') === rank ||
+            getTaskPriority(tech, 'CUSTOMER_SERVICE') === rank
           ) {
-            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, level) !== null) {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, rank) !== null) {
               claimed = true;
               break;
             }
           }
-          if (getTaskPriority(tech, 'INSTALLS') === level) {
+          if (getTaskPriority(tech, 'INSTALLS') === rank) {
             if (claimNextFloorJob(tech, state)) {
               claimed = true;
               break;

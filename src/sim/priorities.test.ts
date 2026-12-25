@@ -78,8 +78,8 @@ describe('per-staff task priorities & expanded bench tech', () => {
     green.techTier = '0';
     state.techs = [green];
 
-    // Even with MALFUNCTIONS = 3, Tech 0 cannot claim Gaming-sealed lead_tech fault
-    expect(setTechTaskPriority(state, green.id, 'MALFUNCTIONS', 3)).toBe(true);
+    // Even with MALFUNCTIONS = #1 (highest), Tech 0 cannot claim Gaming-sealed lead_tech fault
+    expect(setTechTaskPriority(state, green.id, 'MALFUNCTIONS', 1)).toBe(true);
     const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
     state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'RAM_CLEAR_TILT');
     state.tickets.push({
@@ -95,9 +95,9 @@ describe('per-staff task priorities & expanded bench tech', () => {
     });
     expect(claimNextTicket(green, state.tickets, state.machines, state.grid, true)).toBeNull();
 
-    // INSTALLS (High=3) beats MALFUNCTIONS (Low=1)
-    setTechTaskPriority(state, green.id, 'MALFUNCTIONS', 1);
-    setTechTaskPriority(state, green.id, 'INSTALLS', 3);
+    // INSTALLS (Rank #1) beats MALFUNCTIONS (Rank #3)
+    setTechTaskPriority(state, green.id, 'MALFUNCTIONS', 3);
+    setTechTaskPriority(state, green.id, 'INSTALLS', 1);
     const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
     state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'DOOR_OPEN_TILT');
     state.tickets.push({
@@ -115,10 +115,15 @@ describe('per-staff task priorities & expanded bench tech', () => {
     tickTech(green, 0.1, state, () => 0.99);
     expect(green.floorJob?.kind).toBe('install');
 
-    // Cycle wraps cleanly 0 -> 1 -> 2 -> 3 -> 0
+    // Cycle wraps cleanly 1 -> 2 -> 3 -> 4 -> 0 -> 1
+    expect(cycleTechTaskPriority(state, green.id, 'INSTALLS')).toBe(2);
+    expect(cycleTechTaskPriority(state, green.id, 'INSTALLS')).toBe(3);
+    expect(cycleTechTaskPriority(state, green.id, 'INSTALLS')).toBe(4);
     expect(cycleTechTaskPriority(state, green.id, 'INSTALLS')).toBe(0);
     expect(cycleTechTaskPriority(state, green.id, 'INSTALLS')).toBe(1);
-    expect(getDefaultTaskPriorities('bench_tech').BENCH_REPAIR).toBe(3);
+    expect(getDefaultTaskPriorities('bench_tech').BENCH_REPAIR).toBe(1);
+    expect(getDefaultTaskPriorities('bench_tech').ORDERS).toBe(2);
+    expect(getDefaultTaskPriorities('bench_tech').MALFUNCTIONS).toBe(3);
   });
 
   it('auto-restocks below par via Bench Tech with a single Standard order and avoids double-ordering', () => {
@@ -156,7 +161,7 @@ describe('per-staff task priorities & expanded bench tech', () => {
     state.partOrders = [];
     setTechTaskPriority(state, bench.id, 'ORDERS', 0);
     expect(runBenchAutoRestock(state)).toEqual([]);
-    setTechTaskPriority(state, bench.id, 'ORDERS', 3);
+    setTechTaskPriority(state, bench.id, 'ORDERS', 1);
     suspendStaff(state, bench.id);
     expect(runBenchAutoRestock(state)).toEqual([]);
   });
@@ -190,7 +195,7 @@ describe('per-staff task priorities & expanded bench tech', () => {
     const cab1Idx = state.machines.findIndex((m) => m.id === 'cab-1');
     state.machines[cab1Idx] = triggerFault(state.machines[cab1Idx], 'PSU_FAULT');
     tickWorld(state, 0.1, () => 0.99);
-    // 1 fault + broken core -> bench repair (priority 3) wins over malfunction backup (priority 1)
+    // 1 fault + broken core -> bench repair (Rank #1) wins over malfunction backup (Rank #3)
     expect(bench.refurbPart).toBe('POWER_SUPPLY');
     expect(bench.state).toBe('WALKING_TO_PARTS');
 

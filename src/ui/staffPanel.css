@@ -265,8 +265,9 @@
 }
 
 .hud-prio-chip[data-level='1'] {
-  border-color: #64748b;
-  color: #cbd5e1;
+  border-color: var(--hud-ok);
+  background: rgba(22, 101, 52, 0.35);
+  color: #dcfce7;
 }
 
 .hud-prio-chip[data-level='2'] {
@@ -275,9 +276,13 @@
 }
 
 .hud-prio-chip[data-level='3'] {
-  border-color: var(--hud-ok);
-  background: rgba(22, 101, 52, 0.35);
-  color: #dcfce7;
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-prio-chip[data-level='4'] {
+  border-color: #64748b;
+  color: #cbd5e1;
 }
 
 .hud-staff-mastery-grid {

@@ -6,6 +6,7 @@ import {
   TASK_CATEGORIES,
   TASK_CATEGORY_LABELS,
   TASK_CATEGORY_SHORT,
+  clampPriorityLevel,
   getRelevantTaskCategories,
 } from '../sim/priorities';
 import type { GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
@@ -323,10 +324,10 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         const chip = techPrioChips.get(cat)!;
         chip.hidden = !relevantCats.has(cat);
         if (chip.hidden) continue;
-        const lvl = Math.max(0, Math.min(3, Math.round(entity.taskPriorities[cat] ?? 0))) as 0 | 1 | 2 | 3;
+        const lvl = clampPriorityLevel(entity.taskPriorities[cat] ?? 0);
         chip.textContent = `${TASK_CATEGORY_SHORT[cat]}: ${PRIORITY_LABELS[lvl]}`;
         chip.dataset.level = String(lvl);
-        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${PRIORITY_LABELS[lvl]} (click to cycle)`;
+        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${lvl === 0 ? 'Off' : `Rank ${PRIORITY_LABELS[lvl]}${lvl === 1 ? ' (highest)' : ''}`} (click to cycle)`;
       }
 
       techOverrideEl.hidden = !entity.override;
