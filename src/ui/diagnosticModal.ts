@@ -166,7 +166,8 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   suspectsWrap.hidden = true;
   meta.append(metaTop, symptomEl, suspectsWrap);
 
-  const actionsSection = createEl('div', 'hud-diag-section');
+  const legacyGrid = createEl('div', 'hud-diag-v2-main');
+  const actionsSection = createEl('div', 'hud-diag-section hud-diag-actions-col');
   actionsSection.append(createEl('span', 'hud-diag-section-label', 'Diagnostic Checks'));
   const actionList = createEl('div', 'hud-diag-actions');
   actionsSection.append(actionList);
@@ -181,10 +182,11 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   const recoveryActions = createEl('div', 'hud-diag-recovery-actions');
   recoveryBox.append(recoveryHead, recoveryActions);
 
-  const logSection = createEl('div', 'hud-diag-section');
+  const logSection = createEl('div', 'hud-diag-section hud-diag-log-col');
   logSection.append(createEl('span', 'hud-diag-section-label', 'Live Diagnostic Log'));
   const logList = createEl('ul', 'hud-diag-log');
   logSection.append(logList);
+  legacyGrid.append(logSection, actionsSection);
 
   const v2View = createDiagnosticV2View({
     onRunDeepAction: (machineId, actionId) =>
@@ -201,7 +203,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   });
   v2View.element.hidden = true;
 
-  body.append(v2View.element, meta, actionsSection, recoveryBox, logSection);
+  body.append(v2View.element, meta, recoveryBox, legacyGrid);
 
   // Footer
   const footer = createEl('div', 'hud-diag-footer');
@@ -402,9 +404,8 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     if (deepCase) {
       v2View.element.hidden = false;
       meta.hidden = true;
-      actionsSection.hidden = true;
+      legacyGrid.hidden = true;
       recoveryBox.hidden = true;
-      logSection.hidden = true;
       titleEl.textContent = `Workbench v2 · ${machine.id.toUpperCase()}`;
       techBadge.textContent = assignedTechName
         ? `${assignedTechName} · ${assignedTechMasteryPct}% Mastery`
@@ -419,8 +420,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     }
     v2View.element.hidden = true;
     meta.hidden = false;
-    actionsSection.hidden = false;
-    logSection.hidden = false;
+    legacyGrid.hidden = false;
 
     const session = machine.diagnosticSession;
     if (!fault || !session) return;
@@ -546,9 +546,12 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       if (session.actionsTaken.length === 0) {
         logList.append(createEl('li', 'hud-diag-log-empty', 'No checks performed yet. Pick an action above to investigate.'));
       } else {
-        for (const entry of [...session.actionsTaken].reverse()) {
+        const reversed = [...session.actionsTaken].reverse();
+        for (let i = 0; i < reversed.length; i += 1) {
+          const entry = reversed[i];
           const li = createEl('li', 'hud-diag-log-item');
           li.dataset.status = entry.status;
+          if (i === 0) li.dataset.latest = 'true';
           const head = createEl('div', 'hud-diag-log-head');
           const tag = createEl('span', 'hud-diag-log-tag', LOG_BADGE_LABELS[entry.status]);
           tag.dataset.status = entry.status;
@@ -556,6 +559,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
           li.append(head, createEl('p', 'hud-diag-log-text', entry.resultText));
           logList.append(li);
         }
+        logList.scrollTop = 0;
       }
     }
 

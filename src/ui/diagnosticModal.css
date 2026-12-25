@@ -395,7 +395,7 @@ dialog.hud-diag-modal::backdrop {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-block-size: 170px;
+  max-block-size: 135px;
   overflow-y: auto;
 }
 
@@ -417,6 +417,52 @@ dialog.hud-diag-modal::backdrop {
   border-left-width: 3px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.75);
+}
+
+.hud-diag-log-item[data-latest='true'] {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.hud-diag-log-item[data-latest='true'] .hud-diag-log-text {
+  color: #f1f5f9;
+}
+
+.hud-diag-v2-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 700px) {
+  dialog.hud-diag-modal {
+    inline-size: min(740px, calc(100vw - 24px));
+    max-block-size: min(88vh, 720px);
+  }
+
+  .hud-diag-v2-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+
+  .hud-diag-v2-actions,
+  .hud-diag-actions-col {
+    order: 1;
+    min-inline-size: 0;
+  }
+
+  .hud-diag-log-col {
+    order: 2;
+    position: sticky;
+    top: 0;
+    min-inline-size: 0;
+  }
+
+  .hud-diag-log {
+    max-block-size: 400px;
+  }
 }
 
 .hud-diag-log-item[data-status='root_cause'] { border-left-color: #22c55e; }

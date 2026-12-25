@@ -42,13 +42,15 @@ export function createDiagnosticV2View(callbacks: {
   const symptomText = createEl('p', 'hud-diag-symptom', '');
   const suspectsWrap = createEl('div', 'hud-diag-suspects');
   symptomBox.append(createEl('span', 'hud-diag-section-label', 'Reported Symptom (Workbench v2)'), symptomText, suspectsWrap);
+  const mainGrid = createEl('div', 'hud-diag-v2-main');
   const actionsWrap = createEl('div', 'hud-diag-v2-actions');
-  const cluesWrap = createEl('div', 'hud-diag-section');
+  const cluesWrap = createEl('div', 'hud-diag-section hud-diag-log-col');
   cluesWrap.append(createEl('span', 'hud-diag-section-label', 'Case Notes Feed'));
   const cluesList = createEl('ul', 'hud-diag-log');
   cluesWrap.append(cluesList);
+  mainGrid.append(cluesWrap, actionsWrap);
 
-  root.append(progressBar, badgesRow, symptomBox, actionsWrap, cluesWrap);
+  root.append(progressBar, badgesRow, symptomBox, mainGrid);
 
   let lastSig = '';
   let activeMachineId = '';
@@ -212,9 +214,12 @@ export function createDiagnosticV2View(callbacks: {
     if (dc.clues.length === 0) {
       cluesList.append(createEl('li', 'hud-diag-log-empty', 'No case notes yet. Start with a Triage step above.'));
     } else {
-      for (const clue of [...dc.clues].reverse()) {
+      const reversed = [...dc.clues].reverse();
+      for (let i = 0; i < reversed.length; i += 1) {
+        const clue = reversed[i];
         const li = createEl('li', 'hud-diag-log-item');
         li.dataset.status = clue.isFalseNegative ? 'red_herring' : clue.tag === 'secondary_damage' ? 'blocked_part' : 'ok';
+        if (i === 0) li.dataset.latest = 'true';
         const head = createEl('div', 'hud-diag-log-head');
         head.append(
           createEl('span', 'hud-diag-log-label', clue.stage.toUpperCase()),
@@ -223,6 +228,7 @@ export function createDiagnosticV2View(callbacks: {
         li.append(head, createEl('p', 'hud-diag-log-text', clue.text));
         cluesList.append(li);
       }
+      cluesList.scrollTop = 0;
     }
   }
 
