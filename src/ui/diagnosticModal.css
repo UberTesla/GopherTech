@@ -282,6 +282,34 @@ dialog.hud-diag-modal::backdrop {
   color: #e0f2fe;
 }
 
+.hud-diag-suspect-pill[data-pinned='true'] {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55);
+}
+
+.hud-diag-suspect-clear {
+  appearance: none;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--hud-accent);
+  background: transparent;
+  color: #7dd3fc;
+  cursor: pointer;
+}
+
+.hud-diag-suspect-clear:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 1px;
+}
+
+.hud-diag-action-btn[data-filtered-out='true'] {
+  display: none;
+}
+
 .hud-diag-suspect-pill[data-eliminated='true'] {
   opacity: 0.45;
   text-decoration: line-through;

@@ -54,21 +54,64 @@ export function createDiagnosticV2View(callbacks: {
 
   let lastSig = '';
   let activeMachineId = '';
+  let lastMachineId = '';
   let hoveredSuspectId: string | null = null;
+  let pinnedSuspectId: string | null = null;
+  let currentDc: DiagnosticCase | null = null;
   const actionButtons = new Map<string, HTMLButtonElement>();
-  const suspectPills = new Map<string, HTMLSpanElement>();
+  const suspectPills = new Map<string, HTMLButtonElement>();
+  let stageGroups: Array<{ group: HTMLDivElement; actionIds: string[] }> = [];
 
-  function applyHighlight(dc: DiagnosticCase, suspectId: string | null): void {
-    hoveredSuspectId = suspectId;
+  const clearFilterBtn = createEl('button', 'hud-diag-suspect-clear', 'Show All');
+  clearFilterBtn.type = 'button';
+  clearFilterBtn.hidden = true;
+  clearFilterBtn.dataset.tooltip = 'Clear suspect filter and show all steps';
+  clearFilterBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pinnedSuspectId = null;
+    if (currentDc) applySuspectState(currentDc);
+  });
+
+  function applySuspectState(dc: DiagnosticCase): void {
     for (const [id, pill] of suspectPills.entries()) {
-      if (suspectId !== null && id === suspectId) pill.dataset.hovered = 'true';
+      const isPinned = pinnedSuspectId !== null && id === pinnedSuspectId;
+      const isHovered = pinnedSuspectId === null && hoveredSuspectId !== null && id === hoveredSuspectId;
+      if (isPinned) pill.dataset.pinned = 'true';
+      else delete pill.dataset.pinned;
+      if (isHovered) pill.dataset.hovered = 'true';
       else delete pill.dataset.hovered;
+      pill.setAttribute('aria-pressed', String(isPinned));
     }
-    if (suspectId === null) {
+    clearFilterBtn.hidden = pinnedSuspectId === null;
+
+    if (pinnedSuspectId !== null) {
+      const related = new Set(getRelevantDeepActionIdsForSuspect(dc.symptomId, pinnedSuspectId));
+      for (const [id, btn] of actionButtons.entries()) {
+        if (related.has(id)) {
+          btn.dataset.related = 'true';
+          delete btn.dataset.filteredOut;
+        } else {
+          delete btn.dataset.related;
+          btn.dataset.filteredOut = 'true';
+        }
+      }
+      for (const sg of stageGroups) {
+        sg.group.hidden = !sg.actionIds.some((id) => related.has(id));
+      }
+      return;
+    }
+
+    for (const sg of stageGroups) {
+      sg.group.hidden = false;
+    }
+    for (const btn of actionButtons.values()) {
+      delete btn.dataset.filteredOut;
+    }
+    if (hoveredSuspectId === null) {
       for (const btn of actionButtons.values()) delete btn.dataset.related;
       return;
     }
-    const related = new Set(getRelevantDeepActionIdsForSuspect(dc.symptomId, suspectId));
+    const related = new Set(getRelevantDeepActionIdsForSuspect(dc.symptomId, hoveredSuspectId));
     for (const [id, btn] of actionButtons.entries()) {
       btn.dataset.related = related.has(id) ? 'true' : 'dim';
     }
@@ -76,6 +119,15 @@ export function createDiagnosticV2View(callbacks: {
 
   function render(data: CabinetInspectorData, dc: DiagnosticCase): void {
     activeMachineId = data.machine.id;
+    currentDc = dc;
+    if (data.machine.id !== lastMachineId) {
+      lastMachineId = data.machine.id;
+      pinnedSuspectId = null;
+      hoveredSuspectId = null;
+    }
+    if (pinnedSuspectId !== null && !dc.remainingSuspectIds.includes(pinnedSuspectId)) {
+      pinnedSuspectId = null;
+    }
     const cluster = getDeepFaultCluster(dc.symptomId);
     const sig = `${data.machine.id}|${dc.symptomId}|${dc.stage}|${dc.stepsTaken.join(',')}|${dc.clues.length}|${dc.remainingSuspectIds.join(',')}|${dc.intermittent ? 1 : 0}|${dc.disputedJackpot ? 1 : 0}|${dc.gamingClearedDispute ? 1 : 0}|${dc.soaked ? 1 : 0}|${dc.stumpedByTechId ?? ''}|${data.debugRevealHiddenCause ? 1 : 0}|${data.partsInventory.POWER_SUPPLY.good},${data.partsInventory.BILL_VALIDATOR.good},${data.partsInventory.PRINTER_PAPER.good},${data.partsInventory.TOUCHSCREEN.good},${data.partsInventory.BUTTON_PACK.good}`;
     if (sig === lastSig) return;
@@ -118,25 +170,47 @@ export function createDiagnosticV2View(callbacks: {
       const isTrue = rc.id === dc.hiddenRootCauseId;
       const reveal = Boolean(data.debugRevealHiddenCause && isTrue);
       const pill = createEl(
-        'span',
+        'button',
         'hud-diag-suspect-pill',
         reveal ? `★ ${rc.label} (TRUE)` : rc.label,
       );
-      pill.tabIndex = 0;
+      pill.type = 'button';
+      pill.setAttribute('aria-pressed', String(pinnedSuspectId === rc.id));
+      pill.dataset.tooltip = 'Click to filter & pin steps for this suspect';
       pill.dataset.eliminated = String(!remSet.has(rc.id));
       if (dc.remainingSuspectIds.length === 1 && remSet.has(rc.id)) pill.dataset.confirmed = 'true';
       if (reveal) pill.dataset.revealed = 'true';
-      pill.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'touch') applyHighlight(dc, rc.id); });
-      pill.addEventListener('pointerleave', () => applyHighlight(dc, null));
-      pill.addEventListener('focus', () => applyHighlight(dc, rc.id));
-      pill.addEventListener('blur', () => applyHighlight(dc, null));
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pinnedSuspectId = pinnedSuspectId === rc.id ? null : rc.id;
+        applySuspectState(dc);
+      });
+      pill.addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return;
+        hoveredSuspectId = rc.id;
+        if (pinnedSuspectId === null) applySuspectState(dc);
+      });
+      pill.addEventListener('pointerleave', () => {
+        hoveredSuspectId = null;
+        if (pinnedSuspectId === null) applySuspectState(dc);
+      });
+      pill.addEventListener('focus', () => {
+        hoveredSuspectId = rc.id;
+        if (pinnedSuspectId === null) applySuspectState(dc);
+      });
+      pill.addEventListener('blur', () => {
+        hoveredSuspectId = null;
+        if (pinnedSuspectId === null) applySuspectState(dc);
+      });
       suspectPills.set(rc.id, pill);
       suspectsWrap.append(pill);
     }
+    suspectsWrap.append(clearFilterBtn);
 
     // Grouped stage actions
     actionsWrap.replaceChildren();
     actionButtons.clear();
+    stageGroups = [];
     const clueTags = dc.clues.map((c) => c.tag);
     for (const stage of STAGES) {
       const stageActions = cluster.actions.filter((a) => a.stage === stage.id);
@@ -144,7 +218,9 @@ export function createDiagnosticV2View(callbacks: {
       const group = createEl('div', 'hud-diag-section');
       group.append(createEl('span', 'hud-diag-section-label', stage.label));
       const list = createEl('div', 'hud-diag-actions');
+      const actionIds: string[] = [];
       for (const action of stageActions) {
+        actionIds.push(action.id);
         const done = dc.stepsTaken.includes(action.id);
         const locked = Boolean(action.requiresClues?.some((r) => !clueTags.includes(r)));
         const btn = createEl('button', 'hud-diag-action-btn');
@@ -205,9 +281,10 @@ export function createDiagnosticV2View(callbacks: {
         list.append(btn);
       }
       group.append(list);
+      stageGroups.push({ group, actionIds });
       actionsWrap.append(group);
     }
-    if (hoveredSuspectId !== null) applyHighlight(dc, hoveredSuspectId);
+    applySuspectState(dc);
 
     // Case Notes Feed
     cluesList.replaceChildren();

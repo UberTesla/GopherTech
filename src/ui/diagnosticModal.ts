@@ -78,29 +78,68 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   let activeMachineId: string | null = null;
   let activeSymptomId: AmbiguousSymptomId | null = null;
   let hoveredSuspectId: string | null = null;
+  let pinnedSuspectId: string | null = null;
   let lastData: CabinetInspectorData | null = null;
   let lastActionSig = '';
   let lastRecoverySig = '';
   let lastLogSig = '';
   const actionButtons = new Map<string, HTMLButtonElement>();
-  const suspectPills = new Map<string, HTMLSpanElement>();
+  const suspectPills = new Map<string, HTMLButtonElement>();
 
-  function applySuspectHighlight(suspectId: string | null): void {
-    hoveredSuspectId = suspectId;
+  const clearLegacyFilterBtn = createEl('button', 'hud-diag-suspect-clear', 'Show All');
+  clearLegacyFilterBtn.type = 'button';
+  clearLegacyFilterBtn.hidden = true;
+  clearLegacyFilterBtn.dataset.tooltip = 'Clear suspect filter and show all steps';
+  clearLegacyFilterBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pinnedSuspectId = null;
+    applySuspectHighlight();
+  });
+
+  function applySuspectHighlight(): void {
     for (const [id, pill] of suspectPills.entries()) {
-      if (suspectId !== null && id === suspectId) {
-        pill.dataset.hovered = 'true';
-      } else {
-        delete pill.dataset.hovered;
-      }
+      const isPinned = pinnedSuspectId !== null && id === pinnedSuspectId;
+      const isHovered = pinnedSuspectId === null && hoveredSuspectId !== null && id === hoveredSuspectId;
+      if (isPinned) pill.dataset.pinned = 'true';
+      else delete pill.dataset.pinned;
+      if (isHovered) pill.dataset.hovered = 'true';
+      else delete pill.dataset.hovered;
+      pill.setAttribute('aria-pressed', String(isPinned));
     }
-    if (suspectId === null || activeSymptomId === null) {
+    clearLegacyFilterBtn.hidden = pinnedSuspectId === null;
+
+    if (activeSymptomId === null) {
+      for (const btn of actionButtons.values()) {
+        delete btn.dataset.related;
+        delete btn.dataset.filteredOut;
+      }
+      return;
+    }
+
+    if (pinnedSuspectId !== null) {
+      const related = new Set(getRelevantActionIdsForSuspect(activeSymptomId, pinnedSuspectId));
+      for (const [actionId, btn] of actionButtons.entries()) {
+        if (related.has(actionId)) {
+          btn.dataset.related = 'true';
+          delete btn.dataset.filteredOut;
+        } else {
+          delete btn.dataset.related;
+          btn.dataset.filteredOut = 'true';
+        }
+      }
+      return;
+    }
+
+    for (const btn of actionButtons.values()) {
+      delete btn.dataset.filteredOut;
+    }
+    if (hoveredSuspectId === null) {
       for (const btn of actionButtons.values()) {
         delete btn.dataset.related;
       }
       return;
     }
-    const related = new Set(getRelevantActionIdsForSuspect(activeSymptomId, suspectId));
+    const related = new Set(getRelevantActionIdsForSuspect(activeSymptomId, hoveredSuspectId));
     for (const [actionId, btn] of actionButtons.entries()) {
       btn.dataset.related = related.has(actionId) ? 'true' : 'dim';
     }
@@ -116,6 +155,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     activeMachineId = null;
     activeSymptomId = null;
     hoveredSuspectId = null;
+    pinnedSuspectId = null;
     actionButtons.clear();
     suspectPills.clear();
     lastData = null;
@@ -435,32 +475,54 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
     if (session.symptomId && session.candidateRootCauseIds) {
       const entry = getSymptomEntry(session.symptomId);
       const remainingSet = new Set(session.candidateRootCauseIds);
+      if (pinnedSuspectId !== null && !remainingSet.has(pinnedSuspectId)) {
+        pinnedSuspectId = null;
+      }
       suspectsWrap.hidden = false;
       suspectsWrap.replaceChildren();
       suspectPills.clear();
       suspectsWrap.append(createEl('span', 'hud-diag-suspects-lbl', 'Suspects:'));
       for (const rc of entry.rootCauses) {
-        const pill = createEl('span', 'hud-diag-suspect-pill', rc.label);
-        pill.tabIndex = 0;
+        const pill = createEl('button', 'hud-diag-suspect-pill', rc.label);
+        pill.type = 'button';
+        pill.setAttribute('aria-pressed', String(pinnedSuspectId === rc.id));
+        pill.dataset.tooltip = 'Click to filter & pin steps for this suspect';
         pill.dataset.eliminated = String(!remainingSet.has(rc.id));
         if (session.rootCauseConfirmed && remainingSet.has(rc.id)) {
           pill.dataset.confirmed = 'true';
         }
+        pill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          pinnedSuspectId = pinnedSuspectId === rc.id ? null : rc.id;
+          applySuspectHighlight();
+        });
         pill.addEventListener('pointerenter', (e) => {
           if (e.pointerType === 'touch') return;
-          applySuspectHighlight(rc.id);
+          hoveredSuspectId = rc.id;
+          if (pinnedSuspectId === null) applySuspectHighlight();
         });
-        pill.addEventListener('pointerleave', () => applySuspectHighlight(null));
-        pill.addEventListener('focus', () => applySuspectHighlight(rc.id));
-        pill.addEventListener('blur', () => applySuspectHighlight(null));
+        pill.addEventListener('pointerleave', () => {
+          hoveredSuspectId = null;
+          if (pinnedSuspectId === null) applySuspectHighlight();
+        });
+        pill.addEventListener('focus', () => {
+          hoveredSuspectId = rc.id;
+          if (pinnedSuspectId === null) applySuspectHighlight();
+        });
+        pill.addEventListener('blur', () => {
+          hoveredSuspectId = null;
+          if (pinnedSuspectId === null) applySuspectHighlight();
+        });
         suspectPills.set(rc.id, pill);
         suspectsWrap.append(pill);
       }
+      suspectsWrap.append(clearLegacyFilterBtn);
     } else {
       suspectsWrap.hidden = true;
       suspectsWrap.replaceChildren();
       suspectPills.clear();
       hoveredSuspectId = null;
+      pinnedSuspectId = null;
     }
     if (session.rootCauseConfirmed) {
       const confirmedRc =
@@ -530,9 +592,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
         actionButtons.set(action.id, btn);
         actionList.append(btn);
       }
-      if (hoveredSuspectId !== null) {
-        applySuspectHighlight(hoveredSuspectId);
-      }
+      applySuspectHighlight();
     }
 
     renderRecovery(data, session);
