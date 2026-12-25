@@ -9,6 +9,7 @@ import {
   completeInternalAudit,
   computeCoinTestFailureChance,
   computeOpsKpis,
+  countPendingCoinTests,
   createDefaultWorld,
   ensureMachineMealAndMetrics,
   getStaffInitials,
@@ -16,6 +17,7 @@ import {
   resolveCoinTest,
   runCoinTest,
   setFloorPolicy,
+  sweepCoinTests,
 } from './world';
 
 describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () => {
@@ -72,16 +74,24 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
     const cab1 = state.machines[0];
     expect(cab1.needsCoinTest).toBe(true);
     expect(cab1.coinTestOrigin).toBe('audit');
-    expect(cab1.state).toBe('OUT_OF_SERVICE');
-    expect(cab1.oosReason).toBe('coin_test');
+    expect(cab1.state).toBe('IDLE');
+    expect(cab1.oosReason).toBeUndefined();
     expect(cab1.patronId).toBeNull();
     expect(patron.targetMachineId).not.toBe(cab1.id);
 
     const cab2 = state.machines[1];
     expect(cab2.needsCoinTest).toBe(true);
     expect(cab2.coinTestOrigin).toBe('fine');
-    expect(cab2.state).toBe('OUT_OF_SERVICE');
-    expect(cab2.oosReason).toBe('coin_test');
+    expect(cab2.state).toBe('IDLE');
+    expect(cab2.oosReason).toBeUndefined();
+
+    // Still locked out of patron play while awaiting coin test, and eligible for batch sweep
+    expect(countPendingCoinTests(state)).toBe(2);
+    setFloorPolicy(state, 'batchCoinTest', true);
+    expect(sweepCoinTests(state)).toBe(2);
+    expect(state.machines[0].coinTestQueued).toBe(true);
+    expect(state.machines[1].coinTestQueued).toBe(true);
+    expect(spawnPatronToIdleMachine(state, 'p-blocked', () => 0.5, 'bronze')?.targetMachineId).not.toBe(cab1.id);
 
     const cab3 = state.machines[2];
     expect(cab3.needsCoinTest).toBe(true);
@@ -229,13 +239,14 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
       activeFaultId: null,
     };
 
-    // Tech 0 fail #1 -> no discipline write-up, gains tuition XP & shadow requirement, stays OOS
+    // Tech 0 fail #1 -> no discipline write-up, gains tuition XP & shadow requirement, stays IDLE + needsCoinTest
     const fail1 = resolveCoinTest(state, cab.id, t0.id, () => 0.01);
     expect(fail1.passed).toBe(false);
     expect(fail1.returnedToService).toBe(false);
     expect(fail1.requiresSeniorRetry).toBe(false);
     expect(state.machines[0].needsCoinTest).toBe(true);
-    expect(state.machines[0].state).toBe('OUT_OF_SERVICE');
+    expect(state.machines[0].state).toBe('IDLE');
+    expect(state.machines[0].oosReason).toBeUndefined();
     expect(state.machines[0].coinTestFailures).toBe(1);
     expect(state.machines[0].mealLog.at(-1)?.missedSignOff).toBe(true);
     expect(t0.disciplineLevel).toBe(0);
@@ -290,5 +301,19 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
     const hydrated = ensureMachineMealAndMetrics(legacy);
     expect(hydrated.oosReason).toBe('fine');
     expect(hydrated.coinTestOrigin).toBe('audit');
+
+    // Migrates stale v0.41.0/v0.41.1 OUT_OF_SERVICE + coin_test into IDLE + needsCoinTest
+    const staleCt = ensureMachineMealAndMetrics({
+      ...state.machines[1],
+      state: 'OUT_OF_SERVICE' as const,
+      oosReason: 'coin_test' as const,
+      oosDetail: 'Post-audit discrepancy — Coin Test required',
+      needsCoinTest: true,
+      activeFaultId: null,
+      missingPart: undefined,
+    });
+    expect(staleCt.state).toBe('IDLE');
+    expect(staleCt.oosReason).toBeUndefined();
+    expect(staleCt.needsCoinTest).toBe(true);
   });
 });

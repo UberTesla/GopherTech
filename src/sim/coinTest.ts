@@ -266,11 +266,12 @@ export function resolveCoinTest(
     reason,
   };
 
-  const holdOos = machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE';
-  const replaceOosReason =
-    holdOos &&
-    !hasRemainingServiceBlocker(machine) &&
-    (!machine.oosReason || isCoinTestClearableOosReason(machine.oosReason));
+  const blocked = hasRemainingServiceBlocker(machine);
+  const canHoldInCoinTestIdle =
+    !blocked &&
+    (machine.state === 'IDLE' ||
+      (machine.state === 'OUT_OF_SERVICE' &&
+        (!machine.oosReason || isCoinTestClearableOosReason(machine.oosReason))));
 
   const nextMachine: Machine = {
     ...machine,
@@ -281,9 +282,9 @@ export function resolveCoinTest(
     requiresSeniorCoinTest: requiresSenior,
     lastCoinTest,
     assignedTechId: null,
-    state: holdOos ? 'OUT_OF_SERVICE' : machine.state,
-    oosReason: replaceOosReason ? 'coin_test' : machine.oosReason,
-    oosDetail: replaceOosReason ? `Coin test failed (${nextFailures}): ${reason}` : machine.oosDetail,
+    state: canHoldInCoinTestIdle ? 'IDLE' : machine.state,
+    oosReason: canHoldInCoinTestIdle ? undefined : machine.oosReason,
+    oosDetail: canHoldInCoinTestIdle ? undefined : machine.oosDetail,
     mealLog: [...(machine.mealLog ?? [])],
   };
 

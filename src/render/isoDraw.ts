@@ -485,12 +485,15 @@ export function drawCabinet(
   } else if (isDonor) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'DONOR';
+  } else if (
+    machine.needsCoinTest &&
+    (machine.state === 'IDLE' || (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'coin_test'))
+  ) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'COIN TEST';
   } else if (isOos) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'OOS';
-  } else if (machine.needsCoinTest && machine.state === 'IDLE') {
-    badgeY = stemTopY - br - Math.max(4, 6 * scale);
-    badgeText = 'COIN TEST';
   }
   return { sx, badgeY, badgeText };
 }

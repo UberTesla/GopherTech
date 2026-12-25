@@ -349,9 +349,27 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   const machine = state.machines[idx];
   if (machine.coinTestQueued && techId === undefined) return false;
 
+  const canClearOosTag =
+    machine.state === 'OUT_OF_SERVICE' &&
+    (machine.oosReason === 'coin_test' ||
+      machine.oosReason === 'audit' ||
+      machine.oosReason === 'fine' ||
+      machine.oosReason === 'GAMING_SHUTDOWN') &&
+    machine.activeFaultId === null &&
+    machine.missingPart === undefined &&
+    !machine.denomGamingSealRequired &&
+    !machine.diagnosticCase?.disputedJackpot;
+
   const updated = {
     ...machine,
     coinTestQueued: true,
+    ...(canClearOosTag
+      ? {
+          state: 'IDLE' as const,
+          oosReason: undefined,
+          oosDetail: undefined,
+        }
+      : {}),
     coinTestOrigin:
       machine.coinTestOrigin ??
       (machine.coinTestReason === 'AUDIT'

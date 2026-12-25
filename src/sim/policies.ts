@@ -431,10 +431,19 @@ export function completeInternalAudit(
         m = state.machines[i];
       }
       const blocked = hasRemainingServiceBlocker(m);
-      const canHoldCoinTestOos =
+      const canClearToCoinTest =
         !blocked && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE');
       const nextOrigin = wasFineOos ? ('fine' as const) : ('audit' as const);
       const nextReason = wasFineOos ? ('FINE' as const) : ('AUDIT' as const);
+
+      const resolvedFineBlockedState =
+        m.missingPart !== undefined
+          ? ('PARTS_DONOR' as const)
+          : m.activeFaultId !== null && FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard
+            ? ('AWAITING_INSPECTOR' as const)
+            : m.activeFaultId !== null
+              ? ('FAULTED' as const)
+              : m.state;
 
       state.machines[i] = {
         ...m,
@@ -442,15 +451,20 @@ export function completeInternalAudit(
         coinTestQueued: false,
         coinTestOrigin: nextOrigin,
         coinTestReason: nextReason,
-        ...(canHoldCoinTestOos
+        ...(canClearToCoinTest
           ? {
-              state: 'OUT_OF_SERVICE' as const,
-              oosReason: 'coin_test' as const,
-              oosDetail: wasFineOos
-                ? 'Post-fine audit — Coin Test required'
-                : 'Post-audit discrepancy — Coin Test required',
+              state: 'IDLE' as const,
+              oosReason: undefined,
+              oosDetail: undefined,
             }
-          : {}),
+          : wasFineOos
+            ? {
+                state: resolvedFineBlockedState,
+                ...(m.oosReason === 'AWAITING_BOARD'
+                  ? {}
+                  : { oosReason: undefined, oosDetail: undefined }),
+              }
+            : {}),
       };
       m = state.machines[i];
       escalatedToCoinTest += 1;

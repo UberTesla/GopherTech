@@ -325,7 +325,7 @@ export function renderSpritePass(
     if ((m.state === 'DIAGNOSING' || m.state === 'REPAIRING') && doorRef) {
       pool.place(doorRef, sx, sy, ovDepth);
     }
-    if (m.state === 'OUT_OF_SERVICE' && oosRef) {
+    if (m.state === 'OUT_OF_SERVICE' && m.oosReason !== 'coin_test' && oosRef) {
       pool.place(oosRef, sx, sy, ovDepth);
     }
     const candleY = sy - (cabType === 'poker' ? 50 : cabType === 'video' ? 68 : 66);

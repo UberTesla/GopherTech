@@ -203,8 +203,12 @@ export class WorldRenderer {
           m.state === 'JACKPOT_LOCKUP' ? (m.needsPayout ? 'PAYOUT!' : 'JACKPOT!')
             : m.diagnosticCase?.isRepeatCall ? 'REPEAT CALL'
               : m.diagnosticCase?.stumpedByTechId || escalatedIds.has(m.id) ? 'STUMPED'
-                : !condenseBadges && m.state === 'OUT_OF_SERVICE' ? 'OOS'
-                  : !condenseBadges && m.needsCoinTest && m.state === 'IDLE' ? 'COIN TEST'
+                : !condenseBadges &&
+                    m.needsCoinTest &&
+                    (m.state === 'IDLE' || (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'coin_test'))
+                  ? 'COIN TEST'
+                  : !condenseBadges && m.state === 'OUT_OF_SERVICE'
+                    ? 'OOS'
                     : null;
         if (!txt) continue;
         activeBadgeIds.add(m.id);

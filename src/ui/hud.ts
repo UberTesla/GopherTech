@@ -167,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.41.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.41.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -205,6 +205,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let statusTimer: number | undefined;
   let auditInitialized = false;
   let lastSeenAuditId: string | null = null;
+  let latestSweepContext = { batchEnabled: false, pendingCoinTests: 0 };
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -646,7 +647,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   policiesMainTabBtn.dataset.tooltip = 'Toggle floor automation & compliance policies using Management Bandwidth';
   auditsTabBtn.dataset.tooltip = 'Review past internal and Gaming audit reports';
   const auditLogView = createAuditLogView({
-    onOpenReport: (report) => auditReportModal.open(report),
+    onOpenReport: (report) => auditReportModal.open(report, latestSweepContext),
   });
   const policiesPanel = createPoliciesPanel({
     onSetPolicy: (key, value) => callbacks.onSetFloorPolicy?.(key, value),
@@ -1064,6 +1065,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       batchEnabled: Boolean(policies?.effective.batchCoinTest),
       pendingCoinTests: snapshot.pendingCoinTests,
     };
+    latestSweepContext = sweepContext;
     if (!auditInitialized) {
       auditInitialized = true;
       lastSeenAuditId = latestAudit?.id ?? null;

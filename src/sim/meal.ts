@@ -91,6 +91,21 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
       coinTestOrigin: derivedOrigin,
     };
   }
+  if (
+    migrated.state === 'OUT_OF_SERVICE' &&
+    migrated.oosReason === 'coin_test' &&
+    migrated.needsCoinTest === true &&
+    migrated.activeFaultId === null &&
+    migrated.missingPart === undefined &&
+    !migrated.diagnosticCase?.disputedJackpot
+  ) {
+    migrated = {
+      ...migrated,
+      state: 'IDLE',
+      oosReason: undefined,
+      oosDetail: undefined,
+    };
+  }
   return ensureMachineTask30Fields(migrated);
 }
 
