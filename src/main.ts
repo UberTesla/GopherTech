@@ -579,7 +579,7 @@ export const hud = initHud({
     onSetGamingMood: (mood) => {
       const next = debugSetGamingMood(gameScene.getSimState(), mood);
       gameScene.notifyHud();
-      hud.announce(`[DEBUG] Gaming mood -> ${next}`);
+      hud.announce(`[DEBUG] Gaming Rep -> ${next}`);
     },
     onTriggerSurpriseAudit: () => {
       const ok = debugTriggerSurpriseAudit(gameScene.getSimState());

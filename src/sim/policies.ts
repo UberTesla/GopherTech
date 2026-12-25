@@ -64,7 +64,7 @@ export function adjustGamingMood(state: SimState, delta: number, reason?: string
     appendFloorLog(state, {
       category: 'gaming',
       tone: delta < 0 ? 'warn' : 'ok',
-      action: 'GAMING MOOD',
+      action: 'GAMING REP',
       detail: `${reason} (${delta >= 0 ? '+' : ''}${Math.round(delta)} → ${Math.round(next)})`,
     });
   }

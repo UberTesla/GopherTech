@@ -137,7 +137,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.3';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -195,9 +195,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   boardChip.append(boardRing.element, boardChipText);
   boardChip.hidden = true;
 
-  const gamingMoodChip = createEl('span', 'hud-gaming-mood-chip', 'G:75');
+  const gamingMoodChip = createEl('span', 'hud-gaming-mood-chip', 'G-Rep:75');
   gamingMoodChip.dataset.tier = 'cooperative';
-  gamingMoodChip.dataset.tooltip = 'Gaming mood: 75 (Cooperative · 1× fines) · 0 waiting';
+  gamingMoodChip.dataset.tooltip = 'Gaming Rep: 75 (Cooperative · 1× fines) · 0 waiting';
 
   const shiftChip = createEl('span', 'hud-shift-chip');
   shiftChip.dataset.shift = 'day';
@@ -441,7 +441,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onDismissInspector: () => {
       announce(
         callbacks.onDismissInspector?.()
-          ? 'Dismissed Gaming inspector early (+mood)'
+          ? 'Dismissed Gaming inspector early (+Gaming Rep)'
           : 'Cannot dismiss Gaming inspector right now',
       );
     },
@@ -511,7 +511,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onMove: (id) => callbacks.onMoveMachine?.(id),
     onStore: (id) => announce(callbacks.onStoreMachine?.(id) ? `Queued ${id.toUpperCase()} for removal` : `Cannot remove ${id.toUpperCase()} right now`),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? (t === 'EMERGENCY' ? 'Emergency Gaming call-in submitted' : 'Gaming inspector scheduled') : 'Cannot schedule inspector right now'),
-    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+mood)' : 'Cannot dismiss Gaming inspector right now'),
+    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+Gaming Rep)' : 'Cannot dismiss Gaming inspector right now'),
     onStartManualDiagnosis: (d) => diagnosticModal.open(d),
     onSwapFromDonor: (t, d) => announce(callbacks.onSwapFromDonor?.(t, d) ? `Swaptronics: ${d.toUpperCase()} → ${t.toUpperCase()}` : 'Swaptronics failed'),
     onRestoreDonor: (id) => announce(callbacks.onRestoreDonor?.(id) ? `Restored ${id.toUpperCase()}` : 'Missing stock'),
@@ -585,7 +585,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),
-    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+mood)' : 'Cannot dismiss Gaming inspector right now'),
+    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+Gaming Rep)' : 'Cannot dismiss Gaming inspector right now'),
     onOpenPartsPanel: () => { selectOpsTab('parts'); opsDrawer.open(); },
     onMoveCage: (pos) => callbacks.onMoveCage?.(pos),
     onStoreCage: (pos) => {
@@ -697,9 +697,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
           : 'Annoyed';
     gamingMoodChip.dataset.tier = snapshot.gamingMoodTier;
     gamingMoodChip.textContent = snapshot.waitingForGaming > 0 && !snapshot.suppressGamingAlert
-      ? `G:${moodVal} (${snapshot.waitingForGaming})`
-      : `G:${moodVal}`;
-    gamingMoodChip.dataset.tooltip = `Gaming mood: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
+      ? `G-Rep:${moodVal} (${snapshot.waitingForGaming})`
+      : `G-Rep:${moodVal}`;
+    gamingMoodChip.dataset.tooltip = `Gaming Rep: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
 
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };

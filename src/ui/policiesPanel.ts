@@ -254,7 +254,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
   // Compliance & Internal Audit section
   const compSection = createEl('div', 'hud-policies-compliance');
   const compTitle = createEl('div', 'hud-policy-head');
-  const moodBadge = createEl('span', 'hud-gaming-mood-inline', 'Gaming: 75');
+  const moodBadge = createEl('span', 'hud-gaming-mood-inline', 'Gaming Rep: 75');
   const batchBadge = createEl('span', 'hud-policy-cost', 'Batch: 0');
   compTitle.append(
     createEl('span', 'hud-policy-title', 'Gaming & Compliance'),
@@ -264,7 +264,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
   const compActions = createEl('div', 'hud-policies-audit-actions');
   const auditBtn = createEl('button', 'hud-btn hud-policy-audit-btn', 'Run Internal Audit');
   auditBtn.type = 'button';
-  auditBtn.dataset.tooltip = 'Pulls Lead/Tech II to fix MEAL flags, queue coin tests, and buffer Gaming mood';
+  auditBtn.dataset.tooltip = 'Pulls Lead/Tech II to fix MEAL flags, queue coin tests, and buffer Gaming Rep';
   auditBtn.addEventListener('click', () => {
     if (auditBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onRunInternalAudit();
@@ -276,7 +276,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
   const dismissGamingBtn = createEl('button', 'hud-btn hud-policy-call-btn hud-entity-ok-btn', 'Dismiss Gaming');
   dismissGamingBtn.type = 'button';
   dismissGamingBtn.hidden = true;
-  dismissGamingBtn.dataset.tooltip = 'Release Gaming early for a mood boost';
+  dismissGamingBtn.dataset.tooltip = 'Release Gaming early for a Gaming Rep boost';
   dismissGamingBtn.addEventListener('click', () => {
     if (dismissGamingBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onDismissInspector?.();
@@ -342,7 +342,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
 
     const roundedMood = Math.round(gamingMood);
     const tier = getGamingMoodTier(roundedMood);
-    moodBadge.textContent = `Gaming: ${roundedMood} (${formatMoodTierLabel(tier)})`;
+    moodBadge.textContent = `Gaming Rep: ${roundedMood} (${formatMoodTierLabel(tier)})`;
     moodBadge.dataset.tier = tier;
     batchBadge.textContent = `Batch: ${waitingForGaming}`;
 
@@ -354,7 +354,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     } else if (!hasSenior) {
       auditBtn.dataset.tooltip = 'Requires an active Lead Tech or Tech II';
     } else {
-      auditBtn.dataset.tooltip = 'Pulls Lead/Tech II to fix MEAL flags, queue coin tests, and buffer Gaming mood';
+      auditBtn.dataset.tooltip = 'Pulls Lead/Tech II to fix MEAL flags, queue coin tests, and buffer Gaming Rep';
     }
 
     const onSite = inspectorStatus === 'ON_SITE';
@@ -363,7 +363,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     if (onSite) {
       dismissGamingBtn.setAttribute('aria-disabled', String(!canDismiss.ok));
       dismissGamingBtn.dataset.tooltip = canDismiss.ok
-        ? 'Release Gaming early for a mood boost'
+        ? 'Release Gaming early for a Gaming Rep boost'
         : (canDismiss.reason ?? 'Cannot dismiss Gaming right now');
     }
 

@@ -732,7 +732,7 @@ export function createCabinetInspector(
         const rounded = Math.round(gm);
         complianceMoodBadge.hidden = false;
         complianceMoodBadge.dataset.tier = rounded >= 70 ? 'cooperative' : rounded >= 40 ? 'cautious' : 'annoyed';
-        complianceMoodBadge.textContent = `G:${rounded} · Batch ${data.waitingForGaming ?? 0}`;
+        complianceMoodBadge.textContent = `G-Rep:${rounded} · Batch ${data.waitingForGaming ?? 0}`;
       } else {
         complianceMoodBadge.hidden = true;
       }
@@ -777,7 +777,7 @@ export function createCabinetInspector(
         dismissBoardBtn.hidden = false;
         dismissBoardBtn.setAttribute('aria-disabled', String(!data.canDismissGaming));
         dismissBoardBtn.dataset.tooltip = data.canDismissGaming
-          ? 'Release Gaming early for a mood boost'
+          ? 'Release Gaming early for a Gaming Rep boost'
           : (data.dismissGamingReason ?? 'Cannot dismiss Gaming right now');
       }
       standardBoardBtn.setAttribute('aria-disabled', String(!canScheduleStandard));

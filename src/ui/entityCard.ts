@@ -245,7 +245,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const inspActions = createEl('div', 'hud-entity-actions');
   const inspExtendFreeBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend +${COMPLIANCE_TUNING.extendVisitSec}s`);
   const inspExtendEmgBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend $${COMPLIANCE_TUNING.extendFeeEmergency}`);
-  const inspDismissBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Dismiss Early (+Mood)');
+  const inspDismissBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Dismiss Early (+Rep)');
   inspExtendFreeBtn.type = inspExtendEmgBtn.type = inspDismissBtn.type = 'button';
   inspExtendFreeBtn.addEventListener('click', () => callbacks.onScheduleInspector('STANDARD'));
   inspExtendEmgBtn.addEventListener('click', () => callbacks.onScheduleInspector('EMERGENCY'));
@@ -445,7 +445,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       inspCabBtn.hidden = entity.currentMachineId === null;
       inspDismissBtn.setAttribute('aria-disabled', String(!entity.canDismissEarly));
       inspDismissBtn.dataset.tooltip = entity.canDismissEarly
-        ? 'Release Gaming early for a mood boost'
+        ? 'Release Gaming early for a Gaming Rep boost'
         : (entity.dismissBlockedReason ?? 'Cannot dismiss Gaming right now');
       return;
     }

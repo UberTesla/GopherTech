@@ -256,9 +256,9 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
   const task32Section = makeSection('Task 32: Policies & Gaming');
   task32Section.body.classList.add('hud-debug-grid-3');
   task32Section.body.append(
-    makeDebugBtn('Mood 20', () => callbacks.onSetGamingMood?.(20), 'danger'),
-    makeDebugBtn('Mood 60', () => callbacks.onSetGamingMood?.(60), 'warn'),
-    makeDebugBtn('Mood 90', () => callbacks.onSetGamingMood?.(90), 'ok'),
+    makeDebugBtn('G-Rep 20', () => callbacks.onSetGamingMood?.(20), 'danger'),
+    makeDebugBtn('G-Rep 60', () => callbacks.onSetGamingMood?.(60), 'warn'),
+    makeDebugBtn('G-Rep 90', () => callbacks.onSetGamingMood?.(90), 'ok'),
     makeDebugBtn('Surprise Audit', () => callbacks.onTriggerSurpriseAudit?.(), 'danger'),
     makeDebugBtn('Master Faults', () => callbacks.onMasterCoreFaults?.(), 'accent'),
     makeDebugBtn('Toggle Lead', () => callbacks.onToggleLeadSuspend?.(), 'warn'),

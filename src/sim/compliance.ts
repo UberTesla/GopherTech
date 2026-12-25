@@ -227,7 +227,7 @@ function finalizeInspectorDeparture(
     tone: earlyDismiss ? 'ok' : 'info',
     action: 'GAMING',
     detail: earlyDismiss
-      ? `Inspector dismissed early (+${GAMING_MOOD_TUNING.earlyDismissMoodBonus} mood)`
+      ? `Inspector dismissed early (+${GAMING_MOOD_TUNING.earlyDismissMoodBonus} Gaming Rep)`
       : 'Inspector departed floor',
   });
   emitFloorEvent(
