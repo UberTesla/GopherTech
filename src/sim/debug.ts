@@ -386,30 +386,6 @@ export function debugSpawnPatronByTier(state: SimState, tier: PatronTier): strin
   return patron.id;
 }
 
-export function debugAdvanceShift(state: SimState): ShiftRecapEntry {
-  return transitionToShift(state);
-}
-
-export function debugJumpToShift(state: SimState, shift: ShiftName): ShiftRecapEntry {
-  return transitionToShift(state, shift);
-}
-
-export function debugFlagMultipleCoinTests(state: SimState, count = 3): number {
-  let flagged = 0;
-  for (let i = 0; i < state.machines.length && flagged < count; i += 1) {
-    const m = state.machines[i];
-    if (m.pendingInstall || m.pendingRemoval || m.needsCoinTest) continue;
-    state.machines[i] = {
-      ...m,
-      needsCoinTest: true,
-      coinTestQueued: false,
-      coinTestReason: 'SECURE_SETTING',
-    };
-    flagged += 1;
-  }
-  return flagged;
-}
-
 export function debugSetPatronHappiness(
   state: SimState,
   value: number,

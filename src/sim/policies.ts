@@ -219,61 +219,6 @@ export function triggerSurpriseGamingAudit(state: SimState): boolean {
   return true;
 }
 
-export function countPendingCoinTests(state: Pick<SimState, 'machines'>): number {
-  let count = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-export function sweepCoinTests(state: SimState): number {
-  if (!isPolicyEffective(state, 'batchCoinTest')) return 0;
-  let queued = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      if (runCoinTest(state, m.id)) queued += 1;
-    }
-  }
-  if (queued > 0) {
-    appendFloorLog(state, {
-      category: 'cabinet',
-      tone: 'ok',
-      action: 'SWEEP',
-      detail: `Queued coin test sweep on ${queued} cabinet(s)`,
-    });
-  }
-  return queued;
-}
-
-export function runAutoBatchGamingCheck(state: SimState): number {
-  if (state.inspector.status === 'ON_SITE') return 0;
-  if (!isPolicyEffective(state, 'autoBatchGaming')) return 0;
-  let staged = 0;
-  for (const m of state.machines) {
-    if (m.state === 'AWAITING_INSPECTOR') {
-      if (setMachineOos(state, m.id, 'AWAITING_BOARD')) {
-        staged += 1;
-      }
-    }
-  }
-  return staged;
-}
-
 export function recordGamingSealCleared(state: SimState): void {
   if (state.inspector.status !== 'ON_SITE') return;
   state.inspector.sealedClearedThisVisit = (state.inspector.sealedClearedThisVisit ?? 0) + 1;
@@ -344,61 +289,6 @@ export function runGamingPriorityCheck(state: SimState): boolean {
   return true;
 }
 
-export function countPendingCoinTests(state: Pick<SimState, 'machines'>): number {
-  let count = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-export function sweepCoinTests(state: SimState): number {
-  if (!isPolicyEffective(state, 'batchCoinTest')) return 0;
-  let queued = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      if (runCoinTest(state, m.id)) queued += 1;
-    }
-  }
-  if (queued > 0) {
-    appendFloorLog(state, {
-      category: 'cabinet',
-      tone: 'ok',
-      action: 'SWEEP',
-      detail: `Queued coin test sweep on ${queued} cabinet(s)`,
-    });
-  }
-  return queued;
-}
-
-export function runAutoBatchGamingCheck(state: SimState): number {
-  if (state.inspector.status === 'ON_SITE') return 0;
-  if (!isPolicyEffective(state, 'autoBatchGaming')) return 0;
-  let staged = 0;
-  for (const m of state.machines) {
-    if (m.state === 'AWAITING_INSPECTOR') {
-      if (setMachineOos(state, m.id, 'AWAITING_BOARD')) {
-        staged += 1;
-      }
-    }
-  }
-  return staged;
-}
-
 export function runInternalAudit(state: SimState, techId?: string): boolean {
   if (state.techs.some((t) => t.floorJob?.kind === 'internal_audit')) return false;
   const isAuditor = (t: SlotTech): boolean =>
@@ -437,61 +327,6 @@ export function runInternalAudit(state: SimState, techId?: string): boolean {
   appendTechLog(state, auditor, 'INTERNAL AUDIT', `Started floor compliance audit (${AUDIT_TUNING.durationSec}s)`, 'info');
   emitFloorEvent(state, auditor.pos.x, auditor.pos.y, 'INTERNAL AUDIT', 'warn');
   return true;
-}
-
-export function countPendingCoinTests(state: Pick<SimState, 'machines'>): number {
-  let count = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      count += 1;
-    }
-  }
-  return count;
-}
-
-export function sweepCoinTests(state: SimState): number {
-  if (!isPolicyEffective(state, 'batchCoinTest')) return 0;
-  let queued = 0;
-  for (const m of state.machines) {
-    if (
-      m.needsCoinTest &&
-      !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
-      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
-    ) {
-      if (runCoinTest(state, m.id)) queued += 1;
-    }
-  }
-  if (queued > 0) {
-    appendFloorLog(state, {
-      category: 'cabinet',
-      tone: 'ok',
-      action: 'SWEEP',
-      detail: `Queued coin test sweep on ${queued} cabinet(s)`,
-    });
-  }
-  return queued;
-}
-
-export function runAutoBatchGamingCheck(state: SimState): number {
-  if (state.inspector.status === 'ON_SITE') return 0;
-  if (!isPolicyEffective(state, 'autoBatchGaming')) return 0;
-  let staged = 0;
-  for (const m of state.machines) {
-    if (m.state === 'AWAITING_INSPECTOR') {
-      if (setMachineOos(state, m.id, 'AWAITING_BOARD')) {
-        staged += 1;
-      }
-    }
-  }
-  return staged;
 }
 
 export function completeInternalAudit(
