@@ -711,6 +711,118 @@
   color: var(--hud-muted);
 }
 
+.hud-hire-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hud-hire-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-hire-group-label {
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-staff-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.hud-staff-filter-toggle {
+  min-inline-size: 0;
+  min-block-size: 1.8rem;
+  padding: 2px 9px;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.hud-staff-filter-toggle[data-active='true'],
+.hud-staff-filter-toggle[aria-expanded='true'] {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
+.hud-staff-filter-count {
+  margin-inline-start: auto;
+  font-size: 0.66rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-muted);
+}
+
+.hud-staff-filter-clear {
+  min-inline-size: 0;
+  min-block-size: 1.7rem;
+  padding: 2px 7px;
+  font-size: 0.66rem;
+}
+
+.hud-staff-filter-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-staff-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-staff-filter-lbl {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-staff-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hud-staff-chip {
+  min-inline-size: 0;
+  min-block-size: 1.55rem;
+  padding: 2px 7px;
+  font-size: 0.64rem;
+  font-weight: 700;
+  border-radius: 999px;
+}
+
+.hud-staff-chip[aria-pressed='true'] {
+  border-color: var(--hud-accent);
+  background: rgba(56, 189, 248, 0.2);
+  color: #e0f2fe;
+}
+
+.hud-staff-empty {
+  margin: 8px 0;
+  padding: 12px 8px;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--hud-muted);
+  border: 1px dashed var(--hud-border);
+  border-radius: 8px;
+}
+
 @media (forced-colors: active) {
   .hud-staff-panel,
   .hud-staff-row {

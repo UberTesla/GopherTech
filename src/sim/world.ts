@@ -103,6 +103,24 @@ export {
 } from './progression';
 export type { PromotionEligibility } from './progression';
 export {
+  STAFF_DEPARTMENTS,
+  STAFF_DEPARTMENT_LABELS,
+  STAFF_FILTER_TUNING,
+  STAFF_POSITIONS,
+  STAFF_STATUS_FILTERS,
+  STAFF_STATUS_LABELS,
+  countActiveStaffFilters,
+  createEmptyStaffFilter,
+  getStaffDepartment,
+  matchesStaffFilter,
+} from './staffFilter';
+export type {
+  StaffDepartment,
+  StaffFilterState,
+  StaffFilterable,
+  StaffStatusFilter,
+} from './staffFilter';
+export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   TERMINATION_DISPUTE_TUNING,

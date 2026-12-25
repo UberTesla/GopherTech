@@ -6,6 +6,7 @@ import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diag
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
+import { ROLE_DEFAULTS } from '../sim/tech';
 import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CasinoRoomId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
@@ -149,7 +150,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.35.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.35.3';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -433,41 +434,69 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   buildDrawer.body.append(buildTabs, buildGrid, roomsPanel.element);
   selectBuildTab('floor');
 
-  // Drawer 2: Staff
+  // Drawer 2: Staff (Roster | + Hire | Discipline)
   const staffDrawer = drawers.createDrawer('hud-drawer-staff', 'Staff');
-  const staffTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const staffTabs = createEl('div', 'hud-drawer-tabs');
   const staffRosterTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Roster (0)');
+  const staffHireTabBtn = createEl('button', 'hud-btn hud-drawer-tab', '+ Hire');
   const staffDiscTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Discipline (0)');
-  staffRosterTabBtn.type = staffDiscTabBtn.type = 'button';
+  staffRosterTabBtn.type = staffHireTabBtn.type = staffDiscTabBtn.type = 'button';
   const disciplineLogView = createDisciplineLogView();
-  const hireGrid = createEl('div', 'hud-drawer-grid');
-  const hireRoles: readonly { role: StaffRole; label: string }[] = [
-    { role: 'attendant', label: '+ Attendant' }, { role: 'green_tech', label: '+ Tech 0' },
-    { role: 'lead_tech', label: '+ Lead Tech' }, { role: 'bench_tech', label: '+ Bench Tech' },
-    { role: 'cage_cashier', label: '+ Cashier' }, { role: 'cocktail_server', label: '+ Server' },
-    { role: 'club_host', label: '+ Club Host' },
+  const hirePanel = createEl('div', 'hud-hire-panel');
+  const hireGroups: readonly {
+    title: string;
+    roles: readonly { role: StaffRole; label: string; summary: string }[];
+  }[] = [
+    {
+      title: 'Slot Floor & Techs',
+      roles: [
+        { role: 'attendant', label: '+ Attendant', summary: 'Hand-pays, paper/jams & club pitches' },
+        { role: 'green_tech', label: '+ Tech 0', summary: 'Entry slot tech (learns faults on floor)' },
+        { role: 'lead_tech', label: '+ Lead Tech', summary: 'All faults, escalations & +2 BW' },
+        { role: 'bench_tech', label: '+ Bench Tech', summary: 'Core refurb, auto-restock & +2 BW' },
+      ],
+    },
+    {
+      title: 'Casino Support',
+      roles: [
+        { role: 'cage_cashier', label: '+ Cashier', summary: 'Main Cage buffer & faster hand-pays' },
+        { role: 'cocktail_server', label: '+ Server', summary: 'Service Bar passive drinks & mood lift' },
+        { role: 'club_host', label: '+ Club Host', summary: 'Club Desk passive & boosted enrollment' },
+      ],
+    },
   ];
-  for (const { role, label } of hireRoles) {
-    const btn = createEl('button', 'hud-btn hud-drawer-hire-btn hud-hire-btn', `${label} (${currencyFmt.format(HIRE_COSTS[role])})`);
-    btn.type = 'button'; btn.dataset.role = role;
-    btn.addEventListener('click', () => {
-      const name = hireCounter < HUD_CONFIG.techNames.length ? HUD_CONFIG.techNames[hireCounter] : `Staff ${hireCounter + 1}`;
-      if (callbacks.onHireTech(name, role)) { hireCounter += 1; announce(`Hired ${name} (${label.slice(2)})`); }
-      else announce(`Insufficient cash to hire ${label.slice(2)}`);
-    });
-    hireGrid.append(btn);
+  for (const group of hireGroups) {
+    const groupEl = createEl('div', 'hud-hire-group');
+    groupEl.append(createEl('span', 'hud-hire-group-label', group.title));
+    const gridEl = createEl('div', 'hud-drawer-grid');
+    for (const { role, label, summary } of group.roles) {
+      const btn = createEl('button', 'hud-btn hud-drawer-hire-btn hud-hire-btn', `${label} (${currencyFmt.format(HIRE_COSTS[role])})`);
+      btn.type = 'button';
+      btn.dataset.role = role;
+      btn.dataset.tooltip = `${summary} · Wage $${ROLE_DEFAULTS[role].wagePerHour}/cyc`;
+      btn.addEventListener('click', () => {
+        const name = hireCounter < HUD_CONFIG.techNames.length ? HUD_CONFIG.techNames[hireCounter] : `Staff ${hireCounter + 1}`;
+        if (callbacks.onHireTech(name, role)) { hireCounter += 1; announce(`Hired ${name} (${label.slice(2)})`); }
+        else announce(`Insufficient cash to hire ${label.slice(2)}`);
+      });
+      gridEl.append(btn);
+    }
+    groupEl.append(gridEl);
+    hirePanel.append(groupEl);
   }
-  const selectStaffTab = (tab: 'roster' | 'discipline'): void => {
+  const selectStaffTab = (tab: 'roster' | 'hire' | 'discipline'): void => {
     staffRosterTabBtn.setAttribute('aria-pressed', String(tab === 'roster'));
+    staffHireTabBtn.setAttribute('aria-pressed', String(tab === 'hire'));
     staffDiscTabBtn.setAttribute('aria-pressed', String(tab === 'discipline'));
-    hireGrid.hidden = tab !== 'roster';
     staffPanel.element.hidden = tab !== 'roster';
+    hirePanel.hidden = tab !== 'hire';
     disciplineLogView.element.hidden = tab !== 'discipline';
   };
   staffRosterTabBtn.addEventListener('click', () => selectStaffTab('roster'));
+  staffHireTabBtn.addEventListener('click', () => selectStaffTab('hire'));
   staffDiscTabBtn.addEventListener('click', () => selectStaffTab('discipline'));
-  staffTabs.append(staffRosterTabBtn, staffDiscTabBtn);
-  staffDrawer.body.append(staffTabs, hireGrid, staffPanel.element, disciplineLogView.element);
+  staffTabs.append(staffRosterTabBtn, staffHireTabBtn, staffDiscTabBtn);
+  staffDrawer.body.append(staffTabs, staffPanel.element, hirePanel, disciplineLogView.element);
   selectStaffTab('roster');
 
   // Drawer 3: Ops (Tickets / Parts / Analytics / Log)

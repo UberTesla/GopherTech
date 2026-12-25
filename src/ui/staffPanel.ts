@@ -2,8 +2,19 @@ import './staffPanel.css';
 import { FAULT_CATALOG, getRelevantFaultsForRole } from '../sim/faults';
 import { getRelevantTaskCategories } from '../sim/priorities';
 import { STAFF_SHIFT_OPTIONS } from '../sim/shiftConfig';
+import {
+  STAFF_DEPARTMENTS,
+  STAFF_DEPARTMENT_LABELS,
+  STAFF_POSITIONS,
+  STAFF_STATUS_FILTERS,
+  STAFF_STATUS_LABELS,
+  countActiveStaffFilters,
+  createEmptyStaffFilter,
+  matchesStaffFilter,
+} from '../sim/staffFilter';
+import type { StaffDepartment, StaffStatusFilter } from '../sim/staffFilter';
 import { TECH_TUNING } from '../sim/tech';
-import type { FaultId, StaffRole, StaffShiftAssignment, TaskCategory, TechState } from '../sim/types';
+import type { FaultId, StaffRole, StaffRoleBadge, StaffShiftAssignment, TaskCategory, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
 import { FAULT_META } from './inspector';
 import { createPriorityList } from './priorityList';
@@ -131,6 +142,10 @@ export function createStaffPanel(
 ): StaffPanelController {
   const embedded = Boolean(options.embedded);
   let expanded = embedded;
+  let filterTrayOpen = false;
+  let lastStaff: readonly StaffSnapshot[] = [];
+  let lastMaxSlots = 3;
+  const filter = createEmptyStaffFilter();
   const rows = new Map<string, StaffRowRefs>();
 
   const area = createEl('div', 'hud-staff-area');
@@ -154,15 +169,98 @@ export function createStaffPanel(
     panel.hidden = !expanded;
   });
 
+  const filterBar = createEl('div', 'hud-staff-filter-bar');
+  const filterToggleBtn = createEl('button', 'hud-btn hud-staff-filter-toggle', 'Filters');
+  filterToggleBtn.type = 'button';
+  filterToggleBtn.setAttribute('aria-expanded', 'false');
+  const filterCountEl = createEl('span', 'hud-staff-filter-count', '0 / 0');
+  const filterClearBtn = createEl('button', 'hud-btn hud-staff-filter-clear', 'Clear');
+  filterClearBtn.type = 'button';
+  filterClearBtn.hidden = true;
+  filterBar.append(filterToggleBtn, filterCountEl, filterClearBtn);
+
+  const filterTray = createEl('div', 'hud-staff-filter-tray');
+  filterTray.hidden = true;
+
+  const chipBtns: { el: HTMLButtonElement; isSelected: () => boolean }[] = [];
+  const syncFilterUi = (): void => {
+    const activeCount = countActiveStaffFilters(filter);
+    filterToggleBtn.textContent = activeCount > 0 ? `Filters (${activeCount})` : 'Filters';
+    filterToggleBtn.dataset.active = String(activeCount > 0);
+    filterClearBtn.hidden = activeCount === 0;
+    for (const chip of chipBtns) {
+      chip.el.setAttribute('aria-pressed', String(chip.isSelected()));
+    }
+  };
+
+  function makeFilterGroup<T extends string>(
+    label: string,
+    values: readonly T[],
+    getLabel: (value: T) => string,
+    targetSet: Set<T>,
+  ): HTMLDivElement {
+    const group = createEl('div', 'hud-staff-filter-group');
+    group.append(createEl('span', 'hud-staff-filter-lbl', label));
+    const chips = createEl('div', 'hud-staff-filter-chips');
+    for (const value of values) {
+      const btn = createEl('button', 'hud-btn hud-staff-chip', getLabel(value));
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', 'false');
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (targetSet.has(value)) targetSet.delete(value);
+        else targetSet.add(value);
+        syncFilterUi();
+        if (lastStaff.length > 0) update(lastStaff, lastMaxSlots);
+      });
+      chips.append(btn);
+      chipBtns.push({ el: btn, isSelected: () => targetSet.has(value) });
+    }
+    group.append(chips);
+    return group;
+  }
+
+  const shiftChipLabels: Readonly<Record<StaffShiftAssignment, string>> = {
+    flex: 'Flex',
+    day: 'Day',
+    swing: 'Swing',
+    graveyard: 'Grave',
+  };
+  filterTray.append(
+    makeFilterGroup<StaffDepartment>('Dept', STAFF_DEPARTMENTS, (d) => STAFF_DEPARTMENT_LABELS[d], filter.departments),
+    makeFilterGroup<StaffRoleBadge>('Position', STAFF_POSITIONS, (p) => p, filter.positions),
+    makeFilterGroup<StaffShiftAssignment>('Shift', STAFF_SHIFT_OPTIONS, (s) => shiftChipLabels[s], filter.shifts),
+    makeFilterGroup<StaffStatusFilter>('Status', STAFF_STATUS_FILTERS, (s) => STAFF_STATUS_LABELS[s], filter.statuses),
+  );
+
+  filterToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    filterTrayOpen = !filterTrayOpen;
+    filterToggleBtn.setAttribute('aria-expanded', String(filterTrayOpen));
+    filterTray.hidden = !filterTrayOpen;
+  });
+  filterClearBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    filter.departments.clear();
+    filter.positions.clear();
+    filter.shifts.clear();
+    filter.statuses.clear();
+    syncFilterUi();
+    update(lastStaff, lastMaxSlots);
+  });
+
   const list = createEl('ul', 'hud-staff-list');
   list.setAttribute('role', 'list');
+
+  const emptyEl = createEl('p', 'hud-staff-empty', 'No staff match the active filters.');
+  emptyEl.hidden = true;
 
   const footer = createEl('div', 'hud-staff-footer');
   const payrollLabel = createEl('span', undefined, 'Payroll / cycle');
   const payrollVal = createEl('span', undefined, '$0');
   footer.append(payrollLabel, payrollVal);
 
-  panel.append(list, footer);
+  panel.append(filterBar, filterTray, list, emptyEl, footer);
   area.append(toggle, panel);
 
   function getFireIdleLabel(ref: StaffRowRefs): string {
@@ -338,11 +436,16 @@ export function createStaffPanel(
   }
 
   function update(staff: readonly StaffSnapshot[], maxPrioritySlots = 3): { count: number; tiredCount: number } {
+    lastStaff = staff;
+    lastMaxSlots = maxPrioritySlots;
     badge.textContent = `(${staff.length})`;
     const activeIds = new Set<string>();
     let totalPayroll = 0;
+    let visiblePayroll = 0;
+    let visibleCount = 0;
     let tiredCount = 0;
     const canFireAny = staff.length > 1;
+    const activeFilterCount = countActiveStaffFilters(filter);
 
     for (const member of staff) {
       activeIds.add(member.id);
@@ -355,6 +458,12 @@ export function createStaffPanel(
         ref = createRow(member);
         rows.set(member.id, ref);
         list.append(ref.row);
+      }
+      const isVisible = matchesStaffFilter(member, filter);
+      ref.row.hidden = !isVisible;
+      if (isVisible) {
+        visibleCount += 1;
+        visiblePayroll += member.wage;
       }
 
       ref.currentState = member.state;
@@ -533,7 +642,11 @@ export function createStaffPanel(
     }
 
     toggle.dataset.alert = String(tiredCount > 0);
-    payrollVal.textContent = `$${totalPayroll}`;
+    filterCountEl.textContent =
+      activeFilterCount > 0 ? `${visibleCount} / ${staff.length} shown` : `${staff.length} total`;
+    emptyEl.hidden = !(staff.length > 0 && visibleCount === 0);
+    payrollVal.textContent =
+      activeFilterCount > 0 ? `$${visiblePayroll} / $${totalPayroll}` : `$${totalPayroll}`;
     return { count: staff.length, tiredCount };
   }
 
