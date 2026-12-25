@@ -46,7 +46,8 @@ export interface HudCallbacks {
   onPairTechs?: (traineeId: string, mentorId: string) => boolean;
   onUnpairTech?: (techId: string) => void;
   onClearDiscipline?: (techId: string) => boolean;
-  onCycleTaskPriority?: (techId: string, category: TaskCategory) => void;
+  onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
+  onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onToggleAutoRestock?: (enabled: boolean) => void;
   onSetPartParLevel?: (partType: PartType, par: number) => void;
   onRunCoinTest?: (machineId: string) => boolean;
@@ -115,7 +116,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -272,7 +273,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
     onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
-    onCycleTaskPriority: (id, cat) => callbacks.onCycleTaskPriority?.(id, cat),
+    onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
+    onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -427,7 +429,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
     onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
-    onCycleTaskPriority: (id, cat) => callbacks.onCycleTaskPriority?.(id, cat),
+    onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
+    onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),

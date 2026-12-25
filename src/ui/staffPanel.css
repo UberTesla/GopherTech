@@ -239,50 +239,97 @@
   user-select: none;
 }
 
-.hud-staff-prio-wrap {
+.hud-prio-list {
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.hud-prio-chip {
-  min-inline-size: 0;
-  min-block-size: 1.55rem;
-  padding: 2px 6px;
+.hud-prio-row {
+  display: grid;
+  grid-template-columns: 1.85rem 1fr auto;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px;
   border-radius: 6px;
   border: 1px solid var(--hud-border);
   background: var(--hud-surface);
-  font-size: 0.62rem;
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--hud-muted);
+  font-size: 0.64rem;
 }
 
-.hud-prio-chip[data-level='0'] {
+.hud-prio-row[data-level='0'] {
   border-style: dashed;
   opacity: 0.65;
 }
 
-.hud-prio-chip[data-level='1'] {
+.hud-prio-row[data-level='1'] {
   border-color: var(--hud-ok);
-  background: rgba(22, 101, 52, 0.35);
-  color: #dcfce7;
+  background: rgba(22, 101, 52, 0.28);
 }
 
-.hud-prio-chip[data-level='2'] {
+.hud-prio-row[data-level='2'] {
   border-color: var(--hud-accent);
-  color: #bae6fd;
 }
 
-.hud-prio-chip[data-level='3'] {
+.hud-prio-row[data-level='3'] {
   border-color: var(--hud-warn);
-  color: #fde68a;
 }
 
-.hud-prio-chip[data-level='4'] {
+.hud-prio-row[data-level='4'] {
   border-color: #64748b;
-  color: #cbd5e1;
+}
+
+.hud-prio-rank {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--hud-muted);
+}
+
+.hud-prio-row[data-level='1'] .hud-prio-rank { color: #dcfce7; }
+.hud-prio-row[data-level='2'] .hud-prio-rank { color: #bae6fd; }
+.hud-prio-row[data-level='3'] .hud-prio-rank { color: #fde68a; }
+
+.hud-prio-name {
+  font-weight: 600;
+  color: var(--hud-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-prio-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.hud-prio-move,
+.hud-prio-toggle {
+  min-inline-size: 1.45rem;
+  min-block-size: 1.35rem;
+  padding: 1px 4px;
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1;
+  border-radius: 4px;
+}
+
+.hud-prio-move[aria-disabled='true'] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.hud-prio-toggle {
+  min-inline-size: 2rem;
+}
+
+.hud-prio-toggle[aria-pressed='true'] {
+  border-color: var(--hud-ok);
+  color: #dcfce7;
 }
 
 .hud-staff-mastery-grid {

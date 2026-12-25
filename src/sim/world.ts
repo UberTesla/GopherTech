@@ -135,17 +135,21 @@ export {
   TASK_CATEGORY_LABELS,
   TASK_CATEGORY_SHORT,
   clampPriorityLevel,
-  cycleTechTaskPriority,
+  getActiveTaskOrder,
   getDefaultTaskPriorities,
   getEffectivePartParLevels,
   getEffectiveTaskPriorities,
+  getOrderedTaskCategories,
   getPartParLevel,
   getRelevantTaskCategories,
   getTaskPriority,
   getTicketTaskCategory,
+  moveTechTaskPriority,
+  normalizeTaskPriorities,
   setAutoRestockEnabled,
   setPartParLevel,
   setTechTaskPriority,
+  toggleTechTaskPriority,
 } from './priorities';
 
 export function tickWorld(

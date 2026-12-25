@@ -19,6 +19,7 @@ import {
 import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech, tryStartBenchRefurb } from './parts';
 import {
   AUTO_RESTOCK_TUNING,
+  getActiveTaskOrder,
   getTaskPriority,
   getTicketTaskCategory,
 } from './priorities';
@@ -78,17 +79,21 @@ export {
   TASK_CATEGORY_LABELS,
   TASK_CATEGORY_SHORT,
   clampPriorityLevel,
-  cycleTechTaskPriority,
+  getActiveTaskOrder,
   getDefaultTaskPriorities,
   getEffectivePartParLevels,
   getEffectiveTaskPriorities,
+  getOrderedTaskCategories,
   getPartParLevel,
   getRelevantTaskCategories,
   getTaskPriority,
   getTicketTaskCategory,
+  moveTechTaskPriority,
+  normalizeTaskPriorities,
   setAutoRestockEnabled,
   setPartParLevel,
   setTechTaskPriority,
+  toggleTechTaskPriority,
 } from './priorities';
 
 function setTechActionTimer(tech: SlotTech, sec: number): void {
@@ -134,16 +139,16 @@ export function claimNextTicket(
   machines: Machine[],
   grid: Grid,
   inspectorOnSite = false,
-  exactPriority?: number,
+  categoryFilter?: 'MALFUNCTIONS' | 'CUSTOMER_SERVICE',
 ): Ticket | null {
   if (tech.suspended) return null;
   const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
   const isRoleEligible = (t: Ticket): boolean => {
-    const prio = getTaskPriority(tech, getTicketTaskCategory(t));
-    if (prio <= 0) return false;
-    if (exactPriority !== undefined && prio !== exactPriority) return false;
+    const cat = getTicketTaskCategory(t);
+    if (categoryFilter !== undefined && cat !== categoryFilter) return false;
+    if (getTaskPriority(tech, cat) <= 0) return false;
     if (isLeadCapable) return true;
     const target = getTargetRole(t);
     if (tech.role === 'attendant') return !t.escalated && target === 'attendant';
@@ -253,23 +258,18 @@ export function tickTech(
         claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite) !== null;
       }
       if (!claimed) {
-        for (const rank of [1, 2, 3, 4] as const) {
-          if (tech.role === 'bench_tech' && getTaskPriority(tech, 'BENCH_REPAIR') === rank) {
-            if (tryStartBenchRefurb(tech, state)) {
+        for (const category of getActiveTaskOrder(tech)) {
+          if (category === 'BENCH_REPAIR') {
+            if (tech.role === 'bench_tech' && tryStartBenchRefurb(tech, state)) {
               claimed = true;
               break;
             }
-          }
-          if (
-            getTaskPriority(tech, 'MALFUNCTIONS') === rank ||
-            getTaskPriority(tech, 'CUSTOMER_SERVICE') === rank
-          ) {
-            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, rank) !== null) {
+          } else if (category === 'MALFUNCTIONS' || category === 'CUSTOMER_SERVICE') {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category) !== null) {
               claimed = true;
               break;
             }
-          }
-          if (getTaskPriority(tech, 'INSTALLS') === rank) {
+          } else if (category === 'INSTALLS') {
             if (claimNextFloorJob(tech, state)) {
               claimed = true;
               break;

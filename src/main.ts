@@ -12,7 +12,6 @@ import {
   completeDiagnosticRepair,
   completeManualDiagnosis,
   countPartsCages,
-  cycleTechTaskPriority,
   debugAdjustCash,
   debugDeliverPartOrders,
   debugSetGamingInspector,
@@ -31,6 +30,7 @@ import {
   hireTech,
   moveMachine,
   movePartsCage,
+  moveTechTaskPriority,
   orderPart,
   pairTechs,
   placeStoredCage,
@@ -54,6 +54,7 @@ import {
   suspendStaff,
   swapPartFromDonor,
   toggleMachinePower,
+  toggleTechTaskPriority,
   unpairTech,
 } from './sim/world';
 import { initHud } from './ui/hud';
@@ -154,8 +155,13 @@ export const hud = initHud({
     gameScene.notifyHud();
     return next !== null;
   },
-  onCycleTaskPriority: (techId, category) => {
-    const next = cycleTechTaskPriority(gameScene.getSimState(), techId, category);
+  onMoveTaskPriority: (techId, category, direction) => {
+    if (moveTechTaskPriority(gameScene.getSimState(), techId, category, direction)) {
+      gameScene.notifyHud();
+    }
+  },
+  onToggleTaskPriority: (techId, category) => {
+    const next = toggleTechTaskPriority(gameScene.getSimState(), techId, category);
     if (next !== null) gameScene.notifyHud();
   },
   onToggleAutoRestock: (enabled) => {
