@@ -4,6 +4,7 @@ import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { getEffectiveGraceTimerMultiplier } from './floorEventConfig';
+import { appendMealEntry } from './meal';
 import { recordGamingWaitSample } from './metrics';
 import { autoClearOosForInspector } from './overrides';
 import { findEntranceTile } from './patron';
@@ -332,6 +333,28 @@ export function tickInspector(state: SimState, dtSec: number): void {
   if (!inspector.auditChecked) {
     inspector.auditChecked = true;
     runGamingAuditChecks(state);
+  }
+
+  for (const m of state.machines) {
+    if (m.denomGamingSealRequired) {
+      m.denomGamingSealRequired = false;
+      appendMealEntry(m, {
+        timestampSec: state.elapsedSec,
+        initials: 'GB',
+        role: 'inspector',
+        authorRole: 'inspector',
+        reason: 'GAMING_SEAL',
+        note: 'Denom conversion seal verified',
+      });
+      inspector.sealedClearedThisVisit = (inspector.sealedClearedThisVisit ?? 0) + 1;
+      appendFloorLog(state, {
+        category: 'gaming',
+        tone: 'ok',
+        action: 'GAMING SEAL',
+        detail: `${m.id.toUpperCase()} denom conversion seal verified`,
+        machineId: m.id,
+      });
+    }
   }
 
   if (hasMachineAwaitingGaming(state) && !isAnyTechEscortingGaming(state) && !inspector.graceViolationIssued) {

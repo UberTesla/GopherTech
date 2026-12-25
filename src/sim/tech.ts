@@ -1,5 +1,6 @@
 import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { isHighLimitMachine } from './cabinetConfig';
 import { PAR_HOLD_TUNING, completeHandPay, findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { kickGuestFromMachine } from './guests';
@@ -235,9 +236,11 @@ export function claimNextTicket(
       }
       if (a.severity !== b.severity) return a.severity - b.severity;
       if (highLimitPriority) {
+        const mA = machineById.get(a.machineId);
+        const mB = machineById.get(b.machineId);
         const hlDiff =
-          ((machineById.get(b.machineId)?.modelId ?? 'video') === 'high_limit' ? 1 : 0) -
-          ((machineById.get(a.machineId)?.modelId ?? 'video') === 'high_limit' ? 1 : 0);
+          (mB && isHighLimitMachine(mB) ? 1 : 0) -
+          (mA && isHighLimitMachine(mA) ? 1 : 0);
         if (hlDiff !== 0) return hlDiff;
       }
       const distDiff =

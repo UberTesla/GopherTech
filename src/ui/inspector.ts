@@ -1,16 +1,24 @@
 import './inspector.css';
 import {
+  DENOM_VALUES,
+  HIGH_LIMIT_DENOM_THRESHOLD,
+  formatDenom,
+  getCabinetBadgeText,
+  getEffectiveDenom,
+  getEffectiveMaxBet,
+  getMachineBaseWager,
+} from '../sim/cabinetConfig';
+import {
   PAR_HOLD_TUNING,
   getCabinetDisplayName,
   getCabinetHoldMetrics,
-  getCabinetModel,
 } from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { CoinTestReason, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import type { CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
@@ -52,6 +60,7 @@ export interface InspectorCallbacks {
   onForceReopen?: (machineId: string) => void;
   onRotate?: (machineId: string) => void;
   onSetParHold?: (machineId: string, pct: number) => void;
+  onSetDenom?: (machineId: string, denom: DenomValue) => void;
   onKickGuest?: (machineId: string) => void;
   onClose: () => void;
 }
@@ -278,9 +287,35 @@ export function createCabinetInspector(
   const jackpotNote = createEl('p', 'hud-jackpot-note', '');
   jackpotBox.append(jackpotNote);
 
-  // Par / Hold & Actual vs. Theo panel
+  // Par / Hold & Actual vs. Theo panel (with Denom selector)
   let currentParPct = 8;
+  let currentDenom: DenomValue = 0.25;
+  let canEditDenom = false;
   const holdBox = createEl('div', 'hud-inspector-hold');
+
+  const denomRow = createEl('div', 'hud-denom-row');
+  const denomHead = createEl('div', 'hud-hold-top');
+  denomHead.append(createEl('span', 'hud-hold-lbl', 'Denom'));
+  const maxBetMetaEl = createEl('span', 'hud-denom-meta', 'Max 5 cr · $1.25/spin');
+  denomHead.append(maxBetMetaEl);
+  const denomStrip = createEl('div', 'hud-denom-strip');
+  const denomButtons = new Map<DenomValue, HTMLButtonElement>();
+  for (const val of DENOM_VALUES) {
+    const btn = createEl('button', 'hud-btn hud-denom-btn', formatDenom(val));
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.dataset.tooltip = val >= HIGH_LIMIT_DENOM_THRESHOLD
+      ? `Set denom to ${formatDenom(val)} (triggers NEEDS COIN TEST; crossing $5 flags Gaming seal check)`
+      : `Set denom to ${formatDenom(val)} (triggers NEEDS COIN TEST)`;
+    btn.addEventListener('click', () => {
+      if (!canEditDenom || currentMachineId === null || val === currentDenom) return;
+      callbacks.onSetDenom?.(currentMachineId, val);
+    });
+    denomButtons.set(val, btn);
+    denomStrip.append(btn);
+  }
+  denomRow.append(denomHead, denomStrip);
+
   const holdTop = createEl('div', 'hud-hold-top');
   holdTop.append(createEl('span', 'hud-hold-lbl', 'Par / Hold %'));
   const parControls = createEl('div', 'hud-par-controls');
@@ -317,7 +352,7 @@ export function createCabinetInspector(
   actualWinVal.parentElement!.dataset.tooltip = 'Actual house win (Coin-In − Payouts)';
   const varPctVal = mkHoldCell('Variance');
   varPctVal.parentElement!.dataset.tooltip = 'Actual hold % minus Par/Hold %';
-  holdBox.append(holdTop, holdMetrics);
+  holdBox.append(denomRow, holdTop, holdMetrics);
 
   // Coin-test compliance gate panel
   const coinTestBox = createEl('div', 'hud-inspector-cointest');
@@ -525,9 +560,19 @@ export function createCabinetInspector(
     panel.hidden = false;
 
     idEl.textContent = getCabinetDisplayName(machine);
-    const model = getCabinetModel(machine.modelId);
     const facing = machine.facing ?? 'S';
-    metaEl.textContent = `${machine.id.toUpperCase()} · ${model.label} · ${facing}`;
+    metaEl.textContent = `${machine.id.toUpperCase()} · ${getCabinetBadgeText(machine)} · ${facing}`;
+    currentDenom = getEffectiveDenom(machine);
+    const maxBet = getEffectiveMaxBet(machine);
+    const baseWager = getMachineBaseWager(machine);
+    const wagerFmt = baseWager < 1 ? `${Math.round(baseWager * 100)}¢` : `$${baseWager.toFixed(baseWager % 1 === 0 ? 0 : 2)}`;
+    maxBetMetaEl.textContent = `Max ${maxBet} cr · ${wagerFmt}/spin`;
+    canEditDenom = !machine.pendingInstall && !machine.pendingRemoval;
+    for (const val of DENOM_VALUES) {
+      const btn = denomButtons.get(val)!;
+      btn.setAttribute('aria-pressed', String(val === currentDenom));
+      btn.setAttribute('aria-disabled', String(!canEditDenom));
+    }
     rotateBtn.textContent = `Rotate (${facing})`;
     canRotate = Boolean(machine.pendingInstall);
     rotateBtn.setAttribute('aria-disabled', String(!canRotate));
@@ -717,18 +762,19 @@ export function createCabinetInspector(
       if (strictBlocked) forceOpenBtn.dataset.tooltip = 'Blocked by Strict Coin Test policy';
       else forceOpenBtn.dataset.tooltip = 'Reopen immediately without coin test (triggers Gaming fine & rep penalty)';
       const reasonLabel = machine.coinTestReason ? COIN_TEST_REASON_LABELS[machine.coinTestReason] : 'Compliance';
+      const sealSuffix = machine.denomGamingSealRequired ? ' · Gaming seal check pending' : '';
       if (machine.coinTestQueued) {
         const active = machine.assignedTechId !== null;
         coinTestNote.textContent = active
-          ? `COIN TEST IN PROGRESS (${reasonLabel}) — tech is verifying cabinet.`
-          : `COIN TEST QUEUED (${reasonLabel}) — waiting for available tech.`;
+          ? `COIN TEST IN PROGRESS (${reasonLabel}) — tech is verifying cabinet.${sealSuffix}`
+          : `COIN TEST QUEUED (${reasonLabel}) — waiting for available tech.${sealSuffix}`;
         coinTestBtn.textContent = active ? 'Coin Test In Progress' : 'Coin Test Queued';
         coinTestBtn.setAttribute('aria-disabled', 'true');
         coinTestBtn.dataset.tooltip = active
           ? 'A tech is currently performing the coin test'
           : 'Queued for the next available tech';
       } else {
-        coinTestNote.textContent = `NEEDS COIN TEST (${reasonLabel}) — held from guests until a tech verifies it.`;
+        coinTestNote.textContent = `NEEDS COIN TEST (${reasonLabel}) — held from guests until a tech verifies it.${sealSuffix}`;
         coinTestBtn.textContent = `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`;
         coinTestBtn.setAttribute('aria-disabled', 'false');
         coinTestBtn.dataset.tooltip = 'Queue a tech to run a compliance coin test and sign MEAL in red ink';

@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
-import type { CabinetFacing, CabinetModelId, CasinoRoom, CasinoRoomId, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
-import { getCabinetFrontTile, getCabinetModel } from '../sim/cabinets';
+import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoom, CasinoRoomId, DenomValue, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
+import { CABINET_TYPE_DEFS, getEffectiveCabinetType, isHighLimitMachine } from '../sim/cabinetConfig';
+import { getCabinetFrontTile } from '../sim/cabinets';
 import { getRoomDoorTile, getRoomFacing, getRoomPerimeterDoorCandidates } from '../sim/roomConfig';
 import type { RoomFootprintValidation } from '../sim/roomLayout';
 import { TILE_W, gridToIso } from './iso';
@@ -19,6 +20,8 @@ export interface PlacementPreview {
     | 'set_room_door';
   readonly facing: CabinetFacing;
   readonly modelId: CabinetModelId;
+  readonly cabinetType?: CabinetType;
+  readonly denom?: DenomValue;
   readonly sourceMachineId?: string;
   readonly anchorPos?: GridPos;
   readonly roomId?: CasinoRoomId;
@@ -254,7 +257,10 @@ export function drawCabinet(
   const fLen = Math.max(1e-4, Math.hypot(fdx, fdy));
   const fux = fdx / fLen;
   const fuy = fdy / fLen;
-  const trimColor = getCabinetModel(machine.modelId).trimColor;
+  const cabType = getEffectiveCabinetType(machine);
+  const trimColor = isHighLimitMachine(machine)
+    ? 0xfbbf24
+    : CABINET_TYPE_DEFS[cabType].trimColor;
   const isJackpot = machine.state === 'JACKPOT_LOCKUP';
   const isFaulted = machine.state === 'FAULTED';
   const isDonor = machine.state === 'PARTS_DONOR';
@@ -374,6 +380,23 @@ export function drawCabinet(
         g.lineTo(sx + faceSign * hw * k * 0.81, sy + hh * k * 0.19 - h * 0.37);
         g.lineTo(sx + faceSign * hw * k * 0.19, sy + hh * k * 0.81 - h * 0.37);
         g.closePath(); g.fillPath();
+        if (cabType === 'reel') {
+          g.lineStyle(1, 0x0f172a, isTranslucent ? 0.35 : 0.72);
+          for (const frac of [0.4, 0.6]) {
+            const rx = sx + faceSign * hw * k * frac;
+            const ry = sy + hh * k * (1 - frac);
+            g.beginPath();
+            g.moveTo(rx, ry - h * 0.69);
+            g.lineTo(rx, ry - h * 0.37);
+            g.strokePath();
+          }
+        } else if (cabType === 'poker') {
+          g.lineStyle(1.4, 0x34d399, isTranslucent ? 0.35 : 0.85);
+          g.beginPath();
+          g.moveTo(sx + faceSign * hw * k * 0.22, sy + hh * k * 0.78 - h * 0.39);
+          g.lineTo(sx + faceSign * hw * k * 0.78, sy + hh * k * 0.22 - h * 0.39);
+          g.strokePath();
+        }
         g.fillStyle(shadeHex(color, 0.42), isTranslucent ? 0.32 : 0.95);
         g.beginPath();
         g.moveTo(sx + faceSign * hw * k * 0.08, sy + hh * k * 0.92 - h * 0.24);

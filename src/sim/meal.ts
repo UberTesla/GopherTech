@@ -1,4 +1,5 @@
-import type { CabinetModelId, FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
+import type { CabinetModelId, CabinetType, DenomValue, FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
+import { getEffectiveCabinetType, getEffectiveDenom } from './cabinetConfig';
 import { ensureMachineTask30Fields, getCabinetDisplayName, getCabinetHoldMetrics } from './cabinets';
 import { getPatronHappiness } from './guests';
 
@@ -195,6 +196,8 @@ export interface MachineAnalyticsRow {
   readonly id: string;
   readonly themeName: string;
   readonly modelId: CabinetModelId;
+  readonly cabinetType: CabinetType;
+  readonly denom: DenomValue;
   readonly state: MachineState;
   readonly uptimePct: number;
   readonly netProfit: number;
@@ -259,6 +262,8 @@ export function getMachineAnalyticsSnapshot(state: SimState): MachineAnalyticsSn
       id: machine.id,
       themeName: getCabinetDisplayName(machine),
       modelId: machine.modelId ?? 'video',
+      cabinetType: getEffectiveCabinetType(machine),
+      denom: getEffectiveDenom(machine),
       state: machine.state,
       uptimePct,
       netProfit,

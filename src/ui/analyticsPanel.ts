@@ -1,4 +1,5 @@
 import './analyticsPanel.css';
+import { CABINET_TYPE_DEFS, formatDenom } from '../sim/cabinetConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import { SHIFT_LABELS } from '../sim/shiftConfig';
 import type { MetricsSnapshot, ShiftRecapEntry } from '../sim/types';
@@ -231,7 +232,7 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       sorted
         .map(
           (r) =>
-            `${r.id}:${r.themeName}:${r.state}:${r.uptimePct}:${Math.round(r.actualWin)}:${Math.round(r.theoWin)}:${r.variancePct.toFixed(1)}:${r.faultCount}:${r.missedSignOffs}:${r.rootCauseFlagged ? 1 : 0}:${r.isDonor ? 1 : 0}:${r.needsPayout ? 1 : 0}`,
+            `${r.id}:${r.themeName}:${r.cabinetType}:${r.denom}:${r.state}:${r.uptimePct}:${Math.round(r.actualWin)}:${Math.round(r.theoWin)}:${r.variancePct.toFixed(1)}:${r.faultCount}:${r.missedSignOffs}:${r.rootCauseFlagged ? 1 : 0}:${r.isDonor ? 1 : 0}:${r.needsPayout ? 1 : 0}`,
         )
         .join(',');
     if (!force && signature === lastSignature) return;
@@ -251,7 +252,7 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
       }
 
       ref.idEl.textContent = row.themeName;
-      ref.unitEl.textContent = row.id.toUpperCase();
+      ref.unitEl.textContent = `${row.id.toUpperCase()} · ${CABINET_TYPE_DEFS[row.cabinetType].shortLabel} ${formatDenom(row.denom)}`;
       ref.stateEl.textContent = row.state.replaceAll('_', ' ');
       ref.stateEl.dataset.state = row.state;
 

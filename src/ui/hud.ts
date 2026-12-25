@@ -7,8 +7,8 @@ import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CasinoRoomId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
-import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import { BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -49,10 +49,13 @@ export interface HudCallbacks {
   onSetSpeed: (speed: SimSpeed) => void;
   onPlacementModeChange: (mode: PlacementMode) => void;
   onPlacementModelChange?: (modelId: CabinetModelId) => void;
+  onPlacementCabinetTypeChange?: (cabinetType: CabinetType) => void;
+  onPlacementDenomChange?: (denom: DenomValue) => void;
   onPlacementFacingChange?: (facing: CabinetFacing) => void;
   onRotateCabinet?: (machineId: string) => void;
   onRotateSelectedCabinet?: () => void;
   onSetParHold?: (machineId: string, pct: number) => boolean;
+  onSetDenom?: (machineId: string, denom: DenomValue) => boolean;
   onHireTech: (name: string, role: StaffRole) => boolean;
   onFireTech?: (techId: string) => boolean | FireStaffResult;
   onSendToRest?: (techId: string) => boolean;
@@ -161,7 +164,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.37.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.38.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -190,7 +193,8 @@ function createStatItem(
 
 export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = document.body): HudController {
   let currentPlacementMode: PlacementMode = null;
-  let currentPlacementModel: CabinetModelId = 'video';
+  let currentPlacementCabinetType: CabinetType = 'video';
+  let currentPlacementDenom: DenomValue = 0.25;
   let currentPlacementFacing: CabinetFacing = 'S';
   let storedCount = 0;
   let storedCageCount = 0;
@@ -411,33 +415,76 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       callbacks.onSelectRoom?.(roomId);
     },
   });
+  const buildFloorWrap = createEl('div', 'hud-build-floor-wrap');
+  const denomGroup = createEl('div', 'hud-build-group');
+  denomGroup.append(createEl('span', 'hud-build-group-lbl', 'Denom'));
+  const denomStrip = createEl('div', 'hud-denom-strip');
+  const buildDenomBtns = new Map<DenomValue, HTMLButtonElement>();
+  const syncBuildTypeLabels = (): void => {
+    for (const ct of CABINET_TYPES) {
+      const btn = buildTypeBtns.get(ct);
+      if (!btn) continue;
+      const cost = getCabinetPlacementCost(ct, currentPlacementDenom);
+      btn.textContent = `${CABINET_TYPE_DEFS[ct].label} (${currencyFmt.format(cost)})`;
+      btn.dataset.tooltip = `${CABINET_TYPE_DEFS[ct].summary} · ${formatDenom(currentPlacementDenom)} denom`;
+    }
+  };
+  for (const d of DENOM_VALUES) {
+    const btn = createEl('button', 'hud-btn hud-denom-btn', formatDenom(d));
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(d === currentPlacementDenom));
+    btn.dataset.tooltip = `Select ${formatDenom(d)} denomination for new cabinets`;
+    btn.addEventListener('click', () => {
+      currentPlacementDenom = d;
+      for (const other of DENOM_VALUES) {
+        buildDenomBtns.get(other)?.setAttribute('aria-pressed', String(other === d));
+      }
+      callbacks.onPlacementDenomChange?.(d);
+      syncBuildTypeLabels();
+      if (currentPlacementMode === 'cabinet') {
+        announce(`Placing ${CABINET_TYPE_DEFS[currentPlacementCabinetType].label} • ${formatDenom(currentPlacementDenom)} (Facing ${currentPlacementFacing})`);
+      }
+    });
+    buildDenomBtns.set(d, btn);
+    denomStrip.append(btn);
+  }
+  denomGroup.append(denomStrip);
+
+  const typeGroup = createEl('div', 'hud-build-group');
+  typeGroup.append(createEl('span', 'hud-build-group-lbl', 'Cabinet Type'));
+  const typeGrid = createEl('div', 'hud-drawer-grid');
+  const buildTypeBtns = new Map<CabinetType, HTMLButtonElement>();
+  const toggleCabinetType = (cabType: CabinetType): void => {
+    const isSame = currentPlacementMode === 'cabinet' && currentPlacementCabinetType === cabType;
+    currentPlacementCabinetType = cabType;
+    callbacks.onPlacementCabinetTypeChange?.(cabType);
+    const next: PlacementMode = isSame ? null : 'cabinet';
+    setPlacementMode(next);
+    callbacks.onPlacementModeChange(next);
+    if (next !== null) buildDrawer.close();
+  };
+  for (const ct of CABINET_TYPES) {
+    const btn = createEl('button', 'hud-btn hud-drawer-btn', CABINET_TYPE_DEFS[ct].label);
+    btn.type = 'button';
+    btn.addEventListener('click', () => toggleCabinetType(ct));
+    buildTypeBtns.set(ct, btn);
+    typeGrid.append(btn);
+  }
+  syncBuildTypeLabels();
+  typeGroup.append(typeGrid);
+
   const buildGrid = createEl('div', 'hud-drawer-grid');
-  const pennyBtn = createEl('button', 'hud-btn hud-drawer-btn', `Penny (${currencyFmt.format(CABINET_MODELS.penny.cost)})`);
-  const cabinetBtn = createEl('button', 'hud-btn hud-drawer-btn', `Video (${currencyFmt.format(CABINET_MODELS.video.cost)})`);
-  const highLimitBtn = createEl('button', 'hud-btn hud-drawer-btn', `High Limit (${currencyFmt.format(CABINET_MODELS.high_limit.cost)})`);
   const partsBtn = createEl('button', 'hud-btn hud-drawer-btn', `Parts Cage (${currencyFmt.format(BUILD_COSTS.parts_cage)})`);
   const storageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Storage (0)');
   const placeCageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Place Cage (0)');
   const cancelPlaceBtn = createEl('button', 'hud-btn hud-drawer-btn', 'Cancel Placement');
-  pennyBtn.type = cabinetBtn.type = highLimitBtn.type = partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
-  pennyBtn.dataset.tooltip = `Low-denom cabinet (${CABINET_MODELS.penny.defaultParHoldPct}% default par · steady traffic)`;
-  cabinetBtn.dataset.tooltip = `Mid-denom video slot (${CABINET_MODELS.video.defaultParHoldPct}% default par · balanced returns)`;
-  highLimitBtn.dataset.tooltip = `High-limit cabinet (${CABINET_MODELS.high_limit.defaultParHoldPct}% default par · VIP jackpots)`;
+  partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
   partsBtn.dataset.tooltip = 'Place a Parts Cage for tech part pickups & Bench Tech core repairs';
   storageBtn.dataset.tooltip = 'Deploy a stored cabinet back onto the floor';
   placeCageBtn.dataset.tooltip = 'Place a backroom Parts Cage back onto the floor';
   cancelPlaceBtn.dataset.tooltip = 'Exit placement mode (Esc / Right-click)';
   placeCageBtn.hidden = true;
   cancelPlaceBtn.hidden = true;
-  const toggleCabinetModel = (modelId: CabinetModelId): void => {
-    const isSame = currentPlacementMode === 'cabinet' && currentPlacementModel === modelId;
-    currentPlacementModel = modelId;
-    callbacks.onPlacementModelChange?.(modelId);
-    const next: PlacementMode = isSame ? null : 'cabinet';
-    setPlacementMode(next);
-    callbacks.onPlacementModeChange(next);
-    if (next !== null) buildDrawer.close();
-  };
   const togglePlacement = (target: 'parts_cage' | 'deploy_stored' | 'place_stored_cage'): void => {
     if (target === 'deploy_stored' && storedCount === 0) { announce('No cabinets in storage'); return; }
     if (target === 'place_stored_cage' && storedCageCount === 0) { announce('No cages in backroom'); return; }
@@ -446,24 +493,22 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     callbacks.onPlacementModeChange(next);
     if (next !== null) buildDrawer.close();
   };
-  pennyBtn.addEventListener('click', () => toggleCabinetModel('penny'));
-  cabinetBtn.addEventListener('click', () => toggleCabinetModel('video'));
-  highLimitBtn.addEventListener('click', () => toggleCabinetModel('high_limit'));
   partsBtn.addEventListener('click', () => togglePlacement('parts_cage'));
   storageBtn.addEventListener('click', () => togglePlacement('deploy_stored'));
   placeCageBtn.addEventListener('click', () => togglePlacement('place_stored_cage'));
   cancelPlaceBtn.addEventListener('click', () => cancelPlacement());
-  buildGrid.append(pennyBtn, cabinetBtn, highLimitBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
+  buildGrid.append(partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
+  buildFloorWrap.append(typeGroup, denomGroup, buildGrid);
   const selectBuildTab = (tab: 'floor' | 'rooms'): void => {
     buildFloorTabBtn.setAttribute('aria-pressed', String(tab === 'floor'));
     buildRoomsTabBtn.setAttribute('aria-pressed', String(tab === 'rooms'));
-    buildGrid.hidden = tab !== 'floor';
+    buildFloorWrap.hidden = tab !== 'floor';
     roomsPanel.element.hidden = tab !== 'rooms';
   };
   buildFloorTabBtn.addEventListener('click', () => selectBuildTab('floor'));
   buildRoomsTabBtn.addEventListener('click', () => selectBuildTab('rooms'));
   buildTabs.append(buildFloorTabBtn, buildRoomsTabBtn);
-  buildDrawer.body.append(buildTabs, buildGrid, roomsPanel.element);
+  buildDrawer.body.append(buildTabs, buildFloorWrap, roomsPanel.element);
   selectBuildTab('floor');
 
   // Drawer 2: Staff (Roster | + Hire | Discipline)
@@ -640,7 +685,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     callbacks.onPlacementFacingChange?.(currentPlacementFacing);
     statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
     if (currentPlacementMode === 'cabinet') {
-      announce(`Placing ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
+      announce(`Placing ${CABINET_TYPE_DEFS[currentPlacementCabinetType].label} • ${formatDenom(currentPlacementDenom)} (Facing ${currentPlacementFacing})`);
     } else if (currentPlacementMode === 'deploy_stored' || currentPlacementMode === 'move_machine') {
       announce(`Tap an empty tile to place cabinet (Facing ${currentPlacementFacing})`);
     } else if (currentPlacementMode === 'place_room' || currentPlacementMode === 'move_room') {
@@ -700,6 +745,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetParHold: (id, pct) => {
       if (callbacks.onSetParHold?.(id, pct)) {
         announce(`Updated Par/Hold on ${id.toUpperCase()} — Coin Test required`);
+      }
+    },
+    onSetDenom: (id, denom) => {
+      if (callbacks.onSetDenom?.(id, denom)) {
+        announce(`Updated denom on ${id.toUpperCase()} to ${formatDenom(denom)} — Coin Test required`);
       }
     },
     onKickGuest: (id) => {
@@ -800,9 +850,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
     currentPlacementMode = mode;
     if (facing !== undefined) currentPlacementFacing = facing;
-    pennyBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'penny'));
-    cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'video'));
-    highLimitBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'high_limit'));
+    for (const ct of CABINET_TYPES) {
+      buildTypeBtns.get(ct)?.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementCabinetType === ct));
+    }
     partsBtn.setAttribute('aria-pressed', String(mode === 'parts_cage'));
     storageBtn.setAttribute('aria-pressed', String(mode === 'deploy_stored'));
     placeCageBtn.setAttribute('aria-pressed', String(mode === 'place_stored_cage'));
@@ -822,7 +872,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         : 'Rotate cabinet front facing (Hotkey: R)';
     statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
     if (message) announce(message);
-    else if (mode === 'cabinet') announce(`Tap an empty tile to place ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
+    else if (mode === 'cabinet') announce(`Tap an empty tile to place ${CABINET_TYPE_DEFS[currentPlacementCabinetType].label} • ${formatDenom(currentPlacementDenom)} (Facing ${currentPlacementFacing})`);
     else if (mode === 'parts_cage') announce('Tap an empty floor tile to place a parts cage');
     else if (mode === 'deploy_stored') announce(`Tap an empty tile to deploy cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');

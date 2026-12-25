@@ -1,5 +1,6 @@
-import type { CabinetModelId, CompKind, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
+import type { CabinetModelId, CompKind, DenomValue, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
+import { getEffectiveDenom } from './cabinetConfig';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
 import { getEffectiveDrinkCompBonus } from './floorEventConfig';
 import { runCoinTest } from './hrCompliance';
@@ -24,6 +25,7 @@ export interface PatronTierDef {
   readonly impatienceMultiplier: number;
   readonly kickHappinessDrop: number;
   readonly preferredModels: readonly CabinetModelId[];
+  readonly preferredDenomRange: readonly [DenomValue, DenomValue];
 }
 
 export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
@@ -36,6 +38,7 @@ export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
     impatienceMultiplier: 0.9,
     kickHappinessDrop: 10,
     preferredModels: ['penny', 'video'],
+    preferredDenomRange: [0.01, 0.25],
   },
   silver: {
     id: 'silver',
@@ -46,6 +49,7 @@ export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
     impatienceMultiplier: 1.05,
     kickHappinessDrop: 14,
     preferredModels: ['video', 'penny'],
+    preferredDenomRange: [0.25, 1],
   },
   gold: {
     id: 'gold',
@@ -56,6 +60,7 @@ export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
     impatienceMultiplier: 1.25,
     kickHappinessDrop: 18,
     preferredModels: ['high_limit', 'video'],
+    preferredDenomRange: [1, 5],
   },
   platinum: {
     id: 'platinum',
@@ -66,8 +71,14 @@ export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
     impatienceMultiplier: 1.5,
     kickHappinessDrop: 24,
     preferredModels: ['high_limit'],
+    preferredDenomRange: [5, 25],
   },
 };
+
+export function isDenomPreferredForTier(tier: PatronTier, denom: DenomValue): boolean {
+  const [min, max] = PATRON_TIER_CONFIG[tier].preferredDenomRange;
+  return denom >= min && denom <= max;
+}
 
 export interface CompDef {
   readonly id: CompKind;
@@ -427,7 +438,8 @@ export function kickGuestFromMachine(
         .filter((p) => p.id !== patron.id && p.state === 'WALKING_TO_CABINET' && p.targetMachineId !== null)
         .map((p) => p.targetMachineId!),
     );
-    const sameModel = state.machines.filter(
+    const patronTier = getPatronTier(patron);
+    const sameTierDenom = state.machines.filter(
       (m) =>
         m.id !== machineId &&
         m.state === 'IDLE' &&
@@ -435,10 +447,21 @@ export function kickGuestFromMachine(
         !m.pendingInstall &&
         !m.pendingRemoval &&
         !targetedIds.has(m.id) &&
-        (m.modelId ?? 'video') === (machine.modelId ?? 'video'),
+        isDenomPreferredForTier(patronTier, getEffectiveDenom(m)),
     );
+    const candidates = sameTierDenom.length > 0
+      ? sameTierDenom
+      : state.machines.filter(
+          (m) =>
+            m.id !== machineId &&
+            m.state === 'IDLE' &&
+            !m.needsCoinTest &&
+            !m.pendingInstall &&
+            !m.pendingRemoval &&
+            !targetedIds.has(m.id),
+        );
     const fromTile = { x: Math.round(patron.x), y: Math.round(patron.y) };
-    for (const candidate of sameModel) {
+    for (const candidate of candidates) {
       const adj = findCabinetInteractionTile(state.grid, fromTile, candidate);
       if (!adj) continue;
       const path = findPath(state.grid, fromTile, adj);

@@ -3,9 +3,9 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
-import type { CabinetFacing, CabinetModelId, CasinoRoomId, GridPos } from './sim/types';
+import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomValue, GridPos } from './sim/types';
 import {
-  CABINET_MODELS,
+  CABINET_TYPE_DEFS,
   CASINO_ROOM_DEFS,
   assignTechToMachine,
   canDismissInspectorEarly,
@@ -33,6 +33,12 @@ import {
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSeedMetricsHistory,
+  debugSetMachineDenom,
+  debugSpawnTieredCrowd,
+  formatDenom,
+  getEffectiveCabinetType,
+  getEffectiveDenom,
+  setMachineDenom,
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
@@ -138,6 +144,8 @@ export const gameScene = new GameScene();
 
 let placementMode: PlacementMode = null;
 let placementModelId: CabinetModelId = 'video';
+let placementCabinetType: CabinetType = 'video';
+let placementDenom: DenomValue = 0.25;
 let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
@@ -162,6 +170,8 @@ function syncPlacementPreview(): void {
     mode: placementMode,
     facing: placementFacing,
     modelId: placementModelId,
+    cabinetType: placementCabinetType,
+    denom: placementDenom,
     ...(placementMode === 'move_machine' && movingMachineId !== null
       ? { sourceMachineId: movingMachineId }
       : {}),
@@ -211,6 +221,14 @@ export const hud = initHud({
     placementModelId = modelId;
     syncPlacementPreview();
   },
+  onPlacementCabinetTypeChange: (cabType) => {
+    placementCabinetType = cabType;
+    syncPlacementPreview();
+  },
+  onPlacementDenomChange: (denom) => {
+    placementDenom = denom;
+    syncPlacementPreview();
+  },
   onPlacementFacingChange: (facing) => {
     placementFacing = facing;
     syncPlacementPreview();
@@ -237,6 +255,11 @@ export const hud = initHud({
   },
   onSetParHold: (machineId, pct) => {
     const ok = setCabinetParHold(gameScene.getSimState(), machineId, pct);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onSetDenom: (machineId, denom) => {
+    const ok = setMachineDenom(gameScene.getSimState(), machineId, denom);
     if (ok) gameScene.notifyHud();
     return ok;
   },
@@ -368,6 +391,8 @@ export const hud = initHud({
     if (machine) {
       placementFacing = machine.facing ?? 'S';
       placementModelId = machine.modelId ?? 'video';
+      placementCabinetType = getEffectiveCabinetType(machine);
+      placementDenom = getEffectiveDenom(machine);
     }
     movingMachineId = machineId;
     placementMode = 'move_machine';
@@ -841,6 +866,16 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(`[DEBUG] ${res.message}`);
     },
+    onSetMachineDenom: (denom, machineId) => {
+      const res = debugSetMachineDenom(gameScene.getSimState(), denom, machineId);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] ${res.id.toUpperCase()} denom -> ${formatDenom(res.denom)} (Coin Test req)` : '[DEBUG] Denom unchanged');
+    },
+    onSpawnTieredCrowd: () => {
+      const res = debugSpawnTieredCrowd(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Spawned ${res.spawned} tiered guests (${res.targets.join(', ')})`);
+    },
   },
 });
 
@@ -1015,10 +1050,20 @@ gameScene.setTileClickHandler((pos) => {
   }
 
   if (placementMode === 'cabinet' || placementMode === 'parts_cage') {
-    if (placeTile(state, pos.x, pos.y, placementMode, placementMode === 'cabinet' ? { facing: placementFacing, modelId: placementModelId } : undefined)) {
+    if (
+      placeTile(
+        state,
+        pos.x,
+        pos.y,
+        placementMode,
+        placementMode === 'cabinet'
+          ? { facing: placementFacing, cabinetType: placementCabinetType, denom: placementDenom }
+          : undefined,
+      )
+    ) {
       gameScene.notifyHud();
       if (placementMode === 'cabinet') {
-        hud.announce(`Queued ${CABINET_MODELS[placementModelId].label} install (Facing ${placementFacing})`);
+        hud.announce(`Queued ${CABINET_TYPE_DEFS[placementCabinetType].label} • ${formatDenom(placementDenom)} install (Facing ${placementFacing})`);
       }
     } else {
       hud.announce('Cannot place there (occupied or insufficient cash)');

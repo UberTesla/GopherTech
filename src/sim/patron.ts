@@ -1,10 +1,12 @@
 import type { Grid, GridPos, Patron, PatronTier, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
+import { getEffectiveDenom, isHighLimitMachine } from './cabinetConfig';
 import { findCabinetInteractionTile } from './cabinets';
 import {
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
   getPatronDisplayName,
+  isDenomPreferredForTier,
 } from './guests';
 import { assignPatron } from './machine';
 import { findPath } from './pathfinding';
@@ -86,20 +88,21 @@ export function spawnPatronToIdleMachine(
   }
   const tierDef = PATRON_TIER_CONFIG[tier];
   const shiftMod = getShiftModifier(getEffectiveShiftState(state).current);
-  const preferByTier = forcedTier !== undefined || activeEventId === 'VIP_SURGE';
-  const pool = preferByTier
-    ? (() => {
-        const preferred = openMachines.filter((m) =>
-          tierDef.preferredModels.includes(m.modelId ?? 'video'),
-        );
-        return preferred.length > 0 ? preferred : openMachines;
-      })()
-    : shiftMod.highLimitPrefBonus > 0 && rng() < shiftMod.highLimitPrefBonus
+  const denomMatches = openMachines.filter((m) =>
+    isDenomPreferredForTier(tier, getEffectiveDenom(m)),
+  );
+  const pool =
+    forcedTier === undefined &&
+    activeEventId !== 'VIP_SURGE' &&
+    shiftMod.highLimitPrefBonus > 0 &&
+    rng() < shiftMod.highLimitPrefBonus
       ? (() => {
-          const hl = openMachines.filter((m) => (m.modelId ?? 'video') === 'high_limit');
-          return hl.length > 0 ? hl : openMachines;
+          const hl = openMachines.filter((m) => isHighLimitMachine(m));
+          return hl.length > 0 ? hl : (denomMatches.length > 0 ? denomMatches : openMachines);
         })()
-      : openMachines;
+      : denomMatches.length > 0
+        ? denomMatches
+        : openMachines;
 
   const startPick = Math.min(pool.length - 1, Math.floor(Math.max(0, rng()) * pool.length));
   const entrance = findEntranceTile(state.grid);

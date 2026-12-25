@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
-import { getCabinetDisplayName, getCabinetModel } from '../sim/cabinets';
+import { getCabinetBadgeText } from '../sim/cabinetConfig';
+import { getCabinetDisplayName } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
 import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { FAULTS_BY_ID } from '../sim/faults';
@@ -894,7 +895,7 @@ export class GameScene extends Phaser.Scene {
       }
       this.onHoverChange?.({
         title: `${getCabinetDisplayName(cab)} (${cab.id.toUpperCase()}) · ${cab.state.replaceAll('_', ' ')}`,
-        detail: `${getCabinetModel(cab.modelId).label} · Facing ${cab.facing ?? 'S'} · ${detail}`,
+        detail: `${getCabinetBadgeText(cab)} · Facing ${cab.facing ?? 'S'} · ${detail}`,
         clientX,
         clientY,
       });

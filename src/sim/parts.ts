@@ -1,5 +1,6 @@
 import type { Grid, GridPos, Machine, PartOrder, PartStock, PartType, SimState, SlotTech } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { isHighLimitMachine } from './cabinetConfig';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -282,7 +283,7 @@ export function runBenchAutoRestock(state: SimState): PartOrder[] {
       if (state.partsInventory[part].good > 0) continue;
       const neededByHighLimit = state.machines.some(
         (m) =>
-          (m.modelId ?? 'video') === 'high_limit' &&
+          isHighLimitMachine(m) &&
           m.activeFaultId !== null &&
           FAULTS_BY_ID[m.activeFaultId].requiredPart === part,
       );

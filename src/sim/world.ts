@@ -1,4 +1,13 @@
-import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, StaffShiftAssignment, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import type { CabinetFacing, CabinetModelId, CabinetType, DenomValue, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, StaffShiftAssignment, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import {
+  CABINET_TYPE_DEFS,
+  deriveLegacyModelId,
+  formatDenom,
+  getCabinetPlacementCost,
+  mapLegacyModelToCabinetType,
+  mapLegacyModelToDenom,
+  pickThemeNameByType,
+} from './cabinetConfig';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { CABINET_MODELS, PAR_HOLD_TUNING, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
@@ -186,6 +195,31 @@ export {
 } from './symptomMatrix';
 export type { RootCauseDef, SymptomMatrixEntry } from './symptomMatrix';
 export {
+  CABINET_TYPES,
+  CABINET_TYPE_DEFS,
+  DENOM_DEFS,
+  DENOM_VALUES,
+  HIGH_LIMIT_DENOM_THRESHOLD,
+  deriveLegacyModelId,
+  formatDenom,
+  formatDenomBadge,
+  getCabinetBadgeText,
+  getCabinetPlacementCost,
+  getDefaultParHoldForMachine,
+  getEffectiveCabinetType,
+  getEffectiveDenom,
+  getEffectiveMaxBet,
+  getMachineBaseWager,
+  getMachineCoinInPerSec,
+  getMachineJackpotProfile,
+  isHighLimitMachine,
+  isValidDenom,
+  mapLegacyModelToCabinetType,
+  mapLegacyModelToDenom,
+  pickThemeNameByType,
+} from './cabinetConfig';
+export type { CabinetTypeDef, DenomDef, MachineJackpotProfile } from './cabinetConfig';
+export {
   CABINET_FACINGS,
   CABINET_MODELS,
   CABINET_MODEL_IDS,
@@ -204,6 +238,7 @@ export {
   rotateCabinet,
   rotateFacing,
   setCabinetParHold,
+  setMachineDenom,
   triggerJackpotLockup,
 } from './cabinets';
 export type { CabinetHoldMetrics, CabinetModelDef } from './cabinets';
@@ -227,6 +262,7 @@ export {
   getPatronImpatienceMultiplier,
   getPatronTier,
   getPlayersClubJoinChance,
+  isDenomPreferredForTier,
   issueComp,
   kickGuestFromMachine,
   moveStaffToTile,
@@ -255,6 +291,7 @@ export {
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
+  debugSetMachineDenom,
   debugSetPartsStock,
   debugSetPatronHappiness,
   debugSetPrioritySlotCap,
@@ -264,6 +301,7 @@ export {
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
+  debugSpawnTieredCrowd,
   debugSpawnUnpairedTech0,
   debugStaffAction,
   debugToggleCoinTest,
@@ -804,7 +842,13 @@ export function placeTile(
   x: number,
   y: number,
   type: PlaceableTileType,
-  options?: { facing?: CabinetFacing; modelId?: CabinetModelId },
+  options?: {
+    facing?: CabinetFacing;
+    modelId?: CabinetModelId;
+    cabinetType?: CabinetType;
+    denom?: DenomValue;
+    maxBet?: number;
+  },
 ): boolean {
   if (!Number.isInteger(x) || !Number.isInteger(y) || !isInBounds(state.grid, { x, y })) {
     return false;
@@ -822,8 +866,14 @@ export function placeTile(
     if (hasTechHere) return false;
   }
 
-  const modelId: CabinetModelId = options?.modelId ?? 'video';
-  const cost = type === 'cabinet' ? CABINET_MODELS[modelId].cost : BUILD_COSTS[type];
+  const hasExplicitSplit = options?.cabinetType !== undefined || options?.denom !== undefined;
+  const legacyModelId: CabinetModelId = options?.modelId ?? 'video';
+  const cabinetType: CabinetType = options?.cabinetType ?? mapLegacyModelToCabinetType(legacyModelId);
+  const denom: DenomValue = options?.denom ?? mapLegacyModelToDenom(legacyModelId);
+  const modelId: CabinetModelId = hasExplicitSplit ? deriveLegacyModelId(denom) : legacyModelId;
+  const cost = type === 'cabinet'
+    ? (hasExplicitSplit ? getCabinetPlacementCost(cabinetType, denom) : CABINET_MODELS[modelId].cost)
+    : BUILD_COSTS[type];
   if (state.cash < cost) {
     return false;
   }
@@ -832,11 +882,17 @@ export function placeTile(
   if (type === 'cabinet') {
     const counters = getCounters(state);
     counters.machine += 1;
+    const themeName = hasExplicitSplit && options?.cabinetType !== undefined
+      ? pickThemeNameByType(cabinetType, counters.machine - 1)
+      : pickThemeName(modelId, counters.machine - 1);
     const machine = {
       ...createMachine(`cab-${counters.machine}`, x, y, {
         facing: options?.facing ?? 'S',
         modelId,
-        themeName: pickThemeName(modelId, counters.machine - 1),
+        cabinetType,
+        denom,
+        ...(options?.maxBet !== undefined ? { maxBet: options.maxBet } : {}),
+        themeName,
       }),
       state: 'POWERED_OFF' as const,
       pendingInstall: true,
@@ -850,7 +906,7 @@ export function placeTile(
       category: 'cabinet',
       tone: 'info',
       action: 'BUILD',
-      detail: `Queued ${CABINET_MODELS[modelId].label} ${machine.id.toUpperCase()} at (${x}, ${y})`,
+      detail: `Queued ${CABINET_TYPE_DEFS[cabinetType].label} (${formatDenom(denom)}) ${machine.id.toUpperCase()} at (${x}, ${y})`,
       machineId: machine.id,
     });
     pushEvent(state, x, y, 'INSTALL QUEUED', 'warn');

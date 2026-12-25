@@ -152,6 +152,57 @@
   color: #fde68a;
 }
 
+.hud-denom-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.hud-denom-meta {
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--hud-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-denom-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hud-denom-btn {
+  flex: 1 1 auto;
+  min-inline-size: 2.1rem;
+  min-block-size: 1.55rem;
+  padding: 2px 5px;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.hud-denom-btn[aria-pressed='true'] {
+  border-color: var(--hud-accent);
+  background: rgba(56, 189, 248, 0.22);
+  color: #e0f2fe;
+}
+
+.hud-build-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.hud-build-group-lbl {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--hud-muted);
+}
+
 .hud-inspector-state[data-state='AWAITING_INSPECTOR'] {
   border-color: var(--hud-warn);
   background: #0f172a;

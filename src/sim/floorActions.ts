@@ -1,4 +1,5 @@
 import type { CabinetFacing, Machine, SimEventKind, SimState, SlotTech } from './types';
+import { isHighLimitMachine } from './cabinetConfig';
 import { findCabinetInteractionTile } from './cabinets';
 import { releaseTechAssignments } from './overrides';
 import { findPath, isInBounds, manhattanDistance } from './pathfinding';
@@ -225,8 +226,8 @@ export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
     .sort((a, b) => {
       if (hlPrio) {
         const hlDiff =
-          ((b.modelId ?? 'video') === 'high_limit' ? 1 : 0) -
-          ((a.modelId ?? 'video') === 'high_limit' ? 1 : 0);
+          (isHighLimitMachine(b) ? 1 : 0) -
+          (isHighLimitMachine(a) ? 1 : 0);
         if (hlDiff !== 0) return hlDiff;
       }
       return manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos);

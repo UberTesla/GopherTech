@@ -1,4 +1,18 @@
-import type { CabinetFacing, CabinetModelId, Grid, GridPos, Machine, SimEventKind, SimState, SlotTech } from './types';
+import type { CabinetFacing, CabinetModelId, CabinetType, DenomValue, Grid, GridPos, Machine, SimEventKind, SimState, SlotTech } from './types';
+import {
+  CABINET_TYPE_DEFS,
+  HIGH_LIMIT_DENOM_THRESHOLD,
+  deriveLegacyModelId,
+  formatDenom,
+  getDefaultParHoldForMachine,
+  getEffectiveCabinetType,
+  getEffectiveDenom,
+  getEffectiveMaxBet,
+  getMachineJackpotProfile,
+  isValidDenom,
+  mapLegacyModelToCabinetType,
+  mapLegacyModelToDenom,
+} from './cabinetConfig';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import {
   GUEST_TUNING,
@@ -170,12 +184,12 @@ export function clampEconomyBalance(value: number): number {
 }
 
 export function getEffectiveParHoldPct(
-  machine: Pick<Machine, 'modelId' | 'parHoldPct'>,
+  machine: Pick<Machine, 'modelId' | 'parHoldPct' | 'cabinetType' | 'denom'>,
 ): number {
   if (typeof machine.parHoldPct === 'number' && Number.isFinite(machine.parHoldPct)) {
     return clampParHoldPct(machine.parHoldPct);
   }
-  return getCabinetModel(machine.modelId).defaultParHoldPct;
+  return getDefaultParHoldForMachine(machine);
 }
 
 export interface CabinetHoldMetrics {
@@ -189,7 +203,7 @@ export interface CabinetHoldMetrics {
 }
 
 export function getCabinetHoldMetrics(
-  machine: Pick<Machine, 'modelId' | 'parHoldPct' | 'totalCoinIn' | 'totalPayouts' | 'totalRevenue'>,
+  machine: Pick<Machine, 'modelId' | 'parHoldPct' | 'cabinetType' | 'denom' | 'totalCoinIn' | 'totalPayouts' | 'totalRevenue'>,
 ): CabinetHoldMetrics {
   const parHoldPct = getEffectiveParHoldPct(machine);
   const totalCoinIn = typeof machine.totalCoinIn === 'number' && Number.isFinite(machine.totalCoinIn)
@@ -208,18 +222,29 @@ export function getCabinetHoldMetrics(
 }
 
 export function ensureMachineTask30Fields(machine: Machine): Machine {
-  const modelId: CabinetModelId = machine.modelId ?? 'video';
+  const legacyModelId = machine.modelId;
+  const cabinetType: CabinetType = machine.cabinetType ?? mapLegacyModelToCabinetType(legacyModelId);
+  const denom: DenomValue = machine.denom !== undefined && isValidDenom(machine.denom)
+    ? machine.denom
+    : mapLegacyModelToDenom(legacyModelId);
+  const modelId: CabinetModelId = legacyModelId ?? deriveLegacyModelId(denom);
+  const maxBet: number = typeof machine.maxBet === 'number' && Number.isFinite(machine.maxBet) && machine.maxBet >= 1
+    ? Math.round(machine.maxBet)
+    : CABINET_TYPE_DEFS[cabinetType].defaultMaxBet;
   const facing: CabinetFacing = machine.facing ?? 'S';
   const numMatch = /\d+/.exec(machine.id);
   const idx = numMatch ? Math.max(0, Number(numMatch[0]) - 1) : 0;
   const themeName = machine.themeName ?? pickThemeName(modelId, idx);
-  const parHoldPct = machine.parHoldPct ?? CABINET_MODELS[modelId].defaultParHoldPct;
+  const parHoldPct = machine.parHoldPct ?? getDefaultParHoldForMachine({ modelId, cabinetType, denom });
   const totalCoinIn = typeof machine.totalCoinIn === 'number' ? machine.totalCoinIn : 0;
   const totalPayouts = typeof machine.totalPayouts === 'number' ? machine.totalPayouts : 0;
   const spinAccumSec = typeof machine.spinAccumSec === 'number' ? machine.spinAccumSec : 0;
 
   if (
     machine.modelId === modelId &&
+    machine.cabinetType === cabinetType &&
+    machine.denom === denom &&
+    machine.maxBet === maxBet &&
     machine.facing === facing &&
     machine.themeName === themeName &&
     machine.parHoldPct === parHoldPct &&
@@ -232,6 +257,9 @@ export function ensureMachineTask30Fields(machine: Machine): Machine {
   return {
     ...machine,
     modelId,
+    cabinetType,
+    denom,
+    maxBet,
     facing,
     themeName,
     parHoldPct,
@@ -311,6 +339,70 @@ export function setCabinetParHold(
   return true;
 }
 
+export function setMachineDenom(
+  state: SimState,
+  machineId: string,
+  newDenom: DenomValue,
+): boolean {
+  if (!isValidDenom(newDenom)) return false;
+  const idx = state.machines.findIndex((m) => m.id === machineId);
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  if (machine.pendingInstall || machine.pendingRemoval) return false;
+
+  const prevDenom = getEffectiveDenom(machine);
+  if (newDenom === prevDenom) return false;
+
+  if (machine.patronId !== null) {
+    kickGuestFromMachine(state, machineId, 'hard_tilt');
+  } else {
+    for (const patron of state.patrons) {
+      if (patron.targetMachineId === machineId && patron.state === 'WALKING_TO_CABINET') {
+        sendPatronLeaving(patron, state.grid);
+      }
+    }
+  }
+
+  const latest = state.machines[idx];
+  const crossedHighLimit =
+    (prevDenom >= HIGH_LIMIT_DENOM_THRESHOLD) !== (newDenom >= HIGH_LIMIT_DENOM_THRESHOLD);
+  const note = `DENOM ${formatDenom(prevDenom)} -> ${formatDenom(newDenom)}`;
+  const nextState = latest.state === 'IN_USE' ? 'IDLE' : latest.state;
+  const updated: Machine = {
+    ...latest,
+    state: nextState,
+    patronId: latest.state === 'IN_USE' ? null : latest.patronId,
+    cabinetType: getEffectiveCabinetType(latest),
+    denom: newDenom,
+    maxBet: getEffectiveMaxBet(latest),
+    modelId: deriveLegacyModelId(newDenom),
+    parChangeNote: note,
+    needsCoinTest: true,
+    coinTestQueued: false,
+    coinTestReason: 'CONVERSION',
+    ...(crossedHighLimit ? { denomGamingSealRequired: true } : {}),
+    mealLog: [...(latest.mealLog ?? [])],
+  };
+  appendMealEntry(updated, {
+    timestampSec: state.elapsedSec,
+    initials: 'OP',
+    role: 'player',
+    authorRole: 'player',
+    reason: 'DENOM_CHANGE',
+    note: `${note} (Coin Test req${crossedHighLimit ? ' · Gaming seal' : ''})`,
+  });
+  state.machines[idx] = updated;
+  appendFloorLog(state, {
+    category: 'cabinet',
+    tone: 'warn',
+    action: 'DENOM CHANGE',
+    detail: `${updated.id.toUpperCase()} ${note} (Coin Test req${crossedHighLimit ? ' · Gaming seal' : ''})`,
+    machineId: updated.id,
+  });
+  emitCabinetEvent(state, updated.pos.x, updated.pos.y, `DENOM ${formatDenom(newDenom)}`, 'warn');
+  return true;
+}
+
 export function triggerJackpotLockup(
   state: SimState,
   machineId: string,
@@ -321,8 +413,8 @@ export function triggerJackpotLockup(
   const machine = state.machines[idx];
   if (machine.pendingInstall || machine.pendingRemoval) return false;
 
-  const model = getCabinetModel(machine.modelId);
-  const payout = Math.round(amount !== undefined && amount > 0 ? amount : model.jackpotThreshold);
+  const jp = getMachineJackpotProfile(machine);
+  const payout = Math.round(amount !== undefined && amount > 0 ? amount : jp.threshold);
 
   for (const tech of state.techs) {
     if (
@@ -391,7 +483,7 @@ export function completeHandPay(
   const idx = state.machines.findIndex((m) => m.id === machineId && m.state === 'JACKPOT_LOCKUP');
   if (idx === -1) return false;
   const machine = state.machines[idx];
-  const payout = Math.max(0, Math.round(machine.pendingPayoutAmount ?? getCabinetModel(machine.modelId).jackpotThreshold));
+  const payout = Math.max(0, Math.round(machine.pendingPayoutAmount ?? getMachineJackpotProfile(machine).threshold));
 
   if (state.cash + getMainCagePayoutBuffer(state) < payout) {
     state.machines[idx] = { ...machine, needsPayout: true, assignedTechId: null };

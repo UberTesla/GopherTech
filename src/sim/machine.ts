@@ -1,5 +1,15 @@
-import type { CabinetFacing, CabinetModelId, FaultDef, FaultId, Machine, MachineState } from './types';
-import { PAR_HOLD_TUNING, clampEconomyBalance, getCabinetModel, getEffectiveParHoldPct, pickThemeName } from './cabinets';
+import type { CabinetFacing, CabinetModelId, CabinetType, DenomValue, FaultDef, FaultId, Machine, MachineState } from './types';
+import {
+  CABINET_TYPE_DEFS,
+  deriveLegacyModelId,
+  getDefaultParHoldForMachine,
+  getMachineCoinInPerSec,
+  getMachineJackpotProfile,
+  mapLegacyModelToCabinetType,
+  mapLegacyModelToDenom,
+  pickThemeNameByType,
+} from './cabinetConfig';
+import { PAR_HOLD_TUNING, clampEconomyBalance, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
 import { MEAL_TUNING, createDefaultMetrics } from './meal';
 import { getSymptomMappingForFault } from './symptomMatrix';
@@ -49,6 +59,9 @@ function assertNonEmptyId(value: string, label: string, machineId: string): void
 export interface CreateMachineOptions {
   facing?: CabinetFacing;
   modelId?: CabinetModelId;
+  cabinetType?: CabinetType;
+  denom?: DenomValue;
+  maxBet?: number;
   themeName?: string;
 }
 
@@ -58,10 +71,15 @@ export function createMachine(
   y: number,
   opts: CreateMachineOptions = {},
 ): Machine {
-  const modelId: CabinetModelId = opts.modelId ?? 'video';
-  const model = getCabinetModel(modelId);
+  const cabinetType: CabinetType = opts.cabinetType ?? mapLegacyModelToCabinetType(opts.modelId);
+  const denom: DenomValue = opts.denom ?? mapLegacyModelToDenom(opts.modelId);
+  const modelId: CabinetModelId = opts.modelId ?? deriveLegacyModelId(denom);
+  const maxBet: number = opts.maxBet ?? CABINET_TYPE_DEFS[cabinetType].defaultMaxBet;
   const numMatch = /\d+/.exec(id);
   const idx = numMatch ? Math.max(0, Number(numMatch[0]) - 1) : 0;
+  const themeName =
+    opts.themeName ??
+    (opts.cabinetType !== undefined ? pickThemeNameByType(cabinetType, idx) : pickThemeName(modelId, idx));
   return {
     id,
     pos: { x, y },
@@ -76,8 +94,11 @@ export function createMachine(
     totalRevenue: 0,
     facing: opts.facing ?? 'S',
     modelId,
-    themeName: opts.themeName ?? pickThemeName(modelId, idx),
-    parHoldPct: model.defaultParHoldPct,
+    cabinetType,
+    denom,
+    maxBet,
+    themeName,
+    parHoldPct: getDefaultParHoldForMachine({ cabinetType, denom, modelId }),
     totalCoinIn: 0,
     totalPayouts: 0,
     spinAccumSec: 0,
@@ -292,7 +313,8 @@ export function tickMachine(
 
   switch (machine.state) {
     case 'IN_USE': {
-      const model = getCabinetModel(machine.modelId);
+      const jp = getMachineJackpotProfile(machine);
+      const baseCoinInPerSec = getMachineCoinInPerSec(machine);
       const parHoldPct = getEffectiveParHoldPct(machine);
       const balance = clampEconomyBalance(economyBalance);
       const effectiveHoldPct = Math.max(
@@ -300,12 +322,12 @@ export function tickMachine(
         Math.min(PAR_HOLD_TUNING.maxEffectiveHoldPct, parHoldPct * balance),
       );
       const effectiveJackpotChance =
-        (model.jackpotChancePerSpin / balance) * (shiftMults?.jackpotChanceMult ?? 1);
-      const coinInEarned = model.coinInPerSec * betMultiplier * dtSec;
-      const spinCoinIn = model.coinInPerSec * betMultiplier * PAR_HOLD_TUNING.spinIntervalSec;
+        (jp.chancePerSpin / balance) * (shiftMults?.jackpotChanceMult ?? 1);
+      const coinInEarned = baseCoinInPerSec * betMultiplier * dtSec;
+      const spinCoinIn = baseCoinInPerSec * betMultiplier * PAR_HOLD_TUNING.spinIntervalSec;
       const avgBigWinMult = PAR_HOLD_TUNING.bigWinMinMult + PAR_HOLD_TUNING.bigWinSpanMult / 2;
       const avgBigWinRtp = PAR_HOLD_TUNING.bigWinChance * avgBigWinMult;
-      const avgJackpot = (model.jackpotMin + model.jackpotMax) / 2;
+      const avgJackpot = (jp.min + jp.max) / 2;
       const avgJackpotRtp = spinCoinIn > 0 ? (effectiveJackpotChance * avgJackpot) / spinCoinIn : 0;
       const targetRtp = 1 - effectiveHoldPct / 100;
       const basePayoutRatio = Math.max(
@@ -321,8 +343,8 @@ export function tickMachine(
         spinAccumSec -= PAR_HOLD_TUNING.spinIntervalSec;
         const spinRoll = rng();
         if (spinRoll < effectiveJackpotChance) {
-          const span = model.jackpotMax - model.jackpotMin;
-          jackpotHitAmount = Math.round(model.jackpotMin + Math.max(0, Math.min(1, rng())) * span);
+          const span = jp.max - jp.min;
+          jackpotHitAmount = Math.round(jp.min + Math.max(0, Math.min(1, rng())) * span);
           break;
         }
         if (spinRoll < effectiveJackpotChance + PAR_HOLD_TUNING.bigWinChance) {

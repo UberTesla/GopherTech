@@ -37,6 +37,10 @@ export type CabinetFacing = 'N' | 'S' | 'E' | 'W';
 
 export type CabinetModelId = 'penny' | 'video' | 'high_limit';
 
+export type CabinetType = 'reel' | 'video' | 'poker';
+
+export type DenomValue = 0.01 | 0.02 | 0.05 | 0.25 | 1 | 5 | 25;
+
 export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR' | 'GAMING_SHUTDOWN';
 
 export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR' | 'MOVE_TO_TILE';
@@ -244,6 +248,10 @@ export interface Machine {
   coinTestReason?: CoinTestReason;
   facing?: CabinetFacing;
   modelId?: CabinetModelId;
+  cabinetType?: CabinetType;
+  denom?: DenomValue;
+  maxBet?: number;
+  denomGamingSealRequired?: boolean;
   themeName?: string;
   parHoldPct?: number;
   totalCoinIn?: number;

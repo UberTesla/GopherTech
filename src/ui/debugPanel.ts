@@ -4,7 +4,7 @@ import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
 import { AMBIGUOUS_SYMPTOM_IDS, SYMPTOM_MATRIX } from '../sim/symptomMatrix';
-import type { AmbiguousSymptomId, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import type { AmbiguousSymptomId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -51,6 +51,8 @@ export interface DebugPanelCallbacks {
   onSpawnUnpairedTech0?: () => void;
   onToggleFreeRoomEdits?: () => void;
   onVerifyRoomPathing?: () => void;
+  onSetMachineDenom?: (denom: DenomValue, machineId?: string) => void;
+  onSpawnTieredCrowd?: () => void;
 }
 
 export interface DebugPanelController {
@@ -363,6 +365,25 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Verify Pathing', () => callbacks.onVerifyRoomPathing?.(), 'ok'),
   );
 
+  // 15. Task 38: Type & Denom
+  const task38Section = makeSection('Task 38: Type & Denom');
+  task38Section.body.classList.add('hud-debug-grid-3');
+  const quickDenoms: readonly { value: DenomValue; label: string }[] = [
+    { value: 0.01, label: '1¢' },
+    { value: 0.25, label: '25¢' },
+    { value: 1, label: '$1' },
+    { value: 5, label: '$5' },
+    { value: 25, label: '$25' },
+  ];
+  for (const d of quickDenoms) {
+    task38Section.body.append(
+      makeDebugBtn(`Set ${d.label}`, () => callbacks.onSetMachineDenom?.(d.value, cabSelect.value || undefined), d.value >= 5 ? 'warn' : 'accent'),
+    );
+  }
+  task38Section.body.append(
+    makeDebugBtn('Spawn Crowd', () => callbacks.onSpawnTieredCrowd?.(), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -374,6 +395,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task35Section.root,
     task36Section.root,
     task37Section.root,
+    task38Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

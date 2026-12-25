@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
+import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, DenomValue, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -6,6 +6,7 @@ import {
   getCabinetModel,
   getEffectiveParHoldPct,
   rotateCabinet,
+  setMachineDenom,
   triggerJackpotLockup,
 } from './cabinets';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
@@ -801,4 +802,34 @@ export function debugVerifyRoomPathing(state: SimState): {
       ? `Path OK around ${room.id} (tech ${techPath.length} steps -> door, guest ${guestPath.length} steps)`
       : `Pathing blocked to ${room.id} door (${door.x},${door.y})`,
   };
+}
+
+export function debugSetMachineDenom(
+  state: SimState,
+  denom: DenomValue,
+  machineId?: string,
+): { id: string; denom: DenomValue } | null {
+  const target =
+    (machineId ? state.machines.find((m) => m.id === machineId) : undefined) ??
+    state.machines[0];
+  if (!target) return null;
+  if (!setMachineDenom(state, target.id, denom)) return null;
+  return { id: target.id, denom };
+}
+
+export function debugSpawnTieredCrowd(
+  state: SimState,
+  rng: () => number = Math.random,
+): { spawned: number; targets: string[] } {
+  const tiers: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
+  const counters = getCounters(state);
+  const targets: string[] = [];
+  for (const tier of tiers) {
+    counters.patron += 1;
+    const spawned = spawnPatronToIdleMachine(state, `p-dbg-${counters.patron}`, rng, tier);
+    if (spawned && spawned.targetMachineId) {
+      targets.push(`${tier[0].toUpperCase()}:${spawned.targetMachineId.toUpperCase()}`);
+    }
+  }
+  return { spawned: targets.length, targets };
 }
