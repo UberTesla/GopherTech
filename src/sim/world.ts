@@ -14,7 +14,6 @@ import {
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCompliance';
-import type { FireStaffResult } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
 import {
   getActiveFloorEventModifiers,
