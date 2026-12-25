@@ -2,17 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { appendMealEntry, getStaffInitials } from './meal';
 import {
   DISCIPLINE_LOG_TUNING,
+  TERMINATION_DISPUTE_TUNING,
   appendDisciplineEntry,
   clearDisciplineStep,
   completeInternalAudit,
   createDefaultWorld,
+  debugFireWithoutFinal,
   debugIssueGamingFine,
+  fireStaff,
   formatDottedInitials,
   getActiveTaskOrder,
   getEffectivePrioritySlotCap,
   getEffectiveTaskPriorities,
   getMaxPrioritySlots,
   getPolicyBandwidthSnapshot,
+  getTerminationDisputeRisk,
   hireTech,
   isTaskCategoryActiveWithinCap,
   issueDiscipline,
@@ -189,6 +193,49 @@ describe('Structured discipline log', () => {
     expect(
       state.disciplineLog?.some(
         (e) => e.staffId === green.id && e.issuedBy === 'gaming' && e.action === 'verbal',
+      ),
+    ).toBe(true);
+  });
+
+  it('scales termination dispute risk down with discipline level & recent logs and triggers settlement below L3', () => {
+    const state = createDefaultWorld();
+    const att = state.techs.find((t) => t.role === 'attendant')!;
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    green.techTier = 'I';
+
+    const cleanRisk = getTerminationDisputeRisk(state, att);
+    expect(cleanRisk.riskPct).toBe(Math.round(TERMINATION_DISPUTE_TUNING.baseRiskByLevel[0] * 100));
+
+    // Escalate green to L1 (adds 1 recent log) -> lower risk than L0
+    issueDiscipline(state, green.id, 'First infraction', 'policy');
+    const l1Risk = getTerminationDisputeRisk(state, green);
+    expect(l1Risk.risk).toBeLessThan(cleanRisk.risk);
+
+    // L3 PIP / Final Notice -> 0% dispute risk, clean termination
+    issueDiscipline(state, green.id, 'Second infraction', 'policy');
+    issueDiscipline(state, green.id, 'Final infraction', 'policy');
+    expect(green.disciplineLevel).toBe(3);
+    expect(getTerminationDisputeRisk(state, green)).toEqual({ risk: 0, riskPct: 0, settlementCash: 0 });
+
+    const cashBeforeClean = state.cash;
+    const repBeforeClean = state.reputation;
+    const cleanRes = fireStaff(state, green.id, () => 0);
+    expect(cleanRes).toEqual({ fired: true, disputed: false, settlementCash: 0, repHit: 0 });
+    expect(state.cash).toBe(cashBeforeClean);
+    expect(state.reputation).toBe(repBeforeClean);
+
+    // Firing below L3 triggers settlement deduction, rep hit, and hr_dispute log entry
+    const cashBeforeDispute = state.cash;
+    const repBeforeDispute = state.reputation;
+    const dbgRes = debugFireWithoutFinal(state, att.id);
+    expect(dbgRes).not.toBeNull();
+    expect(dbgRes!.result.fired).toBe(true);
+    expect(dbgRes!.result.disputed).toBe(true);
+    expect(state.cash).toBe(cashBeforeDispute - dbgRes!.result.settlementCash);
+    expect(state.reputation).toBe(repBeforeDispute - dbgRes!.result.repHit);
+    expect(
+      state.disciplineLog?.some(
+        (e) => e.staffId === att.id && e.action === 'dispute' && e.issuedBy === 'hr_dispute',
       ),
     ).toBe(true);
   });

@@ -21,6 +21,7 @@ import {
   debugClearFloorEvent,
   debugClearMetricsHistory,
   debugDeliverPartOrders,
+  debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
   debugJumpToShift,
@@ -213,7 +214,7 @@ export const hud = initHud({
     gameScene.notifyHud();
     return hired !== null;
   },
-  onFireTech: (techId) => gameScene.fireTech(techId),
+  onFireTech: (techId) => gameScene.fireStaff(techId),
   onSendToRest: (techId) => gameScene.sendTechToRest(techId),
   onCancelOverride: (techId) => {
     const ok = cancelTechOverride(gameScene.getSimState(), techId);
@@ -672,6 +673,21 @@ export const hud = initHud({
       debugClearMetricsHistory(gameScene.getSimState());
       gameScene.notifyHud();
       hud.announce('[DEBUG] Cleared metrics history');
+    },
+    onFireWithoutFinal: () => {
+      const res = debugFireWithoutFinal(
+        gameScene.getSimState(),
+        gameScene.getSelectedTechId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      if (!res) hud.announce('[DEBUG] Need at least 2 staff to test termination dispute');
+      else if (res.result.disputed) {
+        hud.announce(
+          `[DEBUG] Fired ${res.staffName} — DISPUTE -$${res.result.settlementCash}, Rep -${res.result.repHit}`,
+        );
+      } else {
+        hud.announce(`[DEBUG] Fired ${res.staffName} cleanly (L3 PIP on file)`);
+      }
     },
   },
 });

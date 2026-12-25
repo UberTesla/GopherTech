@@ -8,7 +8,7 @@ import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
-import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
 import { createAuditLogView } from './auditLogView';
@@ -49,7 +49,7 @@ export interface HudCallbacks {
   onRotateSelectedCabinet?: () => void;
   onSetParHold?: (machineId: string, pct: number) => boolean;
   onHireTech: (name: string, role: StaffRole) => boolean;
-  onFireTech?: (techId: string) => boolean;
+  onFireTech?: (techId: string) => boolean | FireStaffResult;
   onSendToRest?: (techId: string) => boolean;
   onCancelOverride?: (techId: string) => boolean;
   onRecallTech?: (techId: string) => boolean;
@@ -146,7 +146,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -318,7 +318,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }, { embedded: true });
 
   const staffPanel = createStaffPanel({
-    onFireTech: (id) => announce(callbacks.onFireTech?.(id) ? 'Staff member dismissed' : 'Cannot dismiss the last staff member'),
+    onFireTech: (id) => {
+      const res = callbacks.onFireTech?.(id);
+      if (res && typeof res === 'object') {
+        if (!res.fired) announce('Cannot dismiss the last staff member');
+        else if (res.disputed) announce(`Wrongful termination dispute! Settlement -$${res.settlementCash.toLocaleString()}, Rep -${res.repHit}`);
+        else announce('Staff member dismissed cleanly');
+      } else {
+        announce(res ? 'Staff member dismissed' : 'Cannot dismiss the last staff member');
+      }
+    },
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
     onSelectTech: (id) => {
       if (window.innerWidth < 600) drawers.closeAll();

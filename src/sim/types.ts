@@ -261,13 +261,15 @@ export type DisciplineActionKind =
   | 'written'
   | 'pip'
   | 'suspend'
-  | 'reinstate';
+  | 'reinstate'
+  | 'dispute';
 
 export type DisciplineIssuer =
   | 'manual'
   | 'policy'
   | 'internal_audit'
-  | 'gaming';
+  | 'gaming'
+  | 'hr_dispute';
 
 export interface DisciplineEntry {
   readonly id: string;

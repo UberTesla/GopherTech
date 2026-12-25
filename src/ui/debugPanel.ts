@@ -41,6 +41,7 @@ export interface DebugPanelCallbacks {
   onClearFloorEvent?: () => void;
   onSeedMetricsHistory?: () => void;
   onClearMetricsHistory?: () => void;
+  onFireWithoutFinal?: () => void;
 }
 
 export interface DebugPanelController {
@@ -304,6 +305,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Clear Event', () => callbacks.onClearFloorEvent?.()),
     makeDebugBtn('Seed 40 Stats', () => callbacks.onSeedMetricsHistory?.(), 'accent'),
     makeDebugBtn('Clear Stats', () => callbacks.onClearMetricsHistory?.()),
+    makeDebugBtn('Fire w/o Final', () => callbacks.onFireWithoutFinal?.(), 'danger'),
   );
 
   panel.append(

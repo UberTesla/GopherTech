@@ -409,7 +409,8 @@
 
 .hud-disc-row[data-action='written'],
 .hud-disc-row[data-action='pip'],
-.hud-disc-row[data-action='suspend'] {
+.hud-disc-row[data-action='suspend'],
+.hud-disc-row[data-action='dispute'] {
   border-color: var(--hud-danger);
 }
 
@@ -454,7 +455,8 @@
 .hud-disc-action[data-action='verbal'] { border-color: var(--hud-warn); color: #fde68a; }
 .hud-disc-action[data-action='written'],
 .hud-disc-action[data-action='pip'],
-.hud-disc-action[data-action='suspend'] { border-color: var(--hud-danger); color: #fecaca; }
+.hud-disc-action[data-action='suspend'],
+.hud-disc-action[data-action='dispute'] { border-color: var(--hud-danger); color: #fecaca; }
 .hud-disc-action[data-action='reinstate'] { border-color: var(--hud-ok); color: #dcfce7; }
 .hud-disc-action[data-action='coaching'] { border-color: var(--hud-accent); color: #bae6fd; }
 
@@ -467,7 +469,8 @@
   color: var(--hud-muted);
 }
 
-.hud-disc-source[data-source='gaming'] { color: #fca5a5; }
+.hud-disc-source[data-source='gaming'],
+.hud-disc-source[data-source='hr_dispute'] { color: #fca5a5; }
 .hud-disc-source[data-source='internal_audit'] { color: #7dd3fc; }
 
 .hud-disc-reason {
@@ -668,6 +671,11 @@
   min-block-size: 1.85rem;
   padding: 3px 6px;
   font-size: 0.72rem;
+}
+
+.hud-staff-fire[data-risk='true'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
 }
 
 .hud-staff-fire[data-confirm='true'] {

@@ -21,7 +21,8 @@ import {
   kickGuestFromMachine,
   offerPlayersClub,
 } from './guests';
-import { reinstateStaff, suspendStaff } from './hrCompliance';
+import { fireStaff, reinstateStaff, suspendStaff } from './hrCompliance';
+import type { FireStaffResult } from './hrCompliance';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
@@ -612,4 +613,19 @@ export function debugSeedMetricsHistory(state: SimState, count = 40): MetricsSna
 
 export function debugClearMetricsHistory(state: SimState): void {
   clearMetricsHistory(state);
+}
+
+export function debugFireWithoutFinal(
+  state: SimState,
+  techId?: string,
+): { staffName: string; result: FireStaffResult } | null {
+  if (state.techs.length <= 1) return null;
+  const target =
+    (techId ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => (t.disciplineLevel ?? 0) < 3) ??
+    state.techs[0];
+  if (!target) return null;
+  const staffName = target.name;
+  const result = fireStaff(state, target.id, () => 0);
+  return { staffName, result };
 }

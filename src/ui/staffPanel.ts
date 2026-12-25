@@ -112,6 +112,8 @@ interface StaffRowRefs {
   canPair: boolean;
   firstMentorId: string | null;
   canFire: boolean;
+  disputeRiskPct: number;
+  settlementCash: number;
   canPromotePrimary: boolean;
   canPromoteBench: boolean;
   isBranchChoice: boolean;
@@ -157,9 +159,13 @@ export function createStaffPanel(
   panel.append(list, footer);
   area.append(toggle, panel);
 
+  function getFireIdleLabel(ref: StaffRowRefs): string {
+    return ref.canFire && ref.disputeRiskPct > 0 ? `Fire ⚠${ref.disputeRiskPct}%` : 'Fire';
+  }
+
   function disarmFire(ref: StaffRowRefs): void {
     ref.fireArmed = false;
-    ref.fireBtn.textContent = 'Fire';
+    ref.fireBtn.textContent = getFireIdleLabel(ref);
     ref.fireBtn.dataset.confirm = 'false';
     if (ref.fireTimer !== undefined) {
       window.clearTimeout(ref.fireTimer);
@@ -277,6 +283,7 @@ export function createStaffPanel(
       row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
+      disputeRiskPct: 0, settlementCash: 0,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
     };
 
@@ -479,9 +486,22 @@ export function createStaffPanel(
       ref.restBtn.textContent = isResting ? 'Recall' : 'Rest';
       ref.restBtn.setAttribute('aria-disabled', 'false');
       ref.fireBtn.setAttribute('aria-disabled', String(!canFireAny));
-      if (canFireAny) delete ref.fireBtn.dataset.tooltip;
-      else ref.fireBtn.dataset.tooltip = 'Cannot dismiss the last staff member on the floor';
-      if (!canFireAny && ref.fireArmed) disarmFire(ref);
+      ref.disputeRiskPct = member.terminationDisputeRiskPct;
+      ref.settlementCash = member.terminationSettlementCash;
+      if (!canFireAny) {
+        ref.fireBtn.dataset.risk = 'false';
+        ref.fireBtn.dataset.tooltip = 'Cannot dismiss the last staff member on the floor';
+        if (ref.fireArmed) disarmFire(ref);
+        else ref.fireBtn.textContent = 'Fire';
+      } else if (member.terminationDisputeRiskPct > 0) {
+        ref.fireBtn.dataset.risk = 'true';
+        ref.fireBtn.dataset.tooltip = `Wrongful termination dispute risk: ~${member.terminationDisputeRiskPct}% (est. $${member.terminationSettlementCash.toLocaleString()} settlement). Issue L3 PIP / Final Notice to terminate cleanly.`;
+        if (!ref.fireArmed) ref.fireBtn.textContent = getFireIdleLabel(ref);
+      } else {
+        ref.fireBtn.dataset.risk = 'false';
+        ref.fireBtn.dataset.tooltip = 'Final / PIP on file — clean termination (0% dispute risk)';
+        if (!ref.fireArmed) ref.fireBtn.textContent = 'Fire';
+      }
     }
 
     for (const [id, ref] of rows.entries()) {

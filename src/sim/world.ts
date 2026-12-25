@@ -13,7 +13,8 @@ import {
 } from './guests';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
-import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
+import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCompliance';
+import type { FireStaffResult } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
 import {
   getActiveFloorEventModifiers,
@@ -103,11 +104,14 @@ export type { PromotionEligibility } from './progression';
 export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
+  TERMINATION_DISPUTE_TUNING,
   clearDisciplineStep,
   completeCoinTest,
+  fireStaff,
   forceReopenWithoutCoinTest,
   getMealInitialsForTech,
   getPairedMentor,
+  getTerminationDisputeRisk,
   isMentorEligible,
   isTraineeEligible,
   issueDiscipline,
@@ -118,6 +122,7 @@ export {
   suspendStaff,
   unpairTech,
 } from './hrCompliance';
+export type { FireStaffResult, TerminationDisputeRisk } from './hrCompliance';
 export {
   DISCIPLINE_LOG_TUNING,
   appendDisciplineEntry,
@@ -204,6 +209,7 @@ export {
   debugClearFloorEvent,
   debugClearMetricsHistory,
   debugDeliverPartOrders,
+  debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
   debugJumpToShift,
@@ -840,6 +846,8 @@ export interface StaffSnapshot {
   readonly disciplineLevel: DisciplineLevel;
   readonly disciplineLabel: string;
   readonly disciplineCount: number;
+  readonly terminationDisputeRiskPct: number;
+  readonly terminationSettlementCash: number;
   readonly suspended: boolean;
   readonly suspendedReason?: string;
   readonly assignedShift: StaffShiftAssignment;
@@ -855,17 +863,12 @@ export interface StaffSnapshot {
 }
 
 /** Dismisses a staff member and releases active jobs. Keeps at least 1 staff member on the floor. */
-export function fireTech(state: SimState, techId: string): boolean {
-  if (state.techs.length <= 1) return false;
-  const idx = state.techs.findIndex((t) => t.id === techId);
-  if (idx === -1) return false;
-
-  unpairTech(state, techId);
-  const [tech] = state.techs.splice(idx, 1);
-  releaseTechAssignments(state, tech);
-  appendTechLog(state, tech, 'DISMISSED', 'Removed from floor roster', 'warn');
-  pushEvent(state, tech.pos.x, tech.pos.y, 'DISMISSED', 'warn');
-  return true;
+export function fireTech(
+  state: SimState,
+  techId: string,
+  rng: () => number = Math.random,
+): boolean {
+  return fireStaff(state, techId, rng).fired;
 }
 
 export function sendTechToRest(state: SimState, techId: string): boolean {
@@ -890,6 +893,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       ? state.techs.find((t) => t.id === tech.pairedWithTechId)
       : undefined;
     const discLevel: DisciplineLevel = tech.disciplineLevel ?? 0;
+    const dispute = getTerminationDisputeRisk(state, tech);
     return {
       id: tech.id,
       name: tech.name,
@@ -905,6 +909,8 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       disciplineLevel: discLevel,
       disciplineLabel: DISCIPLINE_LABELS[discLevel],
       disciplineCount: tech.disciplineHistory?.length ?? 0,
+      terminationDisputeRiskPct: dispute.riskPct,
+      terminationSettlementCash: dispute.settlementCash,
       suspended: Boolean(tech.suspended),
       ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
       assignedShift: getStaffAssignedShift(tech),

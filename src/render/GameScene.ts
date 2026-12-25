@@ -54,7 +54,7 @@ import {
   cancelPartOrder,
   countPartsCages,
   createDefaultWorld,
-  fireTech,
+  fireStaff as simFireStaff,
   getEligibleDonorMachines,
   getMachineAnalyticsSnapshot,
   getStaffSnapshot,
@@ -62,7 +62,7 @@ import {
   sendTechToRest,
   tickWorld,
 } from '../sim/world';
-import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
 import { pickMovingEntityAtWorld } from './entityPicking';
 import {
@@ -347,14 +347,18 @@ export class GameScene extends Phaser.Scene {
     this.emitStatsSnapshot();
   }
 
-  public fireTech(techId: string): boolean {
-    const ok = fireTech(this.simState, techId);
-    if (ok) {
+  public fireStaff(techId: string): FireStaffResult {
+    const result = simFireStaff(this.simState, techId);
+    if (result.fired) {
       if (this.focusedTechId === techId) { this.focusedTechId = null; this.focusedTechTimerMs = 0; }
       this.renderFrame();
       this.emitStatsSnapshot();
     }
-    return ok;
+    return result;
+  }
+
+  public fireTech(techId: string): boolean {
+    return this.fireStaff(techId).fired;
   }
 
   public sendTechToRest(techId: string): boolean {

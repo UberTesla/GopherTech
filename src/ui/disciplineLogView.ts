@@ -14,6 +14,7 @@ const ACTION_LABELS: Readonly<Record<DisciplineActionKind, string>> = {
   pip: 'PIP',
   suspend: 'SUSPEND',
   reinstate: 'REINSTATE',
+  dispute: 'DISPUTE',
 };
 
 const ISSUER_LABELS: Readonly<Record<DisciplineIssuer, string>> = {
@@ -21,6 +22,7 @@ const ISSUER_LABELS: Readonly<Record<DisciplineIssuer, string>> = {
   policy: 'policy',
   internal_audit: 'audit',
   gaming: 'gaming',
+  hr_dispute: 'hr dispute',
 };
 
 function createEl<K extends keyof HTMLElementTagNameMap>(

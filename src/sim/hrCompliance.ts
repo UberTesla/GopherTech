@@ -1,5 +1,5 @@
 import type { DisciplineIssuer, DisciplineLevel, SimState, SlotTech } from './types';
-import { appendFineLog, appendTechLog } from './activityLog';
+import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { appendDisciplineEntry, disciplineLevelToAction } from './disciplineLog';
 import { emitFloorEvent } from './floorActions';
@@ -13,7 +13,7 @@ import {
   getGamingMood,
   isPolicyEffective,
 } from './policyConfig';
-import { getTechTier } from './progression';
+import { getStaffFullName, getTechTier } from './progression';
 import { isTechOnDuty, recordShiftMetric } from './shiftConfig';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
@@ -108,6 +108,117 @@ export function recordRookieShadowNeed(
   const next = Math.max(0, (tech.shadowRequiredRemaining ?? 0) + count);
   tech.shadowRequiredRemaining = next;
   return next;
+}
+
+export const TERMINATION_DISPUTE_TUNING = {
+  baseRiskByLevel: {
+    0: 0.75,
+    1: 0.45,
+    2: 0.2,
+    3: 0,
+  } as Readonly<Record<DisciplineLevel, number>>,
+  recentLogWindowSec: 600,
+  recentLogReductionPerEntry: 0.08,
+  maxRecentLogReduction: 0.24,
+  minRiskBelowFinal: 0.05,
+  baseSettlementCash: 1200,
+  wageSettlementMultiplier: 20,
+  reputationHit: 6,
+} as const;
+
+export interface TerminationDisputeRisk {
+  readonly risk: number;
+  readonly riskPct: number;
+  readonly settlementCash: number;
+}
+
+export interface FireStaffResult {
+  readonly fired: boolean;
+  readonly disputed: boolean;
+  readonly settlementCash: number;
+  readonly repHit: number;
+}
+
+export function getTerminationDisputeRisk(
+  state: Pick<SimState, 'elapsedSec' | 'disciplineLog'>,
+  tech: Pick<SlotTech, 'id' | 'disciplineLevel' | 'wagePerHour'>,
+): TerminationDisputeRisk {
+  const level: DisciplineLevel = tech.disciplineLevel ?? 0;
+  if (level >= 3) {
+    return { risk: 0, riskPct: 0, settlementCash: 0 };
+  }
+  const baseRisk = TERMINATION_DISPUTE_TUNING.baseRiskByLevel[level];
+  const recentLogs = (state.disciplineLog ?? []).filter(
+    (e) =>
+      e.staffId === tech.id &&
+      state.elapsedSec - e.t <= TERMINATION_DISPUTE_TUNING.recentLogWindowSec &&
+      e.action !== 'reinstate' &&
+      e.action !== 'dispute',
+  ).length;
+  const reduction = Math.min(
+    TERMINATION_DISPUTE_TUNING.maxRecentLogReduction,
+    recentLogs * TERMINATION_DISPUTE_TUNING.recentLogReductionPerEntry,
+  );
+  const risk = Math.max(TERMINATION_DISPUTE_TUNING.minRiskBelowFinal, baseRisk - reduction);
+  const settlementCash = Math.round(
+    TERMINATION_DISPUTE_TUNING.baseSettlementCash +
+      tech.wagePerHour * TERMINATION_DISPUTE_TUNING.wageSettlementMultiplier,
+  );
+  return {
+    risk,
+    riskPct: Math.round(risk * 100),
+    settlementCash,
+  };
+}
+
+export function fireStaff(
+  state: SimState,
+  techId: string,
+  rng: () => number = Math.random,
+): FireStaffResult {
+  if (state.techs.length <= 1) {
+    return { fired: false, disputed: false, settlementCash: 0, repHit: 0 };
+  }
+  const idx = state.techs.findIndex((t) => t.id === techId);
+  if (idx === -1) {
+    return { fired: false, disputed: false, settlementCash: 0, repHit: 0 };
+  }
+
+  const tech = state.techs[idx];
+  const disputeInfo = getTerminationDisputeRisk(state, tech);
+  const fullName = getStaffFullName(tech);
+  const levelAfter: DisciplineLevel = tech.disciplineLevel ?? 0;
+
+  unpairTech(state, techId);
+  state.techs.splice(idx, 1);
+  releaseTechAssignments(state, tech);
+  appendTechLog(state, tech, 'DISMISSED', 'Removed from floor roster', 'warn');
+
+  if (disputeInfo.risk > 0 && rng() < disputeInfo.risk) {
+    const settlementCash = disputeInfo.settlementCash;
+    const repHit = TERMINATION_DISPUTE_TUNING.reputationHit;
+    state.cash -= settlementCash;
+    state.reputation = clampReputation(state.reputation - repHit);
+    appendDisciplineEntry(state, {
+      tech,
+      action: 'dispute',
+      reason: `Wrongful termination dispute (L${levelAfter} on file) — settlement -$${settlementCash}, Rep -${repHit}`,
+      issuedBy: 'hr_dispute',
+      levelAfter,
+    });
+    appendFloorLog(state, {
+      category: 'staff',
+      tone: 'error',
+      action: 'HR DISPUTE',
+      detail: `${fullName} filed wrongful termination dispute (-$${settlementCash}, Rep -${repHit})`,
+      subjectId: tech.id,
+    });
+    emitFloorEvent(state, tech.pos.x, tech.pos.y, `DISPUTE -$${settlementCash}`, 'error');
+    return { fired: true, disputed: true, settlementCash, repHit };
+  }
+
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'DISMISSED', 'warn');
+  return { fired: true, disputed: false, settlementCash: 0, repHit: 0 };
 }
 
 export function issueDiscipline(
