@@ -6,7 +6,7 @@ import { DEEP_FAULT_CATALOG, DEEP_FAULT_IDS } from '../sim/faultCatalog';
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import { FAULT_CATALOG } from '../sim/faults';
 import { AMBIGUOUS_SYMPTOM_IDS, SYMPTOM_MATRIX } from '../sim/symptomMatrix';
-import type { AmbiguousSymptomId, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import type { AmbiguousSymptomId, CoinTestDebugOutcome, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -70,6 +70,8 @@ export interface DebugPanelCallbacks {
   onToggleRenderMode?: () => void;
   onToggleDepthGrid?: () => void;
   onSpawnArtShowcase?: () => void;
+  onMarkOosFine?: (machineId?: string) => void;
+  onSetCoinTestOutcome?: (mode: CoinTestDebugOutcome) => void;
 }
 
 export interface DebugPanelController {
@@ -486,6 +488,30 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Art Showcase', () => callbacks.onSpawnArtShowcase?.(), 'ok'),
   );
 
+  // 18. Task 41: Audit & Coin Test
+  const task41Section = makeSection('Task 41: Audit & Coin Test');
+  const ctOutcomeSelect = document.createElement('select');
+  ctOutcomeSelect.className = 'hud-debug-select';
+  ctOutcomeSelect.setAttribute('aria-label', 'Coin test outcome override');
+  for (const [val, label] of [
+    ['normal', 'Outcome: Normal'],
+    ['force_pass', 'Outcome: Force Pass'],
+    ['force_fail', 'Outcome: Force Fail'],
+  ] as const) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    ctOutcomeSelect.append(opt);
+  }
+  ctOutcomeSelect.addEventListener('change', (e) => {
+    e.stopPropagation();
+    callbacks.onSetCoinTestOutcome?.(ctOutcomeSelect.value as CoinTestDebugOutcome);
+  });
+  task41Section.root.insertBefore(ctOutcomeSelect, task41Section.body);
+  task41Section.body.append(
+    makeDebugBtn('Mark OOS (Fine)', () => callbacks.onMarkOosFine?.(cabSelect.value || undefined), 'danger'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -500,6 +526,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task38Section.root,
     task39Section.root,
     task40Section.root,
+    task41Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,
@@ -518,6 +545,9 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     sliderVal.textContent = formatBalanceTag(snapshot.economyBalance);
     if (document.activeElement !== econSlider) {
       econSlider.value = String(snapshot.economyBalance);
+    }
+    if (document.activeElement !== ctOutcomeSelect) {
+      ctOutcomeSelect.value = snapshot.coinTestOutcome;
     }
 
     const machineSig = snapshot.machineIds.join(',');

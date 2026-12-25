@@ -48,12 +48,18 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
         metrics: hasMetrics ? m : createDefaultMetrics(machine.totalRevenue ?? 0),
       };
   let migrated = withLog;
+  if (migrated.oosReason === 'GAMING_SHUTDOWN') {
+    migrated = {
+      ...migrated,
+      oosReason: 'fine',
+    };
+  }
   if (
-    withLog.state === 'OUT_OF_SERVICE' &&
-    (withLog.oosReason === 'MANUAL' || withLog.oosReason === undefined) &&
-    withLog.mealLog.length > 0
+    migrated.state === 'OUT_OF_SERVICE' &&
+    (migrated.oosReason === 'MANUAL' || migrated.oosReason === undefined) &&
+    migrated.mealLog.length > 0
   ) {
-    const tail = withLog.mealLog.slice(-4);
+    const tail = migrated.mealLog.slice(-4);
     let fineIdx = -1;
     let tagIdx = -1;
     for (let i = tail.length - 1; i >= 0; i -= 1) {
@@ -63,11 +69,27 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
     if (fineIdx !== -1 && (tagIdx === -1 || fineIdx <= tagIdx)) {
       const fineEntry = tail[fineIdx];
       migrated = {
-        ...withLog,
-        oosReason: 'GAMING_SHUTDOWN',
-        oosDetail: withLog.oosDetail ?? fineEntry.note ?? 'Major Gaming violation',
+        ...migrated,
+        oosReason: 'fine',
+        oosDetail: migrated.oosDetail ?? fineEntry.note ?? 'Major Gaming violation',
       };
     }
+  }
+  if (migrated.needsCoinTest && migrated.coinTestOrigin === undefined) {
+    const derivedOrigin =
+      migrated.coinTestReason === 'AUDIT'
+        ? 'audit'
+        : migrated.coinTestReason === 'FINE'
+          ? 'fine'
+          : migrated.coinTestReason === 'SECURE_SETTING' || migrated.coinTestReason === 'CONVERSION'
+            ? 'config'
+            : migrated.coinTestReason === 'RAM_CLEAR' || migrated.coinTestReason === 'CPU_SWAP'
+              ? 'repair'
+              : 'manual';
+    migrated = {
+      ...migrated,
+      coinTestOrigin: derivedOrigin,
+    };
   }
   return ensureMachineTask30Fields(migrated);
 }

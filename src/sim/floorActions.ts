@@ -6,6 +6,7 @@ import { findPath, isInBounds, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { isPolicyEffective } from './policyConfig';
 import { getTaskPriority } from './priorities';
+import { getTechTier } from './progression';
 import { isSupportRole } from './roomConfig';
 import { isTechOnDuty } from './shiftConfig';
 
@@ -171,7 +172,10 @@ export function completeMachineInstall(state: SimState, machineId: string): bool
         : 'IDLE';
   state.machines[idx] = {
     ...machine, state: nextState, pendingInstall: false, pendingRemoval: false,
-    needsCoinTest: true, coinTestQueued: false, coinTestReason: machine.coinTestReason ?? 'INSTALL',
+    needsCoinTest: true,
+    coinTestQueued: false,
+    coinTestReason: machine.coinTestReason ?? 'INSTALL',
+    coinTestOrigin: machine.coinTestOrigin ?? 'manual',
     patronId: null, assignedTechId: null, faultRollElapsedSec: 0, frustrationSec: 0,
   };
   emitFloorEvent(state, machine.pos.x, machine.pos.y, 'INSTALLED', 'repair');
@@ -251,6 +255,8 @@ export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
 
 export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
   if (tech.role === 'attendant' || isSupportRole(tech.role) || !isTechOnDuty(state, tech)) return false;
+  const isSenior =
+    tech.role === 'lead_tech' || (tech.role === 'green_tech' && getTechTier(tech) === 'II');
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter(
@@ -258,6 +264,7 @@ export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
         m.assignedTechId === null &&
         m.needsCoinTest === true &&
         m.coinTestQueued === true &&
+        (!m.requiresSeniorCoinTest || isSenior) &&
         !m.pendingInstall &&
         !m.pendingRemoval &&
         (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'),
@@ -282,6 +289,13 @@ export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
 
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
   if (tech.role === 'attendant' || isSupportRole(tech.role) || !isTechOnDuty(state, tech) || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
+  const isSenior =
+    tech.role === 'lead_tech' || (tech.role === 'green_tech' && getTechTier(tech) === 'II');
+  const unpairedTraineeBlocked =
+    isPolicyEffective(state, 'autoPairTrainees') &&
+    tech.role === 'green_tech' &&
+    (getTechTier(tech) === '0' || (tech.shadowRequiredRemaining ?? 0) > 0) &&
+    !tech.pairedWithTechId;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter((m) => {
@@ -290,6 +304,8 @@ export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
       if (
         m.needsCoinTest === true &&
         m.coinTestQueued === true &&
+        (!m.requiresSeniorCoinTest || isSenior) &&
+        !unpairedTraineeBlocked &&
         (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
       ) {
         return true;

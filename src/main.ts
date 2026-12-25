@@ -30,10 +30,12 @@ import {
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
+  debugMarkOosFine,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSeedMetricsHistory,
+  debugSetCoinTestOutcome,
   debugSetMachineDenom,
   debugSpawnTieredCrowd,
   formatDenom,
@@ -919,6 +921,19 @@ export const hud = initHud({
       const res = debugSpawnArtShowcase(gameScene.getSimState());
       gameScene.notifyHud();
       hud.announce(`[DEBUG] ${res.message}`);
+    },
+    onMarkOosFine: (machineId) => {
+      const id = debugMarkOosFine(
+        gameScene.getSimState(),
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Marked ${id.toUpperCase()} OOS (fine)` : '[DEBUG] No eligible cabinet');
+    },
+    onSetCoinTestOutcome: (mode) => {
+      const next = debugSetCoinTestOutcome(gameScene.getSimState(), mode);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Coin Test outcome override: ${next}`);
     },
   },
 });

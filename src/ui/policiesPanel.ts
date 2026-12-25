@@ -1,5 +1,5 @@
 import './policiesPanel.css';
-import type { AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorStatus, InspectorVisitType, PolicyKey, PrioritySlotCapMode } from '../sim/types';
+import type { AuditReportEntry, AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorStatus, InspectorVisitType, PolicyKey, PrioritySlotCapMode } from '../sim/types';
 import { POLICY_TUNING, getGamingMoodTier } from '../sim/policyConfig';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 
@@ -21,6 +21,7 @@ export interface PoliciesPanelController {
     inspectorStatus?: InspectorStatus,
     canDismiss?: { ok: boolean; reason?: string },
     pendingCoinTests?: number,
+    latestInternalAudit?: AuditReportEntry | null,
   ) => void;
 }
 
@@ -322,6 +323,8 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     if (dismissGamingBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onDismissInspector?.();
   });
+  const auditNoteEl = createEl('p', 'hud-policy-audit-note', '');
+  auditNoteEl.hidden = true;
   const sweepBtn = createEl('button', 'hud-btn hud-policy-audit-btn', 'Sweep Coin Tests (0)');
   sweepBtn.type = 'button';
   sweepBtn.addEventListener('click', () => {
@@ -329,7 +332,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     callbacks.onSweepCoinTests?.();
   });
   compActions.append(auditBtn, callGamingBtn, dismissGamingBtn);
-  compSection.append(compTitle, compActions, sweepBtn);
+  compSection.append(compTitle, compActions, auditNoteEl, sweepBtn);
 
   panel.append(bwBox, list, compSection);
 
@@ -341,6 +344,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     inspectorStatus: InspectorStatus = 'IDLE',
     canDismiss: { ok: boolean; reason?: string } = { ok: false },
     pendingCoinTests = 0,
+    latestInternalAudit: AuditReportEntry | null = null,
   ): void {
     const pausedSet = new Set(snapshot.pausedPolicies);
     bwLabel.textContent = `Bandwidth: ${snapshot.used} / ${snapshot.capacity}`;
@@ -414,6 +418,13 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
       dismissGamingBtn.dataset.tooltip = canDismiss.ok
         ? 'Release Gaming early for a Gaming Rep boost'
         : (canDismiss.reason ?? 'Cannot dismiss Gaming right now');
+    }
+
+    const escCount = latestInternalAudit?.escalatedToCoinTest ?? 0;
+    const fineEscCount = latestInternalAudit?.fineOosEscalated ?? 0;
+    auditNoteEl.hidden = escCount <= 0;
+    if (escCount > 0) {
+      auditNoteEl.textContent = `Last audit escalated ${escCount} cab(s) to Coin Test${fineEscCount > 0 ? ` (${fineEscCount} from fine-OOS)` : ''}.`;
     }
 
     const batchEnabled = snapshot.effective.batchCoinTest;

@@ -8,6 +8,7 @@ import type {
 import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { appendAuditReport } from './auditLog';
 import { findCabinetInteractionTile } from './cabinets';
+import { hasRemainingServiceBlocker, isFineOosReason } from './coinTest';
 import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -16,6 +17,7 @@ import {
   PATRON_TIER_CONFIG,
   getPatronHappiness,
   getPatronTier,
+  kickGuestFromMachine,
   offerPlayersClub,
 } from './guests';
 import {
@@ -129,7 +131,7 @@ export function applyGamingFine(
         note: `${effectiveTier.toUpperCase()} fine -$${cashFine}: ${reason}`,
       });
       if (effectiveTier === 'major') {
-        setMachineOos(state, machineId, 'GAMING_SHUTDOWN', undefined, `Major Gaming fine: ${reason}`);
+        setMachineOos(state, machineId, 'fine', undefined, `Major Gaming fine: ${reason}`);
       }
     }
   }
@@ -371,14 +373,25 @@ export function runInternalAudit(state: SimState, techId?: string): boolean {
 export function completeInternalAudit(
   state: SimState,
   tech: SlotTech,
-): { mealFixed: number; coinTestsQueued: number; sealsStaged: number } {
+): {
+  mealFixed: number;
+  coinTestsQueued: number;
+  sealsStaged: number;
+  escalatedToCoinTest: number;
+  fineOosEscalated: number;
+} {
   let mealFixed = 0;
   let coinTestsQueued = 0;
   let sealsStaged = 0;
+  let escalatedToCoinTest = 0;
+  let fineOosEscalated = 0;
   const findings: string[] = [];
   const initials = getStaffInitials(tech);
 
-  for (const m of state.machines) {
+  for (let i = 0; i < state.machines.length; i += 1) {
+    let m = state.machines[i];
+    if (m.pendingInstall || m.pendingRemoval) continue;
+
     let cabFixed = 0;
     for (const entry of m.mealLog ?? []) {
       if (entry.missedSignOff) {
@@ -399,27 +412,67 @@ export function completeInternalAudit(
       }
     }
     if (cabFixed > 0) {
-      findings.push(`Cleared ${cabFixed} MEAL flag(s) on ${m.id.toUpperCase()}`);
       appendMealEntry(m, {
         timestampSec: state.elapsedSec,
         initials,
         role: tech.role,
         authorRole: 'green_tech',
         reason: 'INTERNAL_AUDIT',
-        note: `Self-audit cleared ${cabFixed} MEAL flag(s); internal coaching logged`,
+        note: `Self-audit cleared ${cabFixed} MEAL flag(s); escalated to Coin Test`,
       });
     }
-    if (
+
+    const wasFineOos = m.state === 'OUT_OF_SERVICE' && isFineOosReason(m.oosReason);
+    const affectedByAudit = cabFixed > 0;
+
+    if (wasFineOos || affectedByAudit) {
+      if (m.patronId !== null || m.state === 'IN_USE') {
+        kickGuestFromMachine(state, m.id, 'hard_tilt');
+        m = state.machines[i];
+      }
+      const blocked = hasRemainingServiceBlocker(m);
+      const canHoldCoinTestOos =
+        !blocked && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE');
+      const nextOrigin = wasFineOos ? ('fine' as const) : ('audit' as const);
+      const nextReason = wasFineOos ? ('FINE' as const) : ('AUDIT' as const);
+
+      state.machines[i] = {
+        ...m,
+        needsCoinTest: true,
+        coinTestQueued: false,
+        coinTestOrigin: nextOrigin,
+        coinTestReason: nextReason,
+        ...(canHoldCoinTestOos
+          ? {
+              state: 'OUT_OF_SERVICE' as const,
+              oosReason: 'coin_test' as const,
+              oosDetail: wasFineOos
+                ? 'Post-fine audit — Coin Test required'
+                : 'Post-audit discrepancy — Coin Test required',
+            }
+          : {}),
+      };
+      m = state.machines[i];
+      escalatedToCoinTest += 1;
+      if (wasFineOos) fineOosEscalated += 1;
+
+      if (wasFineOos && cabFixed > 0) {
+        findings.push(`Cleared ${cabFixed} MEAL flag(s) & escalated fine-OOS ${m.id.toUpperCase()} to Coin Test`);
+      } else if (wasFineOos) {
+        findings.push(`Escalated fine-OOS ${m.id.toUpperCase()} to Coin Test`);
+      } else {
+        findings.push(`Cleared ${cabFixed} MEAL flag(s) & escalated ${m.id.toUpperCase()} to Coin Test`);
+      }
+    } else if (
       m.needsCoinTest &&
       !m.coinTestQueued &&
-      !m.pendingInstall &&
-      !m.pendingRemoval &&
       (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
     ) {
       m.coinTestQueued = true;
       coinTestsQueued += 1;
       findings.push(`Queued Coin Test on ${m.id.toUpperCase()}`);
     }
+
     if (m.state === 'AWAITING_INSPECTOR' && state.inspector.status !== 'ON_SITE') {
       if (setMachineOos(state, m.id, 'AWAITING_BOARD', tech, 'Staged by internal audit for Gaming seal visit')) {
         sealsStaged += 1;
@@ -431,18 +484,20 @@ export function completeInternalAudit(
   tech.stamina = Math.max(0, tech.stamina - AUDIT_TUNING.staminaCost);
   adjustGamingMood(state, AUDIT_TUNING.cleanAuditMoodBonus, 'Clean internal audit buffer');
   const summary =
-    mealFixed === 0 && coinTestsQueued === 0 && sealsStaged === 0
+    mealFixed === 0 && coinTestsQueued === 0 && sealsStaged === 0 && escalatedToCoinTest === 0
       ? 'Clean internal pass — no compliance issues found.'
-      : `Fixed ${mealFixed} MEAL, queued ${coinTestsQueued} coin test(s), staged ${sealsStaged} seal job(s)`;
+      : `Fixed ${mealFixed} MEAL, escalated ${escalatedToCoinTest} to Coin Test${fineOosEscalated > 0 ? ` (${fineOosEscalated} fine-OOS)` : ''}, queued ${coinTestsQueued}, staged ${sealsStaged} seal job(s)`;
   appendAuditReport(state, {
     kind: 'internal',
     auditorName: getStaffFullName(tech),
     auditorInitials: initials,
-    passed: mealFixed === 0 && coinTestsQueued === 0,
+    passed: mealFixed === 0 && coinTestsQueued === 0 && escalatedToCoinTest === 0,
     mealFlagsFixed: mealFixed,
     coinTestsQueued,
     sealsStaged,
-    violationsFound: mealFixed + coinTestsQueued,
+    escalatedToCoinTest,
+    fineOosEscalated,
+    violationsFound: mealFixed + coinTestsQueued + fineOosEscalated,
     finesTotal: 0,
     gamingRepDelta: AUDIT_TUNING.cleanAuditMoodBonus,
     summary,
@@ -450,8 +505,14 @@ export function completeInternalAudit(
       findings.length > 0 ? findings : ['All cabinets passed internal compliance checks cleanly.'],
   });
   appendTechLog(state, tech, 'AUDIT DONE', summary, 'ok');
-  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'AUDIT CLEAN!', 'repair');
-  return { mealFixed, coinTestsQueued, sealsStaged };
+  emitFloorEvent(
+    state,
+    tech.pos.x,
+    tech.pos.y,
+    escalatedToCoinTest > 0 ? `AUDIT: ${escalatedToCoinTest} COIN TEST` : 'AUDIT CLEAN!',
+    escalatedToCoinTest > 0 ? 'warn' : 'repair',
+  );
+  return { mealFixed, coinTestsQueued, sealsStaged, escalatedToCoinTest, fineOosEscalated };
 }
 
 export function claimNextConvertPlayerJob(tech: SlotTech, state: SimState): boolean {

@@ -15,6 +15,8 @@ export interface AppendAuditReportInput {
   readonly mealFlagsFixed: number;
   readonly coinTestsQueued: number;
   readonly sealsStaged: number;
+  readonly escalatedToCoinTest?: number;
+  readonly fineOosEscalated?: number;
   readonly violationsFound: number;
   readonly finesTotal: number;
   readonly gamingRepDelta: number;
@@ -48,6 +50,8 @@ export function appendAuditReport(
     mealFlagsFixed: input.mealFlagsFixed,
     coinTestsQueued: input.coinTestsQueued,
     sealsStaged: input.sealsStaged,
+    ...(input.escalatedToCoinTest !== undefined ? { escalatedToCoinTest: input.escalatedToCoinTest } : {}),
+    ...(input.fineOosEscalated !== undefined ? { fineOosEscalated: input.fineOosEscalated } : {}),
     violationsFound: input.violationsFound,
     finesTotal: Math.round(input.finesTotal),
     gamingRepDelta: Math.round(input.gamingRepDelta),

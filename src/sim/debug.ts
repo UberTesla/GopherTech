@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
+import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, CoinTestDebugOutcome, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
 import {
   spawnDeepDiagnosticCase,
   triggerPendingRepeatCallNow,
@@ -31,7 +31,7 @@ import { getSymptomEntry } from './symptomMatrix';
 import { fireStaff, reinstateStaff, suspendStaff } from './hrCompliance';
 import type { FireStaffResult } from './hrCompliance';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
-import { autoClearOosForPart, releaseTechAssignments } from './overrides';
+import { autoClearOosForPart, releaseTechAssignments, setMachineOos } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
 import { applyGamingFine, runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
@@ -71,6 +71,7 @@ export interface DebugSnapshot {
   readonly activeOrderCount: number;
   readonly activeDiagSessionCount: number;
   readonly inspectorStatus: InspectorStatus;
+  readonly coinTestOutcome: CoinTestDebugOutcome;
   readonly machineIds: readonly string[];
   readonly stateCounts: {
     readonly inUse: number;
@@ -306,6 +307,7 @@ export function getDebugSnapshot(state: SimState): DebugSnapshot {
     activeOrderCount: state.partOrders.length,
     activeDiagSessionCount,
     inspectorStatus: state.inspector.status,
+    coinTestOutcome: state.debugCoinTestOutcome ?? 'normal',
     machineIds: state.machines.map((m) => m.id).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
     stateCounts: { inUse, idle, faulted, working, oos },
   };
@@ -379,6 +381,8 @@ export function debugToggleCoinTest(
     needsCoinTest: nextFlag,
     coinTestQueued: false,
     coinTestReason: nextFlag ? 'SECURE_SETTING' : undefined,
+    coinTestOrigin: nextFlag ? 'config' : undefined,
+    ...(nextFlag ? {} : { coinTestFailures: 0, requiresSeniorCoinTest: false }),
   };
   return { id: m.id, needsCoinTest: nextFlag };
 }
@@ -551,6 +555,7 @@ export function debugFlagMultipleCoinTests(state: SimState, count = 3): number {
       needsCoinTest: true,
       coinTestQueued: false,
       coinTestReason: 'SECURE_SETTING',
+      coinTestOrigin: 'config',
     };
     flagged += 1;
   }
@@ -863,6 +868,27 @@ export function debugToggleRevealHiddenCause(state: SimState): boolean {
   const next = !state.debugRevealHiddenCause;
   state.debugRevealHiddenCause = next;
   return next;
+}
+
+export function debugMarkOosFine(
+  state: SimState,
+  machineId?: string,
+): string | null {
+  const target =
+    machineId !== undefined
+      ? state.machines.find((m) => m.id === machineId && !m.pendingInstall && !m.pendingRemoval)
+      : state.machines.find((m) => !m.pendingInstall && !m.pendingRemoval);
+  if (!target) return null;
+  const ok = setMachineOos(state, target.id, 'fine', undefined, 'Debug Gaming fine hold');
+  return ok ? target.id : null;
+}
+
+export function debugSetCoinTestOutcome(
+  state: SimState,
+  mode: CoinTestDebugOutcome,
+): CoinTestDebugOutcome {
+  state.debugCoinTestOutcome = mode;
+  return mode;
 }
 
 export function debugSpawnArtShowcase(state: SimState): { placed: number; message: string } {

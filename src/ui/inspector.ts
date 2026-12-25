@@ -19,7 +19,7 @@ import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
@@ -122,6 +122,17 @@ const COIN_TEST_REASON_LABELS: Readonly<Record<CoinTestReason, string>> = {
   INSTALL: 'New Install',
   MOVE: 'Cabinet Move',
   CONVERSION: 'Conversion',
+  AUDIT: 'Post-Audit',
+  FINE: 'Post-Fine',
+  MANUAL: 'Manual',
+};
+
+const COIN_TEST_ORIGIN_LABELS: Readonly<Record<CoinTestOrigin, string>> = {
+  audit: 'Post-Audit',
+  fine: 'Post-Fine',
+  config: 'Config',
+  repair: 'Repair',
+  manual: 'Manual',
 };
 
 const FAULT_VISIBLE_STATES: readonly MachineState[] = [
@@ -359,7 +370,16 @@ export function createCabinetInspector(
   // Coin-test compliance gate panel
   const coinTestBox = createEl('div', 'hud-inspector-cointest');
   coinTestBox.hidden = true;
+  const coinTestBadges = createEl('div', 'hud-cointest-badges');
+  const coinTestOriginBadge = createEl('span', 'hud-cointest-badge', '');
+  const coinTestFailBadge = createEl('span', 'hud-cointest-badge hud-cointest-badge-fail', '');
+  coinTestFailBadge.hidden = true;
+  const coinTestSeniorBadge = createEl('span', 'hud-cointest-badge hud-cointest-badge-senior', 'Tech II / Lead Required');
+  coinTestSeniorBadge.hidden = true;
+  coinTestBadges.append(coinTestOriginBadge, coinTestFailBadge, coinTestSeniorBadge);
   const coinTestNote = createEl('p', 'hud-cointest-note', '');
+  const coinTestFailReason = createEl('p', 'hud-cointest-fail-reason', '');
+  coinTestFailReason.hidden = true;
   const coinTestActions = createEl('div', 'hud-cointest-actions');
   const coinTestBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-btn', `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`);
   const forceOpenBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-force', `Force Open (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`);
@@ -375,7 +395,7 @@ export function createCabinetInspector(
     if (currentMachineId) callbacks.onForceReopen?.(currentMachineId);
   });
   coinTestActions.append(coinTestBtn, forceOpenBtn);
-  coinTestBox.append(coinTestNote, coinTestActions);
+  coinTestBox.append(coinTestBadges, coinTestNote, coinTestFailReason, coinTestActions);
 
   // Gaming inspector compliance panel (shown only when AWAITING_INSPECTOR)
   const complianceBox = createEl('div', 'hud-inspector-compliance');
@@ -776,6 +796,36 @@ export function createCabinetInspector(
       if (strictBlocked) forceOpenBtn.dataset.tooltip = 'Blocked by Strict Coin Test policy';
       else forceOpenBtn.dataset.tooltip = 'Reopen immediately without coin test (triggers Gaming fine & rep penalty)';
       const reasonLabel = machine.coinTestReason ? COIN_TEST_REASON_LABELS[machine.coinTestReason] : 'Compliance';
+      const derivedOrigin: CoinTestOrigin =
+        machine.coinTestOrigin ??
+        (machine.coinTestReason === 'AUDIT'
+          ? 'audit'
+          : machine.coinTestReason === 'FINE'
+            ? 'fine'
+            : machine.coinTestReason === 'SECURE_SETTING' || machine.coinTestReason === 'CONVERSION'
+              ? 'config'
+              : machine.coinTestReason === 'RAM_CLEAR' || machine.coinTestReason === 'CPU_SWAP'
+                ? 'repair'
+                : 'manual');
+      coinTestOriginBadge.textContent = COIN_TEST_ORIGIN_LABELS[derivedOrigin];
+      coinTestOriginBadge.dataset.origin = derivedOrigin;
+
+      const failCount = machine.coinTestFailures ?? 0;
+      coinTestFailBadge.hidden = failCount <= 0;
+      if (failCount > 0) {
+        coinTestFailBadge.textContent = `Failed: ${failCount}`;
+        coinTestFailBadge.dataset.tooltip = machine.lastCoinTest?.reason ?? 'Human-error coin test failure';
+      }
+      const needsSenior = Boolean(machine.requiresSeniorCoinTest);
+      coinTestSeniorBadge.hidden = !needsSenior;
+      coinTestSeniorBadge.dataset.tooltip = 'After repeated failures, a Tech II or Lead Tech must clear the retry';
+
+      const lastReason = machine.lastCoinTest?.passed === false ? machine.lastCoinTest.reason : undefined;
+      coinTestFailReason.hidden = !(failCount > 0 && lastReason);
+      if (failCount > 0 && lastReason) {
+        coinTestFailReason.textContent = `Last failure: ${lastReason}`;
+      }
+
       const sealSuffix = machine.denomGamingSealRequired ? ' · Gaming seal check pending' : '';
       if (machine.coinTestQueued) {
         const active = machine.assignedTechId !== null;

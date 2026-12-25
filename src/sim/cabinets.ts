@@ -317,6 +317,7 @@ export function setCabinetParHold(
     needsCoinTest: true,
     coinTestQueued: false,
     coinTestReason: 'SECURE_SETTING',
+    coinTestOrigin: 'config',
     mealLog: [...(latest.mealLog ?? [])],
   };
   appendMealEntry(updated, {
@@ -380,6 +381,7 @@ export function setMachineDenom(
     needsCoinTest: true,
     coinTestQueued: false,
     coinTestReason: 'CONVERSION',
+    coinTestOrigin: 'config',
     ...(crossedHighLimit ? { denomGamingSealRequired: true } : {}),
     mealLog: [...(latest.mealLog ?? [])],
   };

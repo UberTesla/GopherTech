@@ -167,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.4';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.41.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -296,7 +296,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     debugDrawer.body.append(debugPanel.element);
   }
 
-  const auditReportModal = createAuditReportModal();
+  const auditReportModal = createAuditReportModal({
+    onSweepCoinTests: () => {
+      const queued = callbacks.onSweepCoinTests?.() ?? 0;
+      announce(
+        queued > 0
+          ? `Queued coin test sweep on ${queued} cabinet(s)`
+          : 'No eligible cabinets queued for coin test sweep',
+      );
+    },
+  });
 
   const controlStrip = createControlStrip({
     onSetSpeed: callbacks.onSetSpeed,
@@ -1049,12 +1058,24 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     auditLogView.update(auditEntries);
     auditsTabBtn.textContent = `Audits (${auditEntries.length})`;
     const latestAudit = auditEntries.length > 0 ? auditEntries[auditEntries.length - 1] : null;
+    const latestInternalAudit =
+      [...auditEntries].reverse().find((e) => e.kind === 'internal') ?? null;
+    const sweepContext = {
+      batchEnabled: Boolean(policies?.effective.batchCoinTest),
+      pendingCoinTests: snapshot.pendingCoinTests,
+    };
     if (!auditInitialized) {
       auditInitialized = true;
       lastSeenAuditId = latestAudit?.id ?? null;
     } else if (latestAudit && latestAudit.id !== lastSeenAuditId) {
       lastSeenAuditId = latestAudit.id;
-      auditReportModal.open(latestAudit);
+      if (latestAudit.kind === 'internal' && (latestAudit.escalatedToCoinTest ?? 0) > 0) {
+        const finePart = (latestAudit.fineOosEscalated ?? 0) > 0
+          ? ` (${latestAudit.fineOosEscalated} from fine-OOS)`
+          : '';
+        announce(`Internal audit escalated ${latestAudit.escalatedToCoinTest} cab(s) to Coin Test${finePart}`);
+      }
+      auditReportModal.open(latestAudit, sweepContext);
     }
     if (rooms) {
       roomsPanel.update(rooms, snapshot.cash);
@@ -1070,6 +1091,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         snapshot.inspectorStatus,
         canDismissGaming,
         snapshot.pendingCoinTests,
+        latestInternalAudit,
       );
     }
 

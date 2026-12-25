@@ -353,6 +353,7 @@ export function runDiagnosticAction(
   if (action.triggersCoinTest) {
     nextMachine.needsCoinTest = true;
     nextMachine.coinTestReason = 'RAM_CLEAR';
+    nextMachine.coinTestOrigin = 'repair';
   }
 
   if (severity === 'low') {
@@ -621,6 +622,7 @@ export function completeDiagnosticRepair(
   if (fault.id === 'RAM_CLEAR_TILT' || rcDef?.triggersCoinTest) {
     rebooting.needsCoinTest = true;
     rebooting.coinTestReason = 'RAM_CLEAR';
+    rebooting.coinTestOrigin = 'repair';
   }
   rebooting.diagnosticSession = undefined;
   rebooting.symptomId = undefined;

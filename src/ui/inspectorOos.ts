@@ -23,9 +23,15 @@ export interface InspectorOosController {
 const OOS_LABELS: Readonly<Record<OosReason, string>> = {
   NO_PARTS: 'OOS — NO PARTS',
   AWAITING_BOARD: 'OOS — AWAITING GAMING',
-  GAMING_SHUTDOWN: 'OOS — GAMING SHUTDOWN',
+  GAMING_SHUTDOWN: 'OOS — FINE',
   MANUAL: 'OOS — MANUAL',
   DONOR: 'OOS — DONOR',
+  fault: 'OOS — FAULT',
+  gaming: 'OOS — GAMING',
+  fine: 'OOS — FINE',
+  audit: 'OOS — AUDIT',
+  coin_test: 'OOS — COIN TEST',
+  manual: 'OOS — MANUAL',
 };
 
 const ROLE_SHORT: Readonly<Record<StaffRole, string>> = {

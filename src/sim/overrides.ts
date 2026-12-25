@@ -11,8 +11,11 @@ import { TECH_TUNING, roundPos } from './techHelpers';
 
 function getOosEventText(reason: OosReason): string {
   if (reason === 'NO_PARTS') return 'OOS — NO PARTS';
-  if (reason === 'AWAITING_BOARD') return 'OOS — GAMING';
-  if (reason === 'GAMING_SHUTDOWN') return 'OOS — GAMING SHUTDOWN';
+  if (reason === 'AWAITING_BOARD' || reason === 'gaming') return 'OOS — GAMING';
+  if (reason === 'fine' || reason === 'GAMING_SHUTDOWN') return 'OOS — FINE';
+  if (reason === 'coin_test') return 'OOS — COIN TEST';
+  if (reason === 'audit') return 'OOS — AUDIT';
+  if (reason === 'fault') return 'OOS — FAULT';
   if (reason === 'DONOR') return 'OOS — DONOR';
   return 'TAGGED OOS';
 }
@@ -135,7 +138,7 @@ export function setMachineOos(
     frustrationSec: 0,
     faultRollElapsedSec: 0,
   };
-  const isGamingShutdown = reason === 'GAMING_SHUTDOWN' && !actor;
+  const isGamingShutdown = (reason === 'fine' || reason === 'GAMING_SHUTDOWN') && !actor;
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
     initials: isGamingShutdown ? 'GB' : actor ? getStaffInitials(actor) : 'PL',
@@ -146,9 +149,17 @@ export function setMachineOos(
     note: detail ? `${reason}: ${detail}` : reason,
   });
   state.machines[idx] = updated;
+  const isGamingCategory =
+    reason === 'fine' ||
+    reason === 'GAMING_SHUTDOWN' ||
+    reason === 'AWAITING_BOARD' ||
+    reason === 'gaming' ||
+    reason === 'audit' ||
+    reason === 'coin_test';
+  const isFineTone = reason === 'fine' || reason === 'GAMING_SHUTDOWN';
   appendFloorLog(state, {
-    category: reason === 'GAMING_SHUTDOWN' || reason === 'AWAITING_BOARD' ? 'gaming' : 'cabinet',
-    tone: reason === 'GAMING_SHUTDOWN' ? 'error' : 'warn',
+    category: isGamingCategory ? 'gaming' : 'cabinet',
+    tone: isFineTone ? 'error' : 'warn',
     action: 'OOS',
     detail: `${machineId.toUpperCase()} — ${reason}${detail ? `: ${detail}` : ''}`,
     machineId,
@@ -158,7 +169,7 @@ export function setMachineOos(
     updated.pos.x,
     updated.pos.y,
     getOosEventText(reason),
-    reason === 'GAMING_SHUTDOWN' ? 'error' : 'warn',
+    isFineTone ? 'error' : 'warn',
   );
   return true;
 }

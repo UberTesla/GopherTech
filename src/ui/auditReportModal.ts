@@ -2,9 +2,18 @@ import './auditReport.css';
 import { SHIFT_LABELS } from '../sim/shiftConfig';
 import type { AuditReportEntry } from '../sim/types';
 
+export interface AuditReportModalCallbacks {
+  onSweepCoinTests?: () => void;
+}
+
+export interface AuditSweepContext {
+  readonly batchEnabled: boolean;
+  readonly pendingCoinTests: number;
+}
+
 export interface AuditReportModalController {
   readonly element: HTMLDialogElement;
-  open: (report: AuditReportEntry) => void;
+  open: (report: AuditReportEntry, sweepContext?: AuditSweepContext) => void;
   close: () => void;
 }
 
@@ -25,7 +34,9 @@ function getAuditTitle(report: AuditReportEntry): string {
   return 'Gaming Audit Report';
 }
 
-export function createAuditReportModal(): AuditReportModalController {
+export function createAuditReportModal(
+  callbacks: AuditReportModalCallbacks = {},
+): AuditReportModalController {
   const dialog = document.createElement('dialog');
   dialog.className = 'hud-audit-modal';
   dialog.setAttribute('closedby', 'any');
@@ -77,14 +88,21 @@ export function createAuditReportModal(): AuditReportModalController {
   body.append(metaEl, metricsGrid, summaryEl, findingsWrap);
 
   const foot = createEl('div', 'hud-audit-foot');
+  const sweepBtn = createEl('button', 'hud-btn hud-policy-audit-btn', 'Sweep Coin Tests');
+  sweepBtn.type = 'button';
+  sweepBtn.hidden = true;
+  sweepBtn.addEventListener('click', () => {
+    callbacks.onSweepCoinTests?.();
+    if (dialog.open) dialog.close();
+  });
   const closeBtn = createEl('button', 'hud-btn', 'Close');
   closeBtn.type = 'button';
   closeBtn.addEventListener('click', () => dialog.close());
-  foot.append(closeBtn);
+  foot.append(sweepBtn, closeBtn);
 
   dialog.append(head, body, foot);
 
-  function open(report: AuditReportEntry): void {
+  function open(report: AuditReportEntry, sweepContext?: AuditSweepContext): void {
     titleEl.textContent = getAuditTitle(report);
     statusEl.dataset.pass = String(report.passed);
     statusEl.textContent = report.passed ? 'PASS' : 'ISSUES FOUND';
@@ -92,11 +110,15 @@ export function createAuditReportModal(): AuditReportModalController {
     summaryEl.textContent = report.summary;
 
     const repSign = report.gamingRepDelta > 0 ? '+' : '';
+    const esc = report.escalatedToCoinTest ?? 0;
+    const fineEsc = report.fineOosEscalated ?? 0;
     const stats: readonly [string, string][] =
       report.kind === 'internal'
         ? [
             ['MEAL Fixed', String(report.mealFlagsFixed)],
-            ['Coin Tests', String(report.coinTestsQueued)],
+            esc > 0
+              ? ['Escalated', `${esc}${fineEsc > 0 ? ` (${fineEsc} fine)` : ''}`]
+              : ['Coin Tests', String(report.coinTestsQueued)],
             ['Seals Staged', String(report.sealsStaged)],
             ['G-Rep', `${repSign}${report.gamingRepDelta}`],
           ]
@@ -109,6 +131,15 @@ export function createAuditReportModal(): AuditReportModalController {
     for (let i = 0; i < 4; i += 1) {
       metricCells[i].lbl.textContent = stats[i][0];
       metricCells[i].val.textContent = stats[i][1];
+    }
+
+    const canSweep =
+      report.kind === 'internal' &&
+      Boolean(sweepContext?.batchEnabled) &&
+      (sweepContext?.pendingCoinTests ?? 0) > 0;
+    sweepBtn.hidden = !canSweep;
+    if (canSweep) {
+      sweepBtn.textContent = `Sweep Coin Tests (${sweepContext!.pendingCoinTests})`;
     }
 
     const items = report.findings.map((line) => createEl('li', undefined, line));

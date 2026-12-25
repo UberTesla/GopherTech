@@ -136,11 +136,21 @@ export type {
   StaffStatusFilter,
 } from './staffFilter';
 export {
+  COIN_TEST_TUNING,
+  completeCoinTest,
+  computeCoinTestFailureChance,
+  hasRemainingServiceBlocker,
+  isFineOosReason,
+  isSeniorCoinTestTech,
+  mapCoinTestReasonToOrigin,
+  resolveCoinTest,
+} from './coinTest';
+export type { CoinTestResolutionResult } from './coinTest';
+export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   TERMINATION_DISPUTE_TUNING,
   clearDisciplineStep,
-  completeCoinTest,
   fireStaff,
   forceReopenWithoutCoinTest,
   getMealInitialsForTech,
@@ -315,10 +325,12 @@ export {
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
+  debugMarkOosFine,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSeedMetricsHistory,
+  debugSetCoinTestOutcome,
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,

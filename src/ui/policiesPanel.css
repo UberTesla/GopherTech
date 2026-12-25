@@ -181,6 +181,16 @@
   cursor: not-allowed;
 }
 
+.hud-policy-audit-note {
+  margin: 0;
+  padding: 4px 7px;
+  border-left: 2px solid var(--hud-warn);
+  background: rgba(120, 53, 15, 0.28);
+  color: #fde68a;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
 .hud-gaming-mood-inline,
 .hud-gaming-mood-chip {
   display: inline-flex;

@@ -200,6 +200,8 @@ export function createOpsChartsView(): OpsChartsViewController {
   const clubVal = mkKpi('Club Conv.', 'Players Club enrollment rate (sign-ups ÷ pitches)');
   const compVal = mkKpi('Comp Leak', 'Comp spend as a percentage of total coin-in');
   const breakVal = mkKpi('Breakage', 'Tuition-tax part breakage rate across repairs');
+  const coinTestPassVal = mkKpi('Coin Test Pass', 'Coin test pass rate (passed ÷ total attempts)');
+  const coinTestCell = coinTestPassVal.parentElement as HTMLDivElement;
 
   // Empty state
   const emptyEl = createEl(
@@ -251,6 +253,16 @@ export function createOpsChartsView(): OpsChartsViewController {
     compVal.textContent = `${kpis.compLeakagePct.toFixed(2)}%`;
     breakVal.textContent = `${kpis.breakageRatePct.toFixed(1)}%`;
     breakVal.dataset.tone = kpis.breakageRatePct >= 15 ? 'neg' : kpis.breakageRatePct > 0 ? 'warn' : '';
+    if (kpis.coinTestPassRatePct === null) {
+      coinTestPassVal.textContent = '—';
+      coinTestPassVal.dataset.tone = '';
+      coinTestCell.dataset.tooltip = 'No coin tests completed yet (0 passed / 0 failed)';
+    } else {
+      coinTestPassVal.textContent = `${kpis.coinTestPassRatePct.toFixed(1)}%`;
+      coinTestPassVal.dataset.tone =
+        kpis.coinTestPassRatePct < 75 ? 'neg' : kpis.coinTestPassRatePct < 90 ? 'warn' : 'pos';
+      coinTestCell.dataset.tooltip = `${kpis.coinTestPassed} passed / ${kpis.coinTestFailed} failed`;
+    }
 
     const last = history.length > 0 ? history[history.length - 1] : null;
     const sig = last

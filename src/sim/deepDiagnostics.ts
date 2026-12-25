@@ -455,6 +455,7 @@ export function runDeepDiagnosticAction(
       if (rc?.triggersCoinTest) {
         machine.needsCoinTest = true;
         machine.coinTestReason = 'RAM_CLEAR';
+        machine.coinTestOrigin = 'repair';
       }
       advanceStageForCase(dc, 'verify');
       return { ok: true, status: 'repaired', message: res.clueText, diagnosticCase: dc };
@@ -585,6 +586,7 @@ export function completeDeepDiagnosticCase(
   if (rc?.triggersCoinTest) {
     rebooting.needsCoinTest = true;
     rebooting.coinTestReason = 'RAM_CLEAR';
+    rebooting.coinTestOrigin = 'repair';
   }
   rebooting.diagnosticCase = undefined;
   rebooting.pendingRepeatCall = needsRepeat

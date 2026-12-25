@@ -490,6 +490,7 @@ export function swapPartFromDonor(
   if (!isConsumablePart(fault.requiredPart)) {
     updatedTarget.needsCoinTest = true;
     updatedTarget.coinTestReason = 'CPU_SWAP';
+    updatedTarget.coinTestOrigin = 'repair';
   }
   appendMealEntry(updatedTarget, {
     timestampSec: state.elapsedSec, initials: getStaffInitials(tech),

@@ -180,7 +180,7 @@ describe('Out-of-Service state and staff action overrides', () => {
     applyGamingFine(state, 'major', 'Repeat audit miss', 'cab-1');
     const shut = state.machines.find((m) => m.id === 'cab-1')!;
     expect(shut.state).toBe('OUT_OF_SERVICE');
-    expect(shut.oosReason).toBe('GAMING_SHUTDOWN');
+    expect(shut.oosReason).toBe('fine');
     expect(shut.oosDetail).toContain('Repeat audit miss');
     expect(shut.mealLog.some((e) => e.reason === 'TAG_OOS' && e.initials === 'GB' && e.authorRole === 'inspector')).toBe(true);
 
@@ -212,7 +212,7 @@ describe('Out-of-Service state and staff action overrides', () => {
       note: 'MANUAL',
     });
     const migrated = ensureMachineMealAndMetrics(legacy);
-    expect(migrated.oosReason).toBe('GAMING_SHUTDOWN');
+    expect(migrated.oosReason).toBe('fine');
     expect(migrated.oosDetail).toBe('MAJOR fine -$5000: Legacy shutdown');
   });
 });

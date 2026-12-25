@@ -235,11 +235,51 @@
   background: rgba(12, 74, 110, 0.45);
 }
 
+.hud-cointest-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hud-cointest-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid #38bdf8;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.25);
+  color: #bae6fd;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.hud-cointest-badge[data-origin='fine'],
+.hud-cointest-badge-fail {
+  border-color: var(--hud-danger);
+  background: rgba(127, 29, 29, 0.55);
+  color: #fecaca;
+}
+
+.hud-cointest-badge[data-origin='audit'],
+.hud-cointest-badge-senior {
+  border-color: var(--hud-warn);
+  background: rgba(120, 53, 15, 0.55);
+  color: #fde68a;
+}
+
 .hud-cointest-note {
   margin: 0;
   font-size: 0.74rem;
   font-weight: 700;
   color: #e0f2fe;
+}
+
+.hud-cointest-fail-reason {
+  margin: 0;
+  font-size: 0.68rem;
+  color: #fecaca;
 }
 
 .hud-cointest-actions {

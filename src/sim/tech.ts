@@ -15,9 +15,9 @@ import {
   getRepairMealReason,
   shouldFlagMissedSignOff,
 } from './meal';
+import { completeCoinTest } from './coinTest';
 import {
   HR_COMPLIANCE_TUNING,
-  completeCoinTest,
   getMealInitialsForTech,
   getPairedMentor,
   issueDiscipline,
@@ -78,10 +78,20 @@ export {
 } from './progression';
 export type { PromotionEligibility } from './progression';
 export {
+  COIN_TEST_TUNING,
+  completeCoinTest,
+  computeCoinTestFailureChance,
+  hasRemainingServiceBlocker,
+  isFineOosReason,
+  isSeniorCoinTestTech,
+  mapCoinTestReasonToOrigin,
+  resolveCoinTest,
+} from './coinTest';
+export type { CoinTestResolutionResult } from './coinTest';
+export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   clearDisciplineStep,
-  completeCoinTest,
   forceReopenWithoutCoinTest,
   issueDiscipline,
   pairTechs,
@@ -696,7 +706,7 @@ export function tickTech(
           completeMachineRemoval(state, job.machineId);
           appendTechLog(state, tech, 'REMOVED', `Removed ${job.machineId.toUpperCase()} to storage`, 'info', job.machineId);
         } else if (job.kind === 'hand_pay') completeHandPay(state, job.machineId, tech);
-        else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech);
+        else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech, rng);
         else {
           restoreDonorMachine(state, job.machineId);
           appendTechLog(state, tech, 'RESTORED', `Restored donor ${job.machineId.toUpperCase()}`, 'ok', job.machineId);
@@ -803,11 +813,13 @@ export function tickTech(
       if (fault.id === 'RAM_CLEAR_TILT') {
         rebootMachine.needsCoinTest = true;
         rebootMachine.coinTestReason = 'RAM_CLEAR';
+        rebootMachine.coinTestOrigin = 'repair';
       } else if (!rebootMachine.needsCoinTest) {
         const flickerCoinChance = getPowerFlickerCoinTestChance(state);
         if (flickerCoinChance > 0 && rng() < flickerCoinChance) {
           rebootMachine.needsCoinTest = true;
           rebootMachine.coinTestReason = 'SECURE_SETTING';
+          rebootMachine.coinTestOrigin = 'repair';
         }
       }
       state.machines[ctx.machineIndex] = rebootMachine;

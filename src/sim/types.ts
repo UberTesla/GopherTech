@@ -41,7 +41,18 @@ export type CabinetType = 'reel' | 'video' | 'poker';
 
 export type DenomValue = 0.01 | 0.02 | 0.05 | 0.25 | 1 | 5 | 25;
 
-export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR' | 'GAMING_SHUTDOWN';
+export type OosReason =
+  | 'NO_PARTS'
+  | 'AWAITING_BOARD'
+  | 'MANUAL'
+  | 'DONOR'
+  | 'GAMING_SHUTDOWN'
+  | 'fault'
+  | 'gaming'
+  | 'fine'
+  | 'audit'
+  | 'coin_test'
+  | 'manual';
 
 export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR' | 'MOVE_TO_TILE';
 
@@ -106,7 +117,29 @@ export type CoinTestReason =
   | 'SECURE_SETTING'
   | 'INSTALL'
   | 'MOVE'
-  | 'CONVERSION';
+  | 'CONVERSION'
+  | 'AUDIT'
+  | 'FINE'
+  | 'MANUAL';
+
+export type CoinTestOrigin = 'audit' | 'fine' | 'config' | 'repair' | 'manual';
+
+export interface LastCoinTestRecord {
+  readonly passed: boolean;
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly byTechId: string;
+  readonly initials: string;
+  readonly reason?: string;
+}
+
+export interface CoinTestStats {
+  passed: number;
+  failed: number;
+}
+
+export type CoinTestDebugOutcome = 'normal' | 'force_pass' | 'force_fail';
 
 export type FaultSeverity = 1 | 2 | 3;
 
@@ -299,6 +332,10 @@ export interface Machine {
   needsCoinTest?: boolean;
   coinTestQueued?: boolean;
   coinTestReason?: CoinTestReason;
+  coinTestOrigin?: CoinTestOrigin;
+  coinTestFailures?: number;
+  requiresSeniorCoinTest?: boolean;
+  lastCoinTest?: LastCoinTestRecord;
   facing?: CabinetFacing;
   modelId?: CabinetModelId;
   cabinetType?: CabinetType;
@@ -392,6 +429,8 @@ export interface AuditReportEntry {
   readonly mealFlagsFixed: number;
   readonly coinTestsQueued: number;
   readonly sealsStaged: number;
+  readonly escalatedToCoinTest?: number;
+  readonly fineOosEscalated?: number;
   readonly violationsFound: number;
   readonly finesTotal: number;
   readonly gamingRepDelta: number;
@@ -549,6 +588,7 @@ export interface SlotTech {
   refurbPart?: PartType | null;
   override?: TechOverride;
   serviceCallsCompleted?: number;
+  coinTestsCompleted?: number;
   partBreakCount?: number;
   promotedFromWithin?: boolean;
   pairedWithTechId?: string;
@@ -685,6 +725,8 @@ export interface SimState {
   activityLog?: ActivityLogEntry[];
   disciplineLog?: DisciplineEntry[];
   auditLog?: AuditReportEntry[];
+  coinTestStats?: CoinTestStats;
+  debugCoinTestOutcome?: CoinTestDebugOutcome;
   activeEvent?: ActiveFloorEvent;
   activeEvents?: ActiveFloorEvent[];
   lastEventDay?: number;

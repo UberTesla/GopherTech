@@ -352,8 +352,17 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   const updated = {
     ...machine,
     coinTestQueued: true,
-    oosReason: undefined,
-    oosDetail: undefined,
+    coinTestOrigin:
+      machine.coinTestOrigin ??
+      (machine.coinTestReason === 'AUDIT'
+        ? ('audit' as const)
+        : machine.coinTestReason === 'FINE'
+          ? ('fine' as const)
+          : machine.coinTestReason === 'SECURE_SETTING' || machine.coinTestReason === 'CONVERSION'
+            ? ('config' as const)
+            : machine.coinTestReason === 'RAM_CLEAR' || machine.coinTestReason === 'CPU_SWAP'
+              ? ('repair' as const)
+              : ('manual' as const)),
   };
   state.machines[idx] = updated;
 
@@ -363,7 +372,10 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
         t.id === techId &&
         isTechOnDuty(state, t) &&
         t.role !== 'attendant' &&
-        !isSupportRole(t.role),
+        !isSupportRole(t.role) &&
+        (!updated.requiresSeniorCoinTest ||
+          t.role === 'lead_tech' ||
+          (t.role === 'green_tech' && getTechTier(t) === 'II')),
     );
     if (tech) {
       const techTile = roundPos(tech.pos);
@@ -391,50 +403,6 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   }
 
   emitFloorEvent(state, updated.pos.x, updated.pos.y, 'COIN TEST QUEUED', 'warn');
-  return true;
-}
-
-export function completeCoinTest(state: SimState, machineId: string, tech: SlotTech): boolean {
-  const idx = state.machines.findIndex((m) => m.id === machineId && m.needsCoinTest === true);
-  if (idx === -1) return false;
-  const machine = state.machines[idx];
-
-  const nextMachine = {
-    ...machine,
-    needsCoinTest: false,
-    coinTestQueued: false,
-    coinTestReason: undefined,
-    parChangeNote: undefined,
-    oosReason: undefined,
-    oosDetail: undefined,
-    assignedTechId: null,
-    state:
-      machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE' || machine.state === 'REBOOTING'
-        ? ('IDLE' as const)
-        : machine.state,
-    mealLog: [...(machine.mealLog ?? [])],
-  };
-
-  const mealNote = machine.parChangeNote
-    ? `${machine.parChangeNote} / COIN TEST OK`
-    : `COIN TEST OK (${machine.coinTestReason ?? 'COMPLIANCE'})`;
-  appendMealEntry(nextMachine, {
-    timestampSec: state.elapsedSec,
-    initials: getMealInitialsForTech(state, tech),
-    role: tech.role === 'attendant' ? 'green_tech' : tech.role,
-    authorRole: 'green_tech',
-    reason: 'COIN_TEST_OK',
-    note: mealNote,
-  });
-
-  if (getPairedMentor(state, tech) && (tech.shadowRequiredRemaining ?? 0) > 0) {
-    tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - 1);
-  }
-  tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
-
-  state.machines[idx] = nextMachine;
-  appendTechLog(state, tech, 'COIN TEST OK', `${nextMachine.id.toUpperCase()} — ${mealNote}`, 'ok', nextMachine.id);
-  emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
   return true;
 }
 

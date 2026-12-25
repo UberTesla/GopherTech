@@ -22,6 +22,9 @@ export interface OpsKpiSummary {
   readonly breakageRatePct: number;
   readonly totalPartsOrdered: number;
   readonly totalPartsRefurbed: number;
+  readonly coinTestPassed: number;
+  readonly coinTestFailed: number;
+  readonly coinTestPassRatePct: number | null;
 }
 
 export function createEmptyOpsAccum(): OpsMetricsAccum {
@@ -172,10 +175,13 @@ export function maybeSampleMetrics(state: SimState): MetricsSnapshot | null {
 }
 
 export function computeOpsKpis(
-  state: Pick<SimState, 'machines' | 'opsAccum'>,
+  state: Pick<SimState, 'machines' | 'opsAccum' | 'coinTestStats'>,
 ): OpsKpiSummary {
   const accum = state.opsAccum ?? createEmptyOpsAccum();
   const totals = computeFloorCoinTotals(state);
+  const ctPassed = state.coinTestStats?.passed ?? 0;
+  const ctFailed = state.coinTestStats?.failed ?? 0;
+  const ctTotal = ctPassed + ctFailed;
 
   const avgMttrSec =
     accum.mttrCount > 0 ? Math.round((accum.mttrTotalSec / accum.mttrCount) * 10) / 10 : 0;
@@ -195,6 +201,9 @@ export function computeOpsKpis(
       Math.round(safePct(accum.misdiagnosisBreakages, accum.totalRepairs + accum.misdiagnosisBreakages) * 10) / 10,
     totalPartsOrdered: accum.partsOrdered,
     totalPartsRefurbed: accum.partsRefurbed,
+    coinTestPassed: ctPassed,
+    coinTestFailed: ctFailed,
+    coinTestPassRatePct: ctTotal > 0 ? Math.round((ctPassed / ctTotal) * 1000) / 10 : null,
   };
 }
 
