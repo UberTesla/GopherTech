@@ -131,7 +131,7 @@ export function createInspectorOos(callbacks: InspectorOosCallbacks): InspectorO
     dispatchElement.hidden = !actionable;
     if (actionable) {
       const sig = staff.map((s) => `${s.id}:${s.name}:${s.role}:${s.state}`).join('|');
-      if (sig !== lastStaffSig) {
+      if (sig !== lastStaffSig && document.activeElement !== staffSelect) {
         lastStaffSig = sig;
         const prev = staffSelect.value;
         staffSelect.replaceChildren();

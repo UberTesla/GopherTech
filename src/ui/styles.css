@@ -291,7 +291,7 @@ body {
 .hud-btn[aria-pressed='true'] {
   background: var(--hud-accent-bg);
   border-color: var(--hud-accent);
-  border-width: 2px;
+  box-shadow: inset 0 0 0 1px var(--hud-accent);
   color: #ffffff;
 }
 
@@ -325,7 +325,7 @@ body {
 
 .hud-ticket-toggle[data-alert='true'] {
   border-color: var(--hud-danger);
-  border-width: 2px;
+  box-shadow: inset 0 0 0 1px var(--hud-danger);
 }
 
 .hud-ticket-badge {
@@ -372,9 +372,30 @@ body {
   font-size: 0.8rem;
 }
 
+.hud-ticket-btn {
+  appearance: none;
+  inline-size: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hud-ticket-btn:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud-ticket-btn:hover {
+    border-color: var(--hud-accent);
+  }
+}
+
 .hud-ticket-item[data-severity='1'] {
   border-color: var(--hud-danger);
-  border-width: 2px;
+  box-shadow: inset 0 0 0 1px var(--hud-danger);
 }
 
 .hud-ticket-sev {
@@ -451,7 +472,7 @@ body {
 }
 
 .hud-status[data-placement='true'] {
-  border-width: 2px;
+  box-shadow: inset 0 0 0 1px var(--hud-warn);
   border-color: var(--hud-warn);
   padding: 4px 6px 4px 12px;
 }

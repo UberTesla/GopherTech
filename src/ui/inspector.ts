@@ -638,7 +638,7 @@ export function createCabinetInspector(
     if (showSwap && reqPart !== null) {
       swapLabel.textContent = `Swap ${PART_LABELS[reqPart]} from donor:`;
       const sig = eligibleDonorIds.join(',');
-      if (sig !== lastDonorSig) {
+      if (sig !== lastDonorSig && document.activeElement !== donorSelect) {
         lastDonorSig = sig;
         const prev = donorSelect.value;
         donorSelect.replaceChildren();

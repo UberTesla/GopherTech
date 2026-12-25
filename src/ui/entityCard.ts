@@ -165,7 +165,10 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
 
   const techLogDetails = createEl('details', 'hud-entity-log-details');
   const techLogSummary = createEl('summary', 'hud-entity-log-summary', 'Log (0)');
-  const techLogView = createActivityLogView({ emptyText: 'No staff activity recorded yet.' });
+  const techLogView = createActivityLogView({
+    emptyText: 'No staff activity recorded yet.',
+    onFocusMachine: (id) => callbacks.onFocusMachine(id),
+  });
   techLogDetails.append(techLogSummary, techLogView.element);
 
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
@@ -221,7 +224,10 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   });
   const patronLogDetails = createEl('details', 'hud-entity-log-details');
   const patronLogSummary = createEl('summary', 'hud-entity-log-summary', 'Log (0)');
-  const patronLogView = createActivityLogView({ emptyText: 'No guest activity recorded yet.' });
+  const patronLogView = createActivityLogView({
+    emptyText: 'No guest activity recorded yet.',
+    onFocusMachine: (id) => callbacks.onFocusMachine(id),
+  });
   patronLogDetails.append(patronLogSummary, patronLogView.element);
 
   patronActions.append(patronCabBtn, patronKickBtn);

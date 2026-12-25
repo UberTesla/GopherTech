@@ -59,6 +59,27 @@
   line-height: 1.3;
 }
 
+.hud-log-row-clickable {
+  appearance: none;
+  inline-size: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hud-log-row-clickable:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud-log-row-clickable:hover {
+    border-color: var(--hud-accent);
+  }
+}
+
 .hud-log-row[data-tone='info'] {
   border-inline-start-color: var(--hud-accent);
 }

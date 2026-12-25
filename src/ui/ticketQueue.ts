@@ -1,9 +1,23 @@
 import type { Ticket } from '../sim/types';
 import { FAULT_META } from './inspector';
 
+export interface TicketQueueOptions {
+  readonly embedded?: boolean;
+  readonly onFocusMachine?: (machineId: string) => void;
+}
+
 export interface TicketQueueController {
   readonly element: HTMLElement;
   update: (tickets: readonly Ticket[]) => { openCount: number; hasAlert: boolean };
+}
+
+interface TicketRowRefs {
+  li: HTMLLIElement;
+  btn: HTMLButtonElement;
+  sevEl: HTMLSpanElement;
+  faultEl: HTMLSpanElement;
+  metaEl: HTMLSpanElement;
+  statusEl: HTMLSpanElement;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -17,10 +31,11 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function createTicketQueue(options: { embedded?: boolean } = {}): TicketQueueController {
+export function createTicketQueue(options: TicketQueueOptions = {}): TicketQueueController {
   const embedded = Boolean(options.embedded);
   let ticketsExpanded = embedded;
   let lastTicketSignature = '';
+  const rowRefs = new Map<string, TicketRowRefs>();
 
   const ticketArea = createEl('div', 'hud-ticket-area');
   const ticketToggle = createEl('button', 'hud-btn hud-ticket-toggle');
@@ -38,6 +53,8 @@ export function createTicketQueue(options: { embedded?: boolean } = {}): TicketQ
 
   const ticketList = createEl('ul', 'hud-ticket-list');
   ticketList.setAttribute('role', 'list');
+  const emptyRow = createEl('li', 'hud-ticket-empty', 'No open tickets');
+  ticketList.append(emptyRow);
   ticketPanel.append(ticketList);
 
   ticketToggle.addEventListener('click', () => {
@@ -47,6 +64,30 @@ export function createTicketQueue(options: { embedded?: boolean } = {}): TicketQ
   });
 
   ticketArea.append(ticketToggle, ticketPanel);
+
+  function createRowRefs(ticket: Ticket): TicketRowRefs {
+    const li = document.createElement('li');
+    const btn = createEl('button', 'hud-ticket-item hud-ticket-btn');
+    btn.type = 'button';
+    const machineLabel = ticket.machineId.toUpperCase();
+    btn.setAttribute('aria-label', `Inspect ${machineLabel}`);
+    btn.dataset.tooltip = `Inspect ${machineLabel}`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      options.onFocusMachine?.(ticket.machineId);
+    });
+
+    const sevEl = createEl('span', 'hud-ticket-sev', '');
+    const info = createEl('div', 'hud-ticket-info');
+    const faultEl = createEl('span', 'hud-ticket-fault', '');
+    const metaEl = createEl('span', 'hud-ticket-meta', '');
+    info.append(faultEl, metaEl);
+    const statusEl = createEl('span', 'hud-ticket-state', '');
+
+    btn.append(sevEl, info, statusEl);
+    li.append(btn);
+    return { li, btn, sevEl, faultEl, metaEl, statusEl };
+  }
 
   function update(tickets: readonly Ticket[]): { openCount: number; hasAlert: boolean } {
     const open = tickets
@@ -61,35 +102,47 @@ export function createTicketQueue(options: { embedded?: boolean } = {}): TicketQ
     ticketBadge.textContent = `(${open.length})`;
     ticketToggle.dataset.alert = String(hasAlert);
 
-    const signature = open.map((t) => `${t.id}:${t.status}:${t.priorityBoost ? 1 : 0}:${t.needsEscalation ? 1 : 0}`).join('|');
+    const signature = open
+      .map((t) => `${t.id}:${t.machineId}:${t.status}:${t.severity}:${t.priorityBoost ? 1 : 0}:${t.needsEscalation ? 1 : 0}`)
+      .join('|');
     if (signature !== lastTicketSignature) {
       lastTicketSignature = signature;
-      ticketList.replaceChildren();
-      if (open.length === 0) {
-        ticketList.append(createEl('li', 'hud-ticket-empty', 'No open tickets'));
-      } else {
-        for (const ticket of open) {
-          const item = createEl('li', 'hud-ticket-item');
-          item.dataset.severity = String(ticket.severity);
+      emptyRow.hidden = open.length > 0;
+      const activeIds = new Set<string>();
 
-          const sev = createEl('span', 'hud-ticket-sev', `SEV ${ticket.severity}`);
-          const info = createEl('div', 'hud-ticket-info');
-          info.append(
-            createEl('span', 'hud-ticket-fault', FAULT_META[ticket.faultId].label),
-            createEl('span', 'hud-ticket-meta', ticket.machineId),
-          );
-          const statusText = ticket.needsEscalation
-            ? 'STUMPED'
-            : ticket.status === 'ASSIGNED'
-              ? 'CLAIMED'
-              : ticket.priorityBoost
-                ? 'PRIORITY'
-                : 'OPEN';
-          const status = createEl('span', 'hud-ticket-state', statusText);
-          status.dataset.claimed = String(ticket.status === 'ASSIGNED' && !ticket.needsEscalation);
+      for (let i = 0; i < open.length; i += 1) {
+        const ticket = open[i];
+        activeIds.add(ticket.id);
 
-          item.append(sev, info, status);
-          ticketList.append(item);
+        let ref = rowRefs.get(ticket.id);
+        if (!ref) {
+          ref = createRowRefs(ticket);
+          rowRefs.set(ticket.id, ref);
+        }
+
+        ref.btn.dataset.severity = String(ticket.severity);
+        ref.sevEl.textContent = `SEV ${ticket.severity}`;
+        ref.faultEl.textContent = FAULT_META[ticket.faultId].label;
+        ref.metaEl.textContent = ticket.machineId.toUpperCase();
+        const statusText = ticket.needsEscalation
+          ? 'STUMPED'
+          : ticket.status === 'ASSIGNED'
+            ? 'CLAIMED'
+            : ticket.priorityBoost
+              ? 'PRIORITY'
+              : 'OPEN';
+        ref.statusEl.textContent = statusText;
+        ref.statusEl.dataset.claimed = String(ticket.status === 'ASSIGNED' && !ticket.needsEscalation);
+
+        if (ticketList.children[i] !== ref.li) {
+          ticketList.insertBefore(ref.li, ticketList.children[i] ?? null);
+        }
+      }
+
+      for (const [id, ref] of rowRefs.entries()) {
+        if (!activeIds.has(id)) {
+          ref.li.remove();
+          rowRefs.delete(id);
         }
       }
     }

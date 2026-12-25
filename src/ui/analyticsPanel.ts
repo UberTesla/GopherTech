@@ -17,6 +17,23 @@ export interface AnalyticsPanelController {
   ) => { flaggedCount: number; donorCount: number };
 }
 
+interface AnalyticsRowRefs {
+  li: HTMLLIElement;
+  btn: HTMLButtonElement;
+  idEl: HTMLSpanElement;
+  unitEl: HTMLSpanElement;
+  stateEl: HTMLSpanElement;
+  badgesEl: HTMLDivElement;
+  repeatBadge: HTMLSpanElement;
+  mealBadge: HTMLSpanElement;
+  donorBadge: HTMLSpanElement;
+  upSpan: HTMLSpanElement;
+  actSpan: HTMLSpanElement;
+  theoSpan: HTMLSpanElement;
+  varSpan: HTMLSpanElement;
+  faultSpan: HTMLSpanElement;
+}
+
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -64,6 +81,7 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   let sortMode: AnalyticsSortMode = 'uptime';
   let lastSnapshot: MachineAnalyticsSnapshot | null = null;
   let lastSignature = '';
+  const rowRefs = new Map<string, AnalyticsRowRefs>();
 
   const root = createEl('section', 'hud-analytics-panel');
   root.setAttribute('aria-label', 'Floor analytics leaderboard');
@@ -120,6 +138,8 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
 
   const list = createEl('ul', 'hud-analytics-list');
   list.setAttribute('role', 'list');
+  const emptyRow = createEl('li', 'hud-analytics-empty', 'No cabinets on the floor yet.');
+  list.append(emptyRow);
 
   let lastRecapSig = '';
   const recapDetails = createEl('details', 'hud-shift-recaps');
@@ -129,6 +149,55 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   recapDetails.append(recapSummary, recapList);
 
   root.append(summaryStrip, sortBar, list, recapDetails);
+
+  function createRowRefs(machineId: string): AnalyticsRowRefs {
+    const li = document.createElement('li');
+    const btn = createEl('button', 'hud-analytics-row');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', `Focus ${machineId.toUpperCase()}`);
+    btn.addEventListener('click', () => callbacks.onFocusMachine(machineId));
+
+    const top = createEl('div', 'hud-analytics-row-top');
+    const idEl = createEl('span', 'hud-analytics-id', '');
+    const unitEl = createEl('span', 'hud-analytics-unit', machineId.toUpperCase());
+    const stateEl = createEl('span', 'hud-analytics-state', '');
+
+    const badgesEl = createEl('div', 'hud-analytics-badges');
+    const repeatBadge = createEl('span', 'hud-analytics-badge hud-badge-repeat', 'REPEAT');
+    repeatBadge.dataset.tooltip = 'Recurring fault flagged — next root-cause repair grants bonus XP & fault shield';
+    const mealBadge = createEl('span', 'hud-analytics-badge hud-badge-meal', 'MEAL !');
+    const donorBadge = createEl('span', 'hud-analytics-badge hud-badge-donor', 'DONOR');
+    donorBadge.dataset.tooltip = 'Part stripped for Swaptronics — restore from Parts Cage stock';
+    badgesEl.append(repeatBadge, mealBadge, donorBadge);
+    top.append(idEl, unitEl, stateEl, badgesEl);
+
+    const metrics = createEl('div', 'hud-analytics-metrics');
+    const upSpan = createEl('span', 'hud-analytics-metric', '');
+    const actSpan = createEl('span', 'hud-analytics-metric', '');
+    const theoSpan = createEl('span', 'hud-analytics-metric', '');
+    const varSpan = createEl('span', 'hud-analytics-metric', '');
+    const faultSpan = createEl('span', 'hud-analytics-metric', '');
+    metrics.append(upSpan, actSpan, theoSpan, varSpan, faultSpan);
+
+    btn.append(top, metrics);
+    li.append(btn);
+    return {
+      li,
+      btn,
+      idEl,
+      unitEl,
+      stateEl,
+      badgesEl,
+      repeatBadge,
+      mealBadge,
+      donorBadge,
+      upSpan,
+      actSpan,
+      theoSpan,
+      varSpan,
+      faultSpan,
+    };
+  }
 
   function renderRows(analytics: MachineAnalyticsSnapshot, force = false): void {
     const sorted = sortRows(analytics.rows, sortMode);
@@ -143,65 +212,56 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     if (!force && signature === lastSignature) return;
     lastSignature = signature;
 
-    list.replaceChildren();
-    if (sorted.length === 0) {
-      const empty = createEl('li', 'hud-analytics-empty', 'No cabinets on the floor yet.');
-      list.append(empty);
-      return;
-    }
+    emptyRow.hidden = sorted.length > 0;
+    const activeIds = new Set<string>();
 
-    for (const row of sorted) {
-      const li = document.createElement('li');
-      const btn = createEl('button', 'hud-analytics-row');
-      btn.type = 'button';
-      btn.setAttribute('aria-label', `Focus ${row.id.toUpperCase()}`);
-      btn.addEventListener('click', () => callbacks.onFocusMachine(row.id));
+    for (let i = 0; i < sorted.length; i += 1) {
+      const row = sorted[i];
+      activeIds.add(row.id);
 
-      const top = createEl('div', 'hud-analytics-row-top');
-      const idEl = createEl('span', 'hud-analytics-id', row.themeName);
-      const unitEl = createEl('span', 'hud-analytics-unit', row.id.toUpperCase());
-      const stateEl = createEl('span', 'hud-analytics-state', row.state.replaceAll('_', ' '));
-      stateEl.dataset.state = row.state;
-      top.append(idEl, unitEl, stateEl);
-
-      const badges = createEl('div', 'hud-analytics-badges');
-      if (row.rootCauseFlagged) {
-        const b = createEl('span', 'hud-analytics-badge hud-badge-repeat', 'REPEAT');
-        b.dataset.tooltip = 'Recurring fault flagged — next root-cause repair grants bonus XP & fault shield';
-        badges.append(b);
+      let ref = rowRefs.get(row.id);
+      if (!ref) {
+        ref = createRowRefs(row.id);
+        rowRefs.set(row.id, ref);
       }
+
+      ref.idEl.textContent = row.themeName;
+      ref.unitEl.textContent = row.id.toUpperCase();
+      ref.stateEl.textContent = row.state.replaceAll('_', ' ');
+      ref.stateEl.dataset.state = row.state;
+
+      ref.repeatBadge.hidden = !row.rootCauseFlagged;
+      ref.mealBadge.hidden = row.missedSignOffs <= 0;
       if (row.missedSignOffs > 0) {
-        const b = createEl('span', 'hud-analytics-badge hud-badge-meal', 'MEAL !');
-        b.dataset.tooltip = `${row.missedSignOffs} unsigned MEAL log entry(s) by tired Green Tech`;
-        badges.append(b);
+        ref.mealBadge.dataset.tooltip = `${row.missedSignOffs} unsigned MEAL log entry(s) by tired Green Tech`;
       }
-      if (row.isDonor) {
-        const b = createEl('span', 'hud-analytics-badge hud-badge-donor', 'DONOR');
-        b.dataset.tooltip = 'Part stripped for Swaptronics — restore from Parts Cage stock';
-        badges.append(b);
-      }
-      if (badges.childElementCount > 0) top.append(badges);
+      ref.donorBadge.hidden = !row.isDonor;
+      ref.badgesEl.hidden = !row.rootCauseFlagged && row.missedSignOffs <= 0 && !row.isDonor;
 
-      const metrics = createEl('div', 'hud-analytics-metrics');
-      const upSpan = createEl('span', 'hud-analytics-metric', `Up ${row.uptimePct}%`);
-      if (row.uptimePct < 70) upSpan.dataset.tone = 'neg';
-      else if (row.uptimePct < 90) upSpan.dataset.tone = 'warn';
+      ref.upSpan.textContent = `Up ${row.uptimePct}%`;
+      ref.upSpan.dataset.tone = row.uptimePct < 70 ? 'neg' : row.uptimePct < 90 ? 'warn' : '';
 
-      const actSpan = createEl('span', 'hud-analytics-metric', `Act ${formatMoney(row.actualWin)}`);
-      actSpan.dataset.tone = row.actualWin < 0 ? 'neg' : 'pos';
+      ref.actSpan.textContent = `Act ${formatMoney(row.actualWin)}`;
+      ref.actSpan.dataset.tone = row.actualWin < 0 ? 'neg' : 'pos';
 
-      const theoSpan = createEl('span', 'hud-analytics-metric', `Theo ${formatMoney(row.theoWin)}`);
+      ref.theoSpan.textContent = `Theo ${formatMoney(row.theoWin)}`;
 
       const varSign = row.variancePct >= 0 ? '+' : '';
-      const varSpan = createEl('span', 'hud-analytics-metric', `Var ${varSign}${row.variancePct.toFixed(1)}%`);
-      varSpan.dataset.tone = row.variancePct < -1 ? 'neg' : row.variancePct > 1 ? 'pos' : '';
+      ref.varSpan.textContent = `Var ${varSign}${row.variancePct.toFixed(1)}%`;
+      ref.varSpan.dataset.tone = row.variancePct < -1 ? 'neg' : row.variancePct > 1 ? 'pos' : '';
 
-      const faultSpan = createEl('span', 'hud-analytics-metric', `F:${row.faultCount}`);
-      metrics.append(upSpan, actSpan, theoSpan, varSpan, faultSpan);
+      ref.faultSpan.textContent = `F:${row.faultCount}`;
 
-      btn.append(top, metrics);
-      li.append(btn);
-      list.append(li);
+      if (list.children[i] !== ref.li) {
+        list.insertBefore(ref.li, list.children[i] ?? null);
+      }
+    }
+
+    for (const [id, ref] of rowRefs.entries()) {
+      if (!activeIds.has(id)) {
+        ref.li.remove();
+        rowRefs.delete(id);
+      }
     }
   }
 

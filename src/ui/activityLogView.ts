@@ -5,6 +5,7 @@ import type { ActivityLogCategory, ActivityLogEntry } from '../sim/types';
 export interface ActivityLogViewOptions {
   readonly showFilters?: boolean;
   readonly emptyText?: string;
+  readonly onFocusMachine?: (machineId: string) => void;
 }
 
 export interface ActivityLogViewController {
@@ -104,7 +105,23 @@ export function createActivityLogView(options: ActivityLogViewOptions = {}): Act
     } else {
       for (let i = filtered.length - 1; i >= 0; i -= 1) {
         const entry = filtered[i];
-        const row = createEl('div', 'hud-log-row');
+        const machineId = entry.machineId;
+        const canFocus = machineId !== undefined && options.onFocusMachine !== undefined;
+        let row: HTMLElement;
+        if (canFocus) {
+          const btn = createEl('button', 'hud-log-row hud-log-row-clickable');
+          btn.type = 'button';
+          const label = machineId.toUpperCase();
+          btn.setAttribute('aria-label', `Inspect ${label}`);
+          btn.dataset.tooltip = `Inspect ${label}`;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            options.onFocusMachine?.(machineId);
+          });
+          row = btn;
+        } else {
+          row = createEl('div', 'hud-log-row');
+        }
         row.dataset.tone = entry.tone;
         const timeEl = createEl('span', 'hud-log-time', formatLogTimestamp(entry.timestampSec));
         const headEl = createEl('div', 'hud-log-head');

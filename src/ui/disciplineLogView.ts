@@ -69,7 +69,7 @@ export function createDisciplineLogView(): DisciplineLogViewController {
     }
     const items = [...namesById.entries()].sort((a, b) => a[1].localeCompare(b[1]));
     const sig = items.map(([id, label]) => `${id}:${label}`).join('|');
-    if (sig === lastOptionsSig) return;
+    if (sig === lastOptionsSig || document.activeElement === staffSelect) return;
     lastOptionsSig = sig;
 
     const prev = selectedStaffId;

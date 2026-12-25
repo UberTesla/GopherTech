@@ -1,6 +1,6 @@
 {
   "name": "gophertech",
-  "version": "0.33.8",
+  "version": "0.33.10",
   "private": true,
   "type": "module",
   "scripts": {

@@ -15,7 +15,7 @@
 
 .hud-staff-toggle[data-alert='true'] {
   border-color: var(--hud-warn);
-  border-width: 2px;
+  box-shadow: inset 0 0 0 1px var(--hud-warn);
 }
 
 .hud-staff-badge {

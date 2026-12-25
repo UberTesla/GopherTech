@@ -316,7 +316,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }
 
     const machineSig = snapshot.machineIds.join(',');
-    if (machineSig !== lastMachineSig) {
+    if (machineSig !== lastMachineSig && document.activeElement !== cabSelect) {
       lastMachineSig = machineSig;
       populateCabinets(snapshot.machineIds);
     }
