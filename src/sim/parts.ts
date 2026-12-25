@@ -11,6 +11,7 @@ import { autoClearOosForPart } from './overrides';
 import { findEntranceTile } from './patron';
 import { getEffectiveAutoRestockMode } from './policyConfig';
 import { getPartParLevel, isTaskCategoryActiveWithinCap } from './priorities';
+import { getBreakRoomRecoveryMultiplier } from './roomConfig';
 import { isTechOnDuty } from './shiftConfig';
 import {
   PART_COSTS,
@@ -388,7 +389,8 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
         return tech;
       }
       if (isOnBreakRoom(state.grid, tech.pos)) {
-        tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + TECH_TUNING.staminaRecoverPerSec * dtSec);
+        const regen = TECH_TUNING.staminaRecoverPerSec * getBreakRoomRecoveryMultiplier(state);
+        tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + regen * dtSec);
         if (tech.stamina >= TECH_TUNING.restExitStamina) {
           if (tech.override?.kind === 'FORCE_REST') tech.override = undefined;
           tech.state = 'IDLE';

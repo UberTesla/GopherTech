@@ -30,13 +30,9 @@ import {
   recordGamingSealCleared,
 } from './policies';
 import { POLICY_TUNING, getMaxPrioritySlots, isPolicyEffective } from './policyConfig';
-import {
-  AUTO_RESTOCK_TUNING,
-  getActiveTaskOrder,
-  getTaskPriority,
-  getTicketTaskCategory,
-  isTaskCategoryActiveWithinCap,
-} from './priorities';
+import { isTaskCategoryActiveWithinCap, getTaskPriority, getActiveTaskOrder, getTicketTaskCategory, AUTO_RESTOCK_TUNING } from './priorities';
+import { getBreakRoomRecoveryMultiplier, getHandPayDurationMultiplier, isSupportRole } from './roomConfig';
+import { tickSupportStaff } from './rooms';
 import { PROMOTION_TUNING, getTechTier } from './progression';
 import {
   SHIFT_TUNING,
@@ -165,7 +161,7 @@ export function claimNextTicket(
   categoryFilter?: 'MALFUNCTIONS' | 'CUSTOMER_SERVICE',
   highLimitPriority = false,
 ): Ticket | null {
-  if (tech.suspended || tech.clockedOut) return null;
+  if (tech.suspended || tech.clockedOut || isSupportRole(tech.role)) return null;
   const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
@@ -257,6 +253,10 @@ export function tickTech(
   rng: () => number = Math.random,
 ): SlotTech {
   if (dtSec <= 0 || tech.suspended) return tech;
+  if (isSupportRole(tech.role)) {
+    tickSupportStaff(tech, dtSec, state, rng);
+    return tech;
+  }
   if (tech.clockedOut) {
     tech.stamina = Math.min(
       TECH_TUNING.maxStat,
@@ -387,7 +387,7 @@ export function tickTech(
         if (!machine) { resetTechToIdle(tech); return tech; }
         const baseSec =
           job.kind === 'hand_pay'
-            ? PAR_HOLD_TUNING.handPayDurationSec
+            ? PAR_HOLD_TUNING.handPayDurationSec * getHandPayDurationMultiplier(state)
             : job.kind === 'coin_test'
               ? HR_COMPLIANCE_TUNING.coinTestDurationSec
               : job.kind === 'remove'
@@ -791,7 +791,8 @@ export function tickTech(
         return tech;
       }
       if (isOnBreakRoom(state.grid, tech.pos)) {
-        tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + TECH_TUNING.staminaRecoverPerSec * dtSec);
+        const regen = TECH_TUNING.staminaRecoverPerSec * getBreakRoomRecoveryMultiplier(state);
+        tech.stamina = Math.min(TECH_TUNING.maxStat, tech.stamina + regen * dtSec);
         if (tech.stamina >= TECH_TUNING.restExitStamina) {
           if (tech.override?.kind === 'FORCE_REST') tech.override = undefined;
           tech.state = 'IDLE';

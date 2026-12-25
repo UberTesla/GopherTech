@@ -53,6 +53,9 @@ export function getStaffRoleBadge(tech: Pick<SlotTech, 'role' | 'techTier'>): St
   if (tech.role === 'attendant') return 'ATT';
   if (tech.role === 'lead_tech') return 'LEAD';
   if (tech.role === 'bench_tech') return 'BENCH';
+  if (tech.role === 'cage_cashier') return 'CAGE';
+  if (tech.role === 'cocktail_server') return 'BAR';
+  if (tech.role === 'club_host') return 'HOST';
   const tier = tech.techTier ?? '0';
   return tier === 'II' ? 'T2' : tier === 'I' ? 'T1' : 'T0';
 }
@@ -61,6 +64,9 @@ export function getStaffRoleLabel(tech: Pick<SlotTech, 'role' | 'techTier'>): st
   if (tech.role === 'attendant') return 'Slot Attendant';
   if (tech.role === 'lead_tech') return 'Lead Tech';
   if (tech.role === 'bench_tech') return 'Bench Tech';
+  if (tech.role === 'cage_cashier') return 'Cage Cashier';
+  if (tech.role === 'cocktail_server') return 'Cocktail Server';
+  if (tech.role === 'club_host') return 'Players Club Host';
   const tier = tech.techTier ?? '0';
   return tier === 'II' ? 'Tech II' : tier === 'I' ? 'Tech I' : 'Tech 0';
 }
@@ -175,6 +181,23 @@ export interface PromotionEligibility {
 
 export function getPromotionEligibility(tech: SlotTech): PromotionEligibility {
   const currentBadge = getStaffRoleBadge(tech);
+  if (
+    tech.role === 'cage_cashier' ||
+    tech.role === 'cocktail_server' ||
+    tech.role === 'club_host'
+  ) {
+    return {
+      eligible: false,
+      currentBadge,
+      nextLabel: null,
+      requiresBranchChoice: false,
+      leadEligible: false,
+      benchEligible: false,
+      reason: 'Support role (not on repair promotion ladder)',
+      leadReason: null,
+      benchReason: null,
+    };
+  }
   if ((tech.disciplineLevel ?? 0) >= 2 && tech.role !== 'lead_tech' && tech.role !== 'bench_tech') {
     const freezeMsg = 'Promotion frozen at Written Warning / PIP — clear discipline first';
     const isT2 = tech.role === 'green_tech' && (getTechTier(tech) ?? '0') === 'II';

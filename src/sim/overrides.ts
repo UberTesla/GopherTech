@@ -6,6 +6,7 @@ import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { findPath } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { isSupportRole } from './roomConfig';
 import { TECH_TUNING, roundPos } from './techHelpers';
 
 function getOosEventText(reason: OosReason): string {
@@ -246,7 +247,7 @@ export function autoClearOosForInspector(state: SimState): void {
 
 export function assignTechToMachine(state: SimState, techId: string, machineId: string): boolean {
   const tech = state.techs.find((t) => t.id === techId);
-  if (!tech || tech.role === 'bench_tech') return false;
+  if (!tech || tech.role === 'bench_tech' || isSupportRole(tech.role)) return false;
 
   let mIdx = state.machines.findIndex((m) => m.id === machineId);
   if (mIdx === -1) return false;

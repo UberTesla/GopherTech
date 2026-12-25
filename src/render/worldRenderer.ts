@@ -5,10 +5,11 @@ import { getRebootTime } from '../sim/faults';
 import { getStaffInitials } from '../sim/meal';
 import { isInBounds, isWalkableTile } from '../sim/pathfinding';
 import { PARTS_TUNING } from '../sim/parts';
+import { CASINO_ROOM_DEFS, isRoomStaffed } from '../sim/roomConfig';
 import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
-import { RENDER_CONFIG, diamondPath, drawCabinet, drawFloorTile, drawPartsCage, drawPlacementPreview } from './isoDraw';
+import { RENDER_CONFIG, diamondPath, drawCabinet, drawCasinoRoom, drawFloorTile, drawPartsCage, drawPlacementPreview } from './isoDraw';
 import type { PlacementPreview, ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
 import { drawWorldTimerRing } from './timerRingDraw';
@@ -45,6 +46,7 @@ export class WorldRenderer {
   private readonly dynamicGraphics: Phaser.GameObjects.Graphics;
   private readonly techLabels = new Map<string, Phaser.GameObjects.Text>();
   private readonly cabinetBadges = new Map<string, Phaser.GameObjects.Text>();
+  private readonly roomLabels = new Map<string, Phaser.GameObjects.Text>();
   private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
   private readonly textRes: number;
@@ -85,6 +87,41 @@ export class WorldRenderer {
       for (let x = 0; x < state.grid.width; x += 1) {
         const { sx, sy } = gridToIso(x, y, layout);
         drawFloorTile(gGrid, state.grid.tiles[y][x].type, x, y, sx, sy, halfW, halfH, isTopDown);
+      }
+    }
+    const activeRoomIds = new Set<string>();
+    const roomLabelSize = Math.max(9, Math.min(11, Math.floor(10 * scale)));
+    for (const room of state.rooms ?? []) {
+      activeRoomIds.add(room.id);
+      const anchor = drawCasinoRoom(gGrid, room, layout, viewMode);
+      const def = CASINO_ROOM_DEFS[room.id];
+      const staffed = isRoomStaffed(state, room.id);
+      const dot = staffed ? '● ' : '○ ';
+      const textColor = staffed ? '#86efac' : '#fde68a';
+      const labelText = `${dot}${def.shortLabel}`;
+      let rLabel = this.roomLabels.get(room.id);
+      if (!rLabel) {
+        rLabel = this.scene.add.text(anchor.sx, anchor.labelY, labelText, {
+          fontFamily: 'system-ui, sans-serif',
+          fontSize: `${roomLabelSize}px`,
+          fontStyle: 'bold',
+          color: textColor,
+          backgroundColor: 'rgba(2, 6, 23, 0.82)',
+          padding: { x: 4, y: 1 },
+        }).setOrigin(0.5, 0.5).setResolution(this.textRes).setDepth(35);
+        this.roomLabels.set(room.id, rLabel);
+      } else {
+        rLabel
+          .setText(labelText)
+          .setFontSize(`${roomLabelSize}px`)
+          .setColor(textColor)
+          .setPosition(anchor.sx, anchor.labelY);
+      }
+    }
+    for (const [id, rLabel] of this.roomLabels.entries()) {
+      if (!activeRoomIds.has(id)) {
+        rLabel.destroy();
+        this.roomLabels.delete(id);
       }
     }
     if (
@@ -384,6 +421,8 @@ export class WorldRenderer {
     this.techLabels.clear();
     for (const label of this.cabinetBadges.values()) label.destroy();
     this.cabinetBadges.clear();
+    for (const label of this.roomLabels.values()) label.destroy();
+    this.roomLabels.clear();
     this.inspectorLabel?.destroy();
     this.inspectorLabel = undefined;
     for (const popup of this.activePopups) popup.text.destroy();

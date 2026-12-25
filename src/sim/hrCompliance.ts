@@ -14,6 +14,7 @@ import {
   isPolicyEffective,
 } from './policyConfig';
 import { getStaffFullName, getTechTier } from './progression';
+import { isSupportRole } from './roomConfig';
 import { isTechOnDuty, recordShiftMetric } from './shiftConfig';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
@@ -357,7 +358,13 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   state.machines[idx] = updated;
 
   if (techId !== undefined && (updated.state === 'IDLE' || updated.state === 'OUT_OF_SERVICE')) {
-    const tech = state.techs.find((t) => t.id === techId && isTechOnDuty(state, t) && t.role !== 'attendant');
+    const tech = state.techs.find(
+      (t) =>
+        t.id === techId &&
+        isTechOnDuty(state, t) &&
+        t.role !== 'attendant' &&
+        !isSupportRole(t.role),
+    );
     if (tech) {
       const techTile = roundPos(tech.pos);
       const adj = findCabinetInteractionTile(state.grid, techTile, updated);

@@ -52,6 +52,8 @@ import {
 } from './shiftConfig';
 import { tickShift } from './shifts';
 import { getEffectiveTaskPriorities } from './priorities';
+import { getMainCagePayoutBuffer } from './roomConfig';
+import { tickRoomEffects } from './rooms';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
 import { findNearestTilePath } from './techHelpers';
@@ -209,6 +211,7 @@ export {
   debugClearFloorEvent,
   debugClearMetricsHistory,
   debugDeliverPartOrders,
+  debugDropStaffStamina,
   debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
@@ -228,6 +231,7 @@ export {
   debugSimulateVariance,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
+  debugSpawnSupportStaff,
   debugStaffAction,
   debugToggleCoinTest,
   debugToggleLeadSuspend,
@@ -238,6 +242,7 @@ export {
   debugTriggerJackpotAura,
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
+  debugUnlockAllRooms,
   getDebugSnapshot,
 } from './debug';
 export {
@@ -335,6 +340,29 @@ export {
   seedSampleMetricsHistory,
 } from './metrics';
 export type { OpsKpiSummary } from './metrics';
+export {
+  CASINO_ROOM_DEFS,
+  CASINO_ROOM_IDS,
+  ROOM_TUNING,
+  SUPPORT_ROLES,
+  countRoomStaff,
+  getBreakRoomRecoveryMultiplier,
+  getHandPayDurationMultiplier,
+  getMainCagePayoutBuffer,
+  getRoom,
+  hasRoom,
+  isRoomStaffed,
+  isSupportRole,
+} from './roomConfig';
+export type { CasinoRoomDef } from './roomConfig';
+export {
+  getRoomsSnapshot,
+  tickRoomEffects,
+  tickSupportStaff,
+  unlockAllRooms,
+  unlockRoom,
+} from './rooms';
+export type { RoomSnapshot } from './rooms';
 export type {
   DebugGamingMode,
   DebugPartsMode,
@@ -426,6 +454,8 @@ export function tickWorld(
 
   // Move patrons along paths, seat on arrival, leave when sessions end or cabinets fault out
   tickPatrons(state, dtSec);
+  // Advance casino room passive effects (Restrooms comfort, Service Bar lift, Club Desk passive enrollment)
+  tickRoomEffects(state, dtSec, rng);
   // Advance Gaming Board inspector scheduling and on-site visit window
   tickInspector(state, dtSec);
   // Advance pending Parts Cage replenishment orders
@@ -506,7 +536,8 @@ export function tickWorld(
       result.machine.metrics = { ...result.machine.metrics, downtimeSec: result.machine.metrics.downtimeSec + dtSec };
     }
     if (result.machine.state === 'JACKPOT_LOCKUP') {
-      result.machine.needsPayout = state.cash < (result.machine.pendingPayoutAmount ?? 0);
+      result.machine.needsPayout =
+        state.cash + getMainCagePayoutBuffer(state) < (result.machine.pendingPayoutAmount ?? 0);
     }
     state.machines[i] = result.machine;
     if (result.winPopupAmount && result.winPopupAmount > 0) {
@@ -525,7 +556,7 @@ export function tickWorld(
       pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${result.winPopupAmount.toLocaleString()}!`, 'cash');
     }
     if (result.jackpotHitAmount && result.jackpotHitAmount > 0) {
-      const lowCash = state.cash < result.jackpotHitAmount;
+      const lowCash = state.cash + getMainCagePayoutBuffer(state) < result.jackpotHitAmount;
       result.machine.needsPayout = lowCash;
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.jackpotHappinessGain);

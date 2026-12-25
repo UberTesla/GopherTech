@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import type { CabinetFacing, CabinetModelId, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
+import type { CabinetFacing, CabinetModelId, CasinoRoom, CasinoRoomId, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
 import { getCabinetFrontTile, getCabinetModel } from '../sim/cabinets';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
@@ -58,10 +58,22 @@ export const RENDER_CONFIG = {
     WALKING_TO_PARTS: 0xf59e0b, REPAIRING: 0xfde047, RESTING: 0x7dd3fc,
   } as Readonly<Record<TechState, number>>,
   roleColors: {
-    attendant: 0xec4899, green_tech: 0x84cc16, lead_tech: 0xf59e0b, bench_tech: 0x06b6d4,
+    attendant: 0xec4899,
+    green_tech: 0x84cc16,
+    lead_tech: 0xf59e0b,
+    bench_tech: 0x06b6d4,
+    cage_cashier: 0x10b981,
+    cocktail_server: 0xf43f5e,
+    club_host: 0xa855f7,
   } as Readonly<Record<StaffRole, number>>,
   roleLabelColors: {
-    attendant: '#f9a8d4', green_tech: '#bef264', lead_tech: '#fde68a', bench_tech: '#67e8f9',
+    attendant: '#f9a8d4',
+    green_tech: '#bef264',
+    lead_tech: '#fde68a',
+    bench_tech: '#67e8f9',
+    cage_cashier: '#6ee7b7',
+    cocktail_server: '#fda4af',
+    club_host: '#d8b4fe',
   } as Readonly<Record<StaffRole, string>>,
   patronColors: {
     WALKING_TO_CABINET: 0xd946ef, PLAYING: 0xfef3c7, LEAVING: 0xf87171,
@@ -554,4 +566,86 @@ export function drawPlacementPreview(
   g.lineTo(arrowTipX - fux * 6 * scale - px, arrowTipY - fuy * 6 * scale - py);
   g.closePath();
   g.fillPath();
+}
+
+const ROOM_STYLE: Readonly<Record<CasinoRoomId, { floor: number; border: number; wall: number }>> = {
+  main_cage: { floor: 0x064e3b, border: 0x34d399, wall: 0x065f46 },
+  service_bar: { floor: 0x4c0519, border: 0xfb7185, wall: 0x881337 },
+  players_club_desk: { floor: 0x3b0764, border: 0xc084fc, wall: 0x581c87 },
+  break_room: { floor: 0x164e63, border: 0x38bdf8, wall: 0x155e75 },
+  restrooms: { floor: 0x1e3a5f, border: 0x93c5fd, wall: 0x1e40af },
+};
+
+export function drawCasinoRoom(
+  g: Phaser.GameObjects.Graphics,
+  room: CasinoRoom,
+  layout: IsoLayout,
+  viewMode: ViewMode = 'solid',
+): { sx: number; labelY: number } {
+  const { halfW, halfH, scale, verticalScale, projection } = layout;
+  const style = ROOM_STYLE[room.id];
+  const isTopDown = projection === 'topdown';
+  const fillAlpha = viewMode === 'outline' ? 0.14 : viewMode === 'xray' ? 0.42 : 0.72;
+  const wallH = isTopDown ? 0 : Math.max(8, 16 * scale * verticalScale);
+
+  for (let dy = 0; dy < room.height; dy += 1) {
+    for (let dx = 0; dx < room.width; dx += 1) {
+      const { sx, sy } = gridToIso(room.x + dx, room.y + dy, layout);
+      g.fillStyle(style.floor, fillAlpha);
+      g.lineStyle(1, style.border, 0.48);
+      tilePath(g, sx, sy, halfW * 0.96, halfH * 0.96, isTopDown);
+      g.fillPath();
+      g.strokePath();
+
+      // Subtle cutaway back-wall strips along the north & west outer room edges
+      if (!isTopDown && wallH > 0) {
+        if (dy === 0) {
+          g.fillStyle(style.wall, viewMode === 'solid' ? 0.85 : 0.36);
+          g.lineStyle(1, style.border, 0.7);
+          g.beginPath();
+          g.moveTo(sx, sy - halfH);
+          g.lineTo(sx + halfW, sy);
+          g.lineTo(sx + halfW, sy - wallH);
+          g.lineTo(sx, sy - halfH - wallH);
+          g.closePath();
+          g.fillPath();
+          g.strokePath();
+        }
+        if (dx === 0) {
+          g.fillStyle(shadeHex(style.wall, 0.82), viewMode === 'solid' ? 0.85 : 0.36);
+          g.lineStyle(1, style.border, 0.7);
+          g.beginPath();
+          g.moveTo(sx - halfW, sy);
+          g.lineTo(sx, sy - halfH);
+          g.lineTo(sx, sy - halfH - wallH);
+          g.lineTo(sx - halfW, sy - wallH);
+          g.closePath();
+          g.fillPath();
+          g.strokePath();
+        }
+      }
+    }
+  }
+
+  // Outer perimeter highlight
+  if (isTopDown) {
+    const tl = gridToIso(room.x, room.y, layout);
+    g.lineStyle(2, style.border, 0.92);
+    g.strokeRect(
+      tl.sx - halfW * 0.98,
+      tl.sy - halfH * 0.98,
+      halfW * 2 * room.width,
+      halfH * 2 * room.height,
+    );
+  }
+
+  const center = gridToIso(
+    room.x + (room.width - 1) / 2,
+    room.y + (room.height - 1) / 2,
+    layout,
+  );
+  return {
+    sx: center.sx,
+    labelY: center.sy - (isTopDown ? halfH * 0.25 : wallH + halfH * 0.5),
+  };
 }

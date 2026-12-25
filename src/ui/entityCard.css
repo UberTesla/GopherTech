@@ -59,6 +59,9 @@
 .hud-entity-badge[data-tone='green_tech'] { border-color: #84cc16; color: #bef264; }
 .hud-entity-badge[data-tone='lead_tech'] { border-color: #f59e0b; color: #fde68a; }
 .hud-entity-badge[data-tone='bench_tech'] { border-color: #06b6d4; color: #67e8f9; }
+.hud-entity-badge[data-tone='cage_cashier'] { border-color: #10b981; color: #6ee7b7; }
+.hud-entity-badge[data-tone='cocktail_server'] { border-color: #f43f5e; color: #fda4af; }
+.hud-entity-badge[data-tone='club_host'] { border-color: #a855f7; color: #d8b4fe; }
 .hud-entity-badge[data-tone='bronze'] { border-color: #b45309; color: #fdba74; }
 .hud-entity-badge[data-tone='silver'] { border-color: #cbd5e1; color: #f1f5f9; }
 .hud-entity-badge[data-tone='gold'] { border-color: #fbbf24; color: #fde68a; }

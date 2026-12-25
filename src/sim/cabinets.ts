@@ -12,6 +12,7 @@ import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath, isInBounds, isWalkableTile } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { getMainCagePayoutBuffer } from './roomConfig';
 import { recordShiftMetric } from './shiftConfig';
 import { grantTipBoost } from './techHelpers';
 
@@ -334,7 +335,7 @@ export function triggerJackpotLockup(
     }
   }
 
-  const lowCash = state.cash < payout;
+  const lowCash = state.cash + getMainCagePayoutBuffer(state) < payout;
   const updated: Machine = {
     ...machine,
     state: 'JACKPOT_LOCKUP',
@@ -373,7 +374,7 @@ export function completeHandPay(
   const machine = state.machines[idx];
   const payout = Math.max(0, Math.round(machine.pendingPayoutAmount ?? getCabinetModel(machine.modelId).jackpotThreshold));
 
-  if (state.cash < payout) {
+  if (state.cash + getMainCagePayoutBuffer(state) < payout) {
     state.machines[idx] = { ...machine, needsPayout: true, assignedTechId: null };
     emitCabinetEvent(state, machine.pos.x, machine.pos.y, 'NEEDS PAYOUT', 'error');
     return false;

@@ -21,6 +21,7 @@ import {
   debugClearFloorEvent,
   debugClearMetricsHistory,
   debugDeliverPartOrders,
+  debugDropStaffStamina,
   debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
@@ -40,6 +41,7 @@ import {
   debugSimulateVariance,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
+  debugSpawnSupportStaff,
   debugStaffAction,
   debugTimeWarp,
   debugToggleCoinTest,
@@ -51,6 +53,7 @@ import {
   debugTriggerJackpotAura,
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
+  debugUnlockAllRooms,
   deployStoredMachine,
   dismissInspectorEarly,
   findFirstPartsCage,
@@ -58,6 +61,7 @@ import {
   getDebugSnapshot,
   getEffectivePartParLevels,
   getPolicyBandwidthSnapshot,
+  getRoomsSnapshot,
   getTaskPriority,
   hireTech,
   issueComp,
@@ -96,6 +100,7 @@ import {
   sweepCoinTests,
   toggleMachinePower,
   toggleTechTaskPriority,
+  unlockRoom,
   unpairTech,
 } from './sim/world';
 import { initHud } from './ui/hud';
@@ -451,6 +456,11 @@ export const hud = initHud({
   onCloseInspector: () => {
     gameScene.clearSelection();
   },
+  onUnlockRoom: (roomId) => {
+    const res = unlockRoom(gameScene.getSimState(), roomId);
+    if (res.ok) gameScene.notifyHud();
+    return res;
+  },
   debugCallbacks: {
     onTriggerFault: (faultId, machineId) => {
       const id = debugTriggerFault(gameScene.getSimState(), faultId, machineId);
@@ -689,6 +699,25 @@ export const hud = initHud({
         hud.announce(`[DEBUG] Fired ${res.staffName} cleanly (L3 PIP on file)`);
       }
     },
+    onUnlockAllRooms: () => {
+      const count = debugUnlockAllRooms(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Unlocked ${count} casino room(s)`);
+    },
+    onSpawnSupportStaff: (role) => {
+      const res = debugSpawnSupportStaff(gameScene.getSimState(), role);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Spawned ${res.name} (${role})` : '[DEBUG] Could not spawn support staff');
+    },
+    onTestBreakRoomRecovery: () => {
+      const res = debugDropStaffStamina(
+        gameScene.getSimState(),
+        gameScene.getSelectedTechId() ?? undefined,
+        10,
+      );
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Dropped ${res.staffName} stamina to ${res.stamina}%` : '[DEBUG] No staff available');
+    },
   },
 });
 
@@ -722,6 +751,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     state.metricsHistory ?? [],
     computeOpsKpis(state),
     state.auditLog ?? [],
+    getRoomsSnapshot(state),
   );
 });
 

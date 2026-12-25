@@ -19,6 +19,9 @@ export const ROLE_DEFAULTS: Readonly<
   green_tech: { skill: 42, speed: 55, stamina: 100, patience: 50, wagePerHour: 24 },
   lead_tech: { skill: 88, speed: 65, stamina: 100, patience: 75, wagePerHour: 45 },
   bench_tech: { skill: 72, speed: 50, stamina: 100, patience: 65, wagePerHour: 52 },
+  cage_cashier: { skill: 60, speed: 55, stamina: 100, patience: 80, wagePerHour: 22 },
+  cocktail_server: { skill: 45, speed: 78, stamina: 100, patience: 75, wagePerHour: 16 },
+  club_host: { skill: 65, speed: 62, stamina: 100, patience: 85, wagePerHour: 20 },
 };
 
 export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<FaultId, number>>>> = {
@@ -26,6 +29,9 @@ export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<Fau
   green_tech: { DOOR_OPEN_TILT: 100, TITO_JAM: 100, BUTTON_STUCK: 20, TOUCH_DRIFT: 15 },
   lead_tech: {},
   bench_tech: {},
+  cage_cashier: {},
+  cocktail_server: {},
+  club_host: {},
 };
 
 export const PART_COSTS: Readonly<Record<PartType, number>> = {

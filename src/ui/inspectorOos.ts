@@ -33,6 +33,9 @@ const ROLE_SHORT: Readonly<Record<StaffRole, string>> = {
   green_tech: 'Green',
   lead_tech: 'Lead',
   bench_tech: 'Bench',
+  cage_cashier: 'Cashier',
+  cocktail_server: 'Server',
+  club_host: 'Host',
 };
 
 export function createInspectorOos(callbacks: InspectorOosCallbacks): InspectorOosController {

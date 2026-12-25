@@ -6,9 +6,9 @@ import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diag
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CasinoRoomId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
-import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
 import { createAuditLogView } from './auditLogView';
@@ -25,6 +25,7 @@ import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
 import type { PartsRestockSnapshot } from './partsPanel';
 import { createPoliciesPanel } from './policiesPanel';
+import { createRoomsPanel } from './roomsPanel';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
@@ -104,6 +105,7 @@ export interface HudCallbacks {
   onSave?: () => boolean;
   onReset?: () => void;
   onCloseInspector?: () => void;
+  onUnlockRoom?: (roomId: CasinoRoomId) => { ok: boolean; reason?: string };
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -129,6 +131,7 @@ export interface HudController {
     metricsHistory?: readonly MetricsSnapshot[],
     opsKpis?: OpsKpiSummary,
     auditLog?: readonly AuditReportEntry[],
+    rooms?: readonly RoomSnapshot[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -146,7 +149,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.35.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -369,8 +372,19 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onFocusMachine: focusMachineFromDrawer,
   });
 
-  // Drawer 1: Build
+  // Drawer 1: Build (Floor | Rooms)
   const buildDrawer = drawers.createDrawer('hud-drawer-build', 'Build');
+  const buildTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const buildFloorTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Floor');
+  const buildRoomsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Rooms (0/5)');
+  buildFloorTabBtn.type = buildRoomsTabBtn.type = 'button';
+  const roomsPanel = createRoomsPanel({
+    onUnlockRoom: (roomId) => {
+      const res = callbacks.onUnlockRoom?.(roomId);
+      if (res?.ok) announce(`Unlocked ${roomId.replaceAll('_', ' ')}`);
+      else announce(res?.reason ?? 'Cannot unlock room right now');
+    },
+  });
   const buildGrid = createEl('div', 'hud-drawer-grid');
   const pennyBtn = createEl('button', 'hud-btn hud-drawer-btn', `Penny (${currencyFmt.format(CABINET_MODELS.penny.cost)})`);
   const cabinetBtn = createEl('button', 'hud-btn hud-drawer-btn', `Video (${currencyFmt.format(CABINET_MODELS.video.cost)})`);
@@ -407,7 +421,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   placeCageBtn.addEventListener('click', () => togglePlacement('place_stored_cage'));
   cancelPlaceBtn.addEventListener('click', () => cancelPlacement());
   buildGrid.append(pennyBtn, cabinetBtn, highLimitBtn, partsBtn, storageBtn, placeCageBtn, cancelPlaceBtn);
-  buildDrawer.body.append(buildGrid);
+  const selectBuildTab = (tab: 'floor' | 'rooms'): void => {
+    buildFloorTabBtn.setAttribute('aria-pressed', String(tab === 'floor'));
+    buildRoomsTabBtn.setAttribute('aria-pressed', String(tab === 'rooms'));
+    buildGrid.hidden = tab !== 'floor';
+    roomsPanel.element.hidden = tab !== 'rooms';
+  };
+  buildFloorTabBtn.addEventListener('click', () => selectBuildTab('floor'));
+  buildRoomsTabBtn.addEventListener('click', () => selectBuildTab('rooms'));
+  buildTabs.append(buildFloorTabBtn, buildRoomsTabBtn);
+  buildDrawer.body.append(buildTabs, buildGrid, roomsPanel.element);
+  selectBuildTab('floor');
 
   // Drawer 2: Staff
   const staffDrawer = drawers.createDrawer('hud-drawer-staff', 'Staff');
@@ -420,6 +444,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const hireRoles: readonly { role: StaffRole; label: string }[] = [
     { role: 'attendant', label: '+ Attendant' }, { role: 'green_tech', label: '+ Tech 0' },
     { role: 'lead_tech', label: '+ Lead Tech' }, { role: 'bench_tech', label: '+ Bench Tech' },
+    { role: 'cage_cashier', label: '+ Cashier' }, { role: 'cocktail_server', label: '+ Server' },
+    { role: 'club_host', label: '+ Club Host' },
   ];
   for (const { role, label } of hireRoles) {
     const btn = createEl('button', 'hud-btn hud-drawer-hire-btn hud-hire-btn', `${label} (${currencyFmt.format(HIRE_COSTS[role])})`);
@@ -730,6 +756,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     metricsHistory?: readonly MetricsSnapshot[],
     opsKpis?: OpsKpiSummary,
     auditLog?: readonly AuditReportEntry[],
+    rooms?: readonly RoomSnapshot[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -819,6 +846,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     } else if (latestAudit && latestAudit.id !== lastSeenAuditId) {
       lastSeenAuditId = latestAudit.id;
       auditReportModal.open(latestAudit);
+    }
+    if (rooms) {
+      roomsPanel.update(rooms, snapshot.cash);
+      const unlockedCount = rooms.filter((r) => r.unlocked).length;
+      buildRoomsTabBtn.textContent = `Rooms (${unlockedCount}/${rooms.length})`;
     }
     if (policies) {
       policiesPanel.update(

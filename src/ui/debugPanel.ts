@@ -42,6 +42,9 @@ export interface DebugPanelCallbacks {
   onSeedMetricsHistory?: () => void;
   onClearMetricsHistory?: () => void;
   onFireWithoutFinal?: () => void;
+  onUnlockAllRooms?: () => void;
+  onSpawnSupportStaff?: (role: 'cage_cashier' | 'cocktail_server' | 'club_host') => void;
+  onTestBreakRoomRecovery?: () => void;
 }
 
 export interface DebugPanelController {
@@ -308,6 +311,17 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Fire w/o Final', () => callbacks.onFireWithoutFinal?.(), 'danger'),
   );
 
+  // 12. Task 35: Rooms & Support
+  const task35Section = makeSection('Task 35: Rooms & Support');
+  task35Section.body.classList.add('hud-debug-grid-3');
+  task35Section.body.append(
+    makeDebugBtn('Unlock All Rooms', () => callbacks.onUnlockAllRooms?.(), 'ok'),
+    makeDebugBtn('+ Cashier', () => callbacks.onSpawnSupportStaff?.('cage_cashier'), 'accent'),
+    makeDebugBtn('+ Server', () => callbacks.onSpawnSupportStaff?.('cocktail_server'), 'accent'),
+    makeDebugBtn('+ Club Host', () => callbacks.onSpawnSupportStaff?.('club_host'), 'accent'),
+    makeDebugBtn('Test Break Room', () => callbacks.onTestBreakRoomRecovery?.(), 'warn'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -316,6 +330,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task32Section.root,
     task33Section.root,
     task34Section.root,
+    task35Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

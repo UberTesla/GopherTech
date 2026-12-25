@@ -38,6 +38,9 @@ const ROLE_LABELS: Readonly<Record<StaffRole, string>> = {
   green_tech: 'Green Tech',
   lead_tech: 'Lead Tech',
   bench_tech: 'Bench Tech',
+  cage_cashier: 'Cage Cashier',
+  cocktail_server: 'Cocktail Server',
+  club_host: 'Club Host',
 };
 
 const STATE_LABELS: Readonly<Record<TechState, string>> = {

@@ -157,6 +157,21 @@
   color: #67e8f9;
 }
 
+.hud-staff-role[data-role='cage_cashier'] {
+  border-color: #10b981;
+  color: #6ee7b7;
+}
+
+.hud-staff-role[data-role='cocktail_server'] {
+  border-color: #f43f5e;
+  color: #fda4af;
+}
+
+.hud-staff-role[data-role='club_host'] {
+  border-color: #a855f7;
+  color: #d8b4fe;
+}
+
 .hud-staff-loyal {
   padding: 1px 4px;
   border-radius: 4px;

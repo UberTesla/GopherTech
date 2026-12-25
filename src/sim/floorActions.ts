@@ -5,6 +5,7 @@ import { findPath, isInBounds, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { isPolicyEffective } from './policyConfig';
 import { getTaskPriority } from './priorities';
+import { isSupportRole } from './roomConfig';
 import { isTechOnDuty } from './shiftConfig';
 
 const MAX_FLOOR_EVENTS = 40;
@@ -209,7 +210,7 @@ export function deployStoredMachine(
 }
 
 export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
-  if (!isTechOnDuty(state, tech) || tech.role === 'bench_tech') return false;
+  if (!isTechOnDuty(state, tech) || tech.role === 'bench_tech' || isSupportRole(tech.role)) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const hlPrio = isPolicyEffective(state, 'highLimitPriority');
   const candidates = state.machines
@@ -248,7 +249,7 @@ export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
 }
 
 export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant' || !isTechOnDuty(state, tech)) return false;
+  if (tech.role === 'attendant' || isSupportRole(tech.role) || !isTechOnDuty(state, tech)) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter(
@@ -279,7 +280,7 @@ export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
 }
 
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant' || !isTechOnDuty(state, tech) || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
+  if (tech.role === 'attendant' || isSupportRole(tech.role) || !isTechOnDuty(state, tech) || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter((m) => {

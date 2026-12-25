@@ -9,6 +9,7 @@ import { tryStartBenchRefurb } from './parts';
 import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { POLICY_TUNING, getEffectiveAutoCompMode } from './policyConfig';
+import { isSupportRole } from './roomConfig';
 import { recordShiftMetric } from './shiftConfig';
 import { findNearestTilePath, roundPos } from './techHelpers';
 
@@ -268,6 +269,7 @@ export function offerPlayersClub(
   state: SimState,
   patronId: string,
   rng: () => number = Math.random,
+  bonusChance = 0,
 ): { joined: boolean; reason?: string; playerName?: string } {
   const patron = state.patrons.find((p) => p.id === patronId);
   if (!patron) return { joined: false, reason: 'Guest not on floor' };
@@ -276,7 +278,7 @@ export function offerPlayersClub(
   }
 
   const happiness = getPatronHappiness(patron);
-  const chance = getPlayersClubJoinChance(happiness);
+  const chance = Math.max(0.05, Math.min(0.98, getPlayersClubJoinChance(happiness) + bonusChance));
   recordOpsMetric(state, 'clubPitches', 1);
   if (rng() < chance) {
     const name = generateGuestName(state.patrons, rng);
@@ -551,7 +553,12 @@ export function commandStaffContextually(
     if (!machine) return { ok: false, reason: 'not_applicable' };
     const cabLabel = getCabinetDisplayName(machine);
 
-    if (machine.state === 'JACKPOT_LOCKUP' && !machine.needsPayout && tech.role !== 'bench_tech') {
+    if (
+      machine.state === 'JACKPOT_LOCKUP' &&
+      !machine.needsPayout &&
+      tech.role !== 'bench_tech' &&
+      !isSupportRole(tech.role)
+    ) {
       const techTile = roundPos(tech.pos);
       const adj = findCabinetInteractionTile(state.grid, techTile, machine);
       if (adj === null) {
@@ -578,6 +585,7 @@ export function commandStaffContextually(
       !machine.pendingInstall &&
       !machine.pendingRemoval &&
       tech.role !== 'attendant' &&
+      !isSupportRole(tech.role) &&
       (machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE')
     ) {
       if (runCoinTest(state, machine.id, tech.id)) {

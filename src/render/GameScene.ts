@@ -18,6 +18,7 @@ import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
 import { countWaitingForGaming, getGamingMood, getMaxPrioritySlots, isPolicyEffective } from '../sim/policyConfig';
 import { getEffectiveTaskPriorities } from '../sim/priorities';
+import { isSupportRole } from '../sim/roomConfig';
 import { getStaffAssignedShift } from '../sim/shiftConfig';
 import {
   getPromotionEligibility,
@@ -778,9 +779,10 @@ export class GameScene extends Phaser.Scene {
       const cabAtHover = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
       if (cabAtHover) {
         const isActionable =
-          (cabAtHover.state === 'JACKPOT_LOCKUP' && !cabAtHover.needsPayout && selectedTech.role !== 'bench_tech') ||
-          (Boolean(cabAtHover.needsCoinTest) && selectedTech.role !== 'attendant') ||
-          ((cabAtHover.activeFaultId !== null || cabAtHover.state === 'PARTS_DONOR') && cabAtHover.state !== 'REBOOTING');
+          !isSupportRole(selectedTech.role) &&
+          ((cabAtHover.state === 'JACKPOT_LOCKUP' && !cabAtHover.needsPayout && selectedTech.role !== 'bench_tech') ||
+            (Boolean(cabAtHover.needsCoinTest) && selectedTech.role !== 'attendant') ||
+            ((cabAtHover.activeFaultId !== null || cabAtHover.state === 'PARTS_DONOR') && cabAtHover.state !== 'REBOOTING'));
         if (isActionable) {
           this.hoveredTile = { x: cabAtHover.pos.x, y: cabAtHover.pos.y };
           this.setCanvasCursor(true);
@@ -1063,7 +1065,7 @@ export class GameScene extends Phaser.Scene {
       machine.assignedTechId;
     const resolvedTech =
       (rawTechId !== null ? this.simState.techs.find((t) => t.id === rawTechId) : undefined) ??
-      this.simState.techs.find((t) => t.role !== 'bench_tech') ??
+      this.simState.techs.find((t) => t.role !== 'bench_tech' && !isSupportRole(t.role)) ??
       this.simState.techs[0];
     const assignedTechId = resolvedTech?.id ?? null;
     const assignedTechName = resolvedTech?.name ?? null;
@@ -1075,7 +1077,7 @@ export class GameScene extends Phaser.Scene {
         : 0;
     const eligibleDonorIds = getEligibleDonorMachines(this.simState, machine.id).map((m) => m.id);
     const dispatchableStaff = this.simState.techs
-      .filter((t) => t.role !== 'bench_tech')
+      .filter((t) => t.role !== 'bench_tech' && !isSupportRole(t.role))
       .map((t) => ({ id: t.id, name: t.name, role: t.role, state: t.state }));
     const dismissCheck = canDismissInspectorEarly(this.simState);
     this.onSelectMachine({

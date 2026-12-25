@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
+import type { ActiveFloorEvent, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -29,10 +29,12 @@ import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
 import { applyGamingFine, runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
 import { POLICY_TUNING, clampGamingMood } from './policyConfig';
-import { getStaffRoleLabel } from './progression';
+import { getStaffRoleLabel, pickUniqueStaffName } from './progression';
+import { unlockAllRooms } from './rooms';
+import { getEffectiveShiftState } from './shiftConfig';
 import { transitionToShift } from './shifts';
-import { TECH_TUNING } from './techHelpers';
-import { clampReputation, getCounters, pushEvent } from './worldSetup';
+import { TECH_TUNING, createTech } from './techHelpers';
+import { clampReputation, findWalkableSpawnTile, getCounters, pushEvent } from './worldSetup';
 
 export const DEBUG_CONFIG = {
   cashStep: 5000,
@@ -628,4 +630,45 @@ export function debugFireWithoutFinal(
   const staffName = target.name;
   const result = fireStaff(state, target.id, () => 0);
   return { staffName, result };
+}
+
+export function debugUnlockAllRooms(state: SimState): number {
+  return unlockAllRooms(state, true);
+}
+
+export function debugSpawnSupportStaff(
+  state: SimState,
+  role: Extract<StaffRole, 'cage_cashier' | 'cocktail_server' | 'club_host'>,
+): { id: string; name: string; role: StaffRole } | null {
+  const spawn = findWalkableSpawnTile(state);
+  if (!spawn) return null;
+  const counters = getCounters(state);
+  counters.tech += 1;
+  const picked = pickUniqueStaffName(state.techs);
+  const shift = getEffectiveShiftState(state).current;
+  const tech = createTech(`tech-${counters.tech}`, picked.fullName, spawn.x, spawn.y, role, {
+    firstName: picked.firstName,
+    lastName: picked.lastName,
+  });
+  tech.assignedShift = shift;
+  state.techs.push(tech);
+  pushEvent(state, spawn.x, spawn.y, `+${getStaffRoleLabel(tech).toUpperCase()}`, 'repair');
+  return { id: tech.id, name: tech.name, role };
+}
+
+export function debugDropStaffStamina(
+  state: SimState,
+  techId?: string,
+  targetStamina = 10,
+): { staffName: string; stamina: number } | null {
+  const tech =
+    (techId ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => !t.suspended) ??
+    state.techs[0];
+  if (!tech) return null;
+  tech.stamina = Math.max(0, Math.min(TECH_TUNING.maxStat, targetStamina));
+  releaseTechAssignments(state, tech);
+  tech.state = 'IDLE';
+  pushEvent(state, tech.pos.x, tech.pos.y, 'FATIGUED', 'warn');
+  return { staffName: tech.name, stamina: tech.stamina };
 }

@@ -44,6 +44,9 @@ export const DEFAULT_TASK_PRIORITIES: Readonly<Record<StaffRole, Readonly<Record
   green_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
   lead_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
   bench_tech: { MALFUNCTIONS: 3, INSTALLS: 0, CUSTOMER_SERVICE: 0, convert_player: 0, BENCH_REPAIR: 1, ORDERS: 2 },
+  cage_cashier: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 0, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
+  cocktail_server: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 0, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
+  club_host: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 0, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
 };
 
 export const DEFAULT_PART_PAR_LEVELS: Readonly<Record<PartType, number>> = {
@@ -69,6 +72,7 @@ export function clampPriorityLevel(level: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 export function getRelevantTaskCategories(role: StaffRole): readonly TaskCategory[] {
+  if (role === 'cage_cashier' || role === 'cocktail_server' || role === 'club_host') return [];
   if (role === 'attendant') return ['CUSTOMER_SERVICE', 'convert_player'];
   if (role === 'bench_tech') return ['BENCH_REPAIR', 'ORDERS', 'MALFUNCTIONS', 'INSTALLS'];
   return ['MALFUNCTIONS', 'INSTALLS', 'CUSTOMER_SERVICE'];

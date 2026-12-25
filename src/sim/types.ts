@@ -75,11 +75,18 @@ export type FaultId =
   | 'PSU_FAULT'
   | 'RAM_CLEAR_TILT';
 
-export type StaffRole = 'attendant' | 'green_tech' | 'lead_tech' | 'bench_tech';
+export type StaffRole =
+  | 'attendant'
+  | 'green_tech'
+  | 'lead_tech'
+  | 'bench_tech'
+  | 'cage_cashier'
+  | 'cocktail_server'
+  | 'club_host';
 
 export type TechTier = '0' | 'I' | 'II';
 
-export type StaffRoleBadge = 'ATT' | 'T0' | 'T1' | 'T2' | 'LEAD' | 'BENCH';
+export type StaffRoleBadge = 'ATT' | 'T0' | 'T1' | 'T2' | 'LEAD' | 'BENCH' | 'CAGE' | 'BAR' | 'HOST';
 
 export type DisciplineLevel = 0 | 1 | 2 | 3;
 
@@ -233,7 +240,9 @@ export type FloorJobKind =
   | 'coin_test'
   | 'hand_pay'
   | 'internal_audit'
-  | 'convert_player';
+  | 'convert_player'
+  | 'serve_drink'
+  | 'host_pitch';
 
 export interface TechFloorJob {
   machineId: string;
@@ -476,6 +485,22 @@ export type PatronTier = 'bronze' | 'silver' | 'gold' | 'platinum';
 
 export type CompKind = 'drink' | 'free_play' | 'meal';
 
+export type CasinoRoomId =
+  | 'main_cage'
+  | 'service_bar'
+  | 'players_club_desk'
+  | 'break_room'
+  | 'restrooms';
+
+export interface CasinoRoom {
+  id: CasinoRoomId;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  unlockedAtSec: number;
+}
+
 export interface Patron {
   id: string;
   x: number;
@@ -493,6 +518,8 @@ export interface Patron {
   trackedNetWin?: number;
   clubPitchCooldownUntilSec?: number;
   lastPositiveEventSec?: number;
+  sessionElapsedSec?: number;
+  lastServiceDrinkSec?: number;
   activityLog?: ActivityLogEntry[];
 }
 
@@ -576,5 +603,6 @@ export interface SimState {
   metricsHistory?: MetricsSnapshot[];
   opsAccum?: OpsMetricsAccum;
   lastMetricsSampleSec?: number;
+  rooms?: CasinoRoom[];
   inspector: InspectorState;
 }
