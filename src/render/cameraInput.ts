@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { CAMERA_LIMITS } from './iso';
 
 const TWIST_THRESHOLD_RAD = Math.PI / 4;
+const PINCH_ZOOM_DEADZONE_PX = 14;
+const TRACKPAD_PAN_HOLD_MS = 260;
+const TRACKPAD_WHEEL_MAX_DY = 48;
 const SUPPORTS_POPOVER =
   typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
@@ -36,14 +39,24 @@ export class IsoCameraInput {
   private dragOrigin: { x: number; y: number; lastX: number; lastY: number } | null = null;
   private isDragging = false;
   private lastPinchDist: number | null = null;
+  private pinchStartDist: number | null = null;
+  private pinchZoomUnlocked = false;
+  private wasMultiTouch = false;
   private lastPinchMid: { x: number; y: number } | null = null;
   private lastPinchAngle: number | null = null;
   private twistAccumRad = 0;
+  private trackpadPanUntilMs = 0;
   private blockCanvasUntilMs = 0;
   private panKeys: PanKeys = {};
 
   private readonly handleCanvasPointerLeave = (): void => {
     this.callbacks.onHoverLeave?.();
+  };
+
+  private readonly handleCanvasWheel = (event: WheelEvent): void => {
+    if (event.ctrlKey) {
+      event.preventDefault();
+    }
   };
 
   private readonly handleWindowInputCapture = (event: Event): void => {
@@ -61,6 +74,9 @@ export class IsoCameraInput {
       this.dragOrigin = null;
       this.isDragging = false;
       this.lastPinchDist = null;
+      this.pinchStartDist = null;
+      this.pinchZoomUnlocked = false;
+      this.wasMultiTouch = false;
       this.lastPinchMid = null;
       this.lastPinchAngle = null;
       this.twistAccumRad = 0;
@@ -71,7 +87,8 @@ export class IsoCameraInput {
     this.scene = scene;
     this.callbacks = callbacks;
 
-    scene.input.addPointer(1);
+    scene.input.addPointer(2);
+    scene.game.canvas.style.touchAction = 'none';
     scene.input.mouse?.disableContextMenu();
     scene.input.on('pointerdown', this.handlePointerDown, this);
     scene.input.on('pointermove', this.handlePointerMove, this);
@@ -83,6 +100,7 @@ export class IsoCameraInput {
     window.addEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
     window.addEventListener('click', this.handleWindowInputCapture, { capture: true });
     scene.game.canvas.addEventListener('pointerleave', this.handleCanvasPointerLeave);
+    scene.game.canvas.addEventListener('wheel', this.handleCanvasWheel, { passive: false });
 
     const kb = scene.input.keyboard;
     if (kb) {
@@ -131,6 +149,7 @@ export class IsoCameraInput {
     window.removeEventListener('mousedown', this.handleWindowInputCapture, { capture: true });
     window.removeEventListener('click', this.handleWindowInputCapture, { capture: true });
     this.scene.game.canvas.removeEventListener('pointerleave', this.handleCanvasPointerLeave);
+    this.scene.game.canvas.removeEventListener('wheel', this.handleCanvasWheel);
     const kb = this.scene.input.keyboard;
     if (kb) {
       kb.off('keydown-ESC', this.handleEscape, this);
@@ -167,10 +186,26 @@ export class IsoCameraInput {
   private handleWheel(
     pointer: Phaser.Input.Pointer,
     _objs: Phaser.GameObjects.GameObject[],
-    _dx: number,
+    dx: number,
     dy: number,
   ): void {
     if (this.hasOpenOverlay() || (pointer.event && !this.isCanvasElement(pointer.event.target))) return;
+    const wheelEvent = pointer.event as WheelEvent | undefined;
+    if (wheelEvent?.ctrlKey) {
+      const factor = Math.exp(-dy * 0.01);
+      this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
+      return;
+    }
+    const now = performance.now();
+    const isTrackpadPan =
+      dx !== 0 ||
+      ((wheelEvent?.deltaMode ?? 0) === 0 && Math.abs(dy) < TRACKPAD_WHEEL_MAX_DY) ||
+      now < this.trackpadPanUntilMs;
+    if (isTrackpadPan) {
+      this.trackpadPanUntilMs = now + TRACKPAD_PAN_HOLD_MS;
+      this.callbacks.onPan(-dx, -dy);
+      return;
+    }
     const factor = dy > 0 ? 0.88 : 1.14;
     this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
   }
@@ -183,9 +218,13 @@ export class IsoCameraInput {
     if (!this.isCanvasElement(pointer.downElement) || this.isCanvasInputBlocked()) return;
     const active = this.getActivePointers();
     if (active.length >= 2) {
+      const dist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
       this.isDragging = true;
+      this.wasMultiTouch = true;
       this.dragOrigin = null;
-      this.lastPinchDist = Math.hypot(active[1].x - active[0].x, active[1].y - active[0].y);
+      this.lastPinchDist = dist;
+      this.pinchStartDist = dist;
+      this.pinchZoomUnlocked = false;
       this.lastPinchAngle = Math.atan2(active[1].y - active[0].y, active[1].x - active[0].x);
       this.twistAccumRad = 0;
       this.lastPinchMid = {
@@ -197,6 +236,9 @@ export class IsoCameraInput {
     this.dragOrigin = { x: pointer.x, y: pointer.y, lastX: pointer.x, lastY: pointer.y };
     this.isDragging = false;
     this.lastPinchDist = null;
+    this.pinchStartDist = null;
+    this.pinchZoomUnlocked = false;
+    this.wasMultiTouch = false;
     this.lastPinchMid = null;
     this.lastPinchAngle = null;
     this.twistAccumRad = 0;
@@ -220,7 +262,12 @@ export class IsoCameraInput {
       if (this.lastPinchMid !== null) {
         this.callbacks.onPan(midX - this.lastPinchMid.x, midY - this.lastPinchMid.y);
       }
-      if (this.lastPinchDist !== null && this.lastPinchDist > 1) {
+      if (!this.pinchZoomUnlocked && this.pinchStartDist !== null) {
+        if (Math.abs(dist - this.pinchStartDist) >= PINCH_ZOOM_DEADZONE_PX) {
+          this.pinchZoomUnlocked = true;
+        }
+      }
+      if (this.pinchZoomUnlocked && this.lastPinchDist !== null && this.lastPinchDist > 1) {
         this.callbacks.onZoomAt(dist / this.lastPinchDist, midX, midY);
       }
       if (this.lastPinchAngle !== null) {
@@ -237,6 +284,7 @@ export class IsoCameraInput {
       this.lastPinchAngle = angle;
       this.lastPinchMid = { x: midX, y: midY };
       this.isDragging = true;
+      this.wasMultiTouch = true;
       return;
     }
 
@@ -269,31 +317,39 @@ export class IsoCameraInput {
 
   private handlePointerUpOutside(): void {
     this.lastPinchDist = null;
+    this.pinchStartDist = null;
+    this.pinchZoomUnlocked = false;
     this.lastPinchMid = null;
     this.lastPinchAngle = null;
     this.twistAccumRad = 0;
     if (this.getActivePointers().length === 0) {
       this.dragOrigin = null;
       this.isDragging = false;
+      this.wasMultiTouch = false;
     }
   }
 
   private handlePointerUp(pointer: Phaser.Input.Pointer): void {
     const hadOrigin = this.dragOrigin !== null;
     const wasDragging = this.isDragging;
+    const wasMulti = this.wasMultiTouch;
     this.lastPinchDist = null;
+    this.pinchStartDist = null;
+    this.pinchZoomUnlocked = false;
     this.lastPinchMid = null;
     this.lastPinchAngle = null;
     this.twistAccumRad = 0;
     if (this.getActivePointers().length === 0) {
       this.dragOrigin = null;
       this.isDragging = false;
+      this.wasMultiTouch = false;
     }
     const isPrimaryTap = pointer.wasTouch || pointer.button === 0;
     const isRightClick = !pointer.wasTouch && pointer.button === 2;
     if (
       hadOrigin &&
       !wasDragging &&
+      !wasMulti &&
       !this.isCanvasInputBlocked() &&
       this.isCanvasElement(pointer.downElement) &&
       this.isCanvasElement(pointer.upElement)
