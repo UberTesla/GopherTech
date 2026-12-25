@@ -7,6 +7,7 @@ import type { CabinetFacing, CabinetModelId, GridPos } from './sim/types';
 import {
   CABINET_MODELS,
   assignTechToMachine,
+  canDismissInspectorEarly,
   cancelTechOverride,
   clearDisciplineStep,
   clearMachineOos,
@@ -38,6 +39,7 @@ import {
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
   deployStoredMachine,
+  dismissInspectorEarly,
   findFirstPartsCage,
   forceReopenWithoutCoinTest,
   getDebugSnapshot,
@@ -334,6 +336,11 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
+  onDismissInspector: () => {
+    const ok = dismissInspectorEarly(gameScene.getSimState());
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
   onCompleteManualDiagnosis: (machineId) => {
     const ok = completeManualDiagnosis(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
@@ -565,6 +572,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     },
     state.activityLog ?? [],
     getPolicyBandwidthSnapshot(state),
+    canDismissInspectorEarly(state),
   );
 });
 

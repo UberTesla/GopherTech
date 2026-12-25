@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
 import { getCabinetDisplayName, getCabinetModel } from '../sim/cabinets';
-import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
 import {
@@ -124,6 +124,8 @@ export interface MachineInspectionSnapshot {
   readonly strictCoinTestActive?: boolean;
   readonly gamingMood?: number;
   readonly waitingForGaming?: number;
+  readonly canDismissGaming?: boolean;
+  readonly dismissGamingReason?: string;
 }
 
 export interface CanvasHoverSnapshot {
@@ -208,6 +210,8 @@ export type EntityInspectionSnapshot =
       readonly onSiteTotalSec: number;
       readonly visitType: InspectorVisitType | null;
       readonly currentMachineId: string | null;
+      readonly canDismissEarly: boolean;
+      readonly dismissBlockedReason?: string;
     }
   | {
       readonly kind: 'cage';
@@ -1023,6 +1027,7 @@ export class GameScene extends Phaser.Scene {
     const dispatchableStaff = this.simState.techs
       .filter((t) => t.role !== 'bench_tech')
       .map((t) => ({ id: t.id, name: t.name, role: t.role, state: t.state }));
+    const dismissCheck = canDismissInspectorEarly(this.simState);
     this.onSelectMachine({
       machine, fault, ticket, inspector: this.simState.inspector,
       assignedTechId, assignedTechName, assignedTechMasteryPct,
@@ -1030,6 +1035,8 @@ export class GameScene extends Phaser.Scene {
       strictCoinTestActive: isPolicyEffective(this.simState, 'strictCoinTest'),
       gamingMood: getGamingMood(this.simState),
       waitingForGaming: countWaitingForGaming(this.simState),
+      canDismissGaming: dismissCheck.ok,
+      ...(dismissCheck.reason ? { dismissGamingReason: dismissCheck.reason } : {}),
     });
   }
 
@@ -1128,6 +1135,7 @@ export class GameScene extends Phaser.Scene {
           (m.state === 'REPAIRING' && m.activeFaultId !== null && Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard)) ||
           m.state === 'AWAITING_INSPECTOR',
       );
+      const dismissCheck = canDismissInspectorEarly(this.simState);
       this.onSelectEntity({
         kind: 'inspector',
         status: insp.status,
@@ -1137,6 +1145,8 @@ export class GameScene extends Phaser.Scene {
         onSiteTotalSec: insp.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec,
         visitType: insp.visitType,
         currentMachineId: currentMachine?.id ?? null,
+        canDismissEarly: dismissCheck.ok,
+        ...(dismissCheck.reason ? { dismissBlockedReason: dismissCheck.reason } : {}),
       });
       return;
     }

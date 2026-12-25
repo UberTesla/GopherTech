@@ -31,6 +31,8 @@ export interface CabinetInspectorData {
   readonly strictCoinTestActive?: boolean;
   readonly gamingMood?: number;
   readonly waitingForGaming?: number;
+  readonly canDismissGaming?: boolean;
+  readonly dismissGamingReason?: string;
 }
 
 export interface InspectorCallbacks {
@@ -39,6 +41,7 @@ export interface InspectorCallbacks {
   onMove: (machineId: string) => void;
   onStore: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
+  onDismissInspector?: () => void;
   onStartManualDiagnosis: (data: CabinetInspectorData) => void;
   onSwapFromDonor: (targetMachineId: string, donorMachineId: string) => void;
   onRestoreDonor: (machineId: string) => void;
@@ -351,7 +354,15 @@ export function createCabinetInspector(
     callbacks.onScheduleInspector('EMERGENCY');
   });
 
-  complianceActions.append(standardBoardBtn, emergencyBoardBtn);
+  const dismissBoardBtn = createEl('button', 'hud-btn hud-inspector-btn hud-compliance-btn', 'Dismiss Gaming');
+  dismissBoardBtn.type = 'button';
+  dismissBoardBtn.hidden = true;
+  dismissBoardBtn.addEventListener('click', () => {
+    if (dismissBoardBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onDismissInspector?.();
+  });
+
+  complianceActions.append(standardBoardBtn, emergencyBoardBtn, dismissBoardBtn);
   complianceBox.append(complianceHead, complianceActions);
 
   // Interactive Diagnostic Workbench CTA
@@ -727,6 +738,7 @@ export function createCabinetInspector(
       }
       if (inspector.status === 'IDLE') {
         complianceRing.element.hidden = true;
+        dismissBoardBtn.hidden = true;
         complianceNote.textContent = 'CPU security seal intact. Inspector required to open cage.';
         canScheduleStandard = true;
         canScheduleEmergency = true;
@@ -740,6 +752,7 @@ export function createCabinetInspector(
             ? COMPLIANCE_TUNING.emergencyEtaSec
             : COMPLIANCE_TUNING.standardEtaSec;
         complianceRing.element.hidden = false;
+        dismissBoardBtn.hidden = true;
         complianceRing.update(inspector.etaSec, total, 'warn');
         complianceNote.textContent = `Gaming inspector scheduled (${inspector.visitType}): ETA ${eta}s.`;
         canScheduleStandard = false;
@@ -761,6 +774,11 @@ export function createCabinetInspector(
         canScheduleEmergency = true;
         standardBoardBtn.textContent = `Extend Free (+${COMPLIANCE_TUNING.extendVisitSec}s)`;
         emergencyBoardBtn.textContent = `Extend +${COMPLIANCE_TUNING.extendVisitSec}s ($${COMPLIANCE_TUNING.extendFeeEmergency})`;
+        dismissBoardBtn.hidden = false;
+        dismissBoardBtn.setAttribute('aria-disabled', String(!data.canDismissGaming));
+        dismissBoardBtn.dataset.tooltip = data.canDismissGaming
+          ? 'Release Gaming early for a mood boost'
+          : (data.dismissGamingReason ?? 'Cannot dismiss Gaming right now');
       }
       standardBoardBtn.setAttribute('aria-disabled', String(!canScheduleStandard));
       emergencyBoardBtn.setAttribute('aria-disabled', String(!canScheduleEmergency));

@@ -175,6 +175,92 @@ function hasMachineAwaitingGaming(state: SimState): boolean {
   );
 }
 
+function finalizeInspectorDeparture(
+  state: SimState,
+  departX: number,
+  departY: number,
+  earlyDismiss: boolean,
+): void {
+  const inspector = state.inspector;
+  const cleared = inspector.sealedClearedThisVisit ?? 0;
+  const violations = inspector.violationsThisVisit ?? 0;
+  const wasSurprise = Boolean(inspector.isSurpriseAudit);
+
+  state.lastGamingVisitSec = state.elapsedSec;
+  if (cleared >= 2) {
+    const bonus = (cleared - 1) * GAMING_MOOD_TUNING.batchBonusPerExtraCab;
+    adjustGamingMood(state, bonus, `Batched ${cleared} sealed jobs in one visit`);
+    emitFloorEvent(state, departX, departY, 'BATCH BONUS!', 'repair');
+  }
+  if (violations === 0 && (cleared >= 1 || wasSurprise)) {
+    adjustGamingMood(state, GAMING_MOOD_TUNING.cleanVisitBonus, 'Clean Gaming visit');
+  }
+  if (earlyDismiss) {
+    adjustGamingMood(
+      state,
+      GAMING_MOOD_TUNING.earlyDismissMoodBonus,
+      'Dismissed Gaming inspector early',
+    );
+  }
+
+  inspector.status = 'IDLE';
+  inspector.etaSec = 0;
+  inspector.totalEtaSec = 0;
+  inspector.onSiteRemainingSec = 0;
+  inspector.onSiteTotalSec = 0;
+  inspector.visitType = null;
+  inspector.x = undefined;
+  inspector.y = undefined;
+  inspector.isSurpriseAudit = undefined;
+  inspector.graceRemainingSec = undefined;
+  inspector.graceViolationIssued = undefined;
+  inspector.sealedClearedThisVisit = undefined;
+  inspector.violationsThisVisit = undefined;
+  inspector.auditChecked = undefined;
+
+  appendFloorLog(state, {
+    category: 'gaming',
+    tone: earlyDismiss ? 'ok' : 'info',
+    action: 'GAMING',
+    detail: earlyDismiss
+      ? `Inspector dismissed early (+${GAMING_MOOD_TUNING.earlyDismissMoodBonus} mood)`
+      : 'Inspector departed floor',
+  });
+  emitFloorEvent(
+    state,
+    departX,
+    departY,
+    earlyDismiss ? 'GAMING DISMISSED' : 'GAMING DEPARTED',
+    earlyDismiss ? 'repair' : 'warn',
+  );
+}
+
+export function canDismissInspectorEarly(state: SimState): { ok: boolean; reason?: string } {
+  const inspector = state.inspector;
+  if (inspector.status !== 'ON_SITE') {
+    return { ok: false, reason: 'Gaming inspector is not on-site' };
+  }
+  if (inspector.isSurpriseAudit) {
+    return { ok: false, reason: 'Cannot dismiss a surprise Gaming audit early' };
+  }
+  if (isSealedActiveMachine(state)) {
+    return { ok: false, reason: 'Finish active sealed repair before dismissing Gaming' };
+  }
+  return { ok: true };
+}
+
+export function dismissInspectorEarly(state: SimState): boolean {
+  if (!canDismissInspectorEarly(state).ok) return false;
+  const entrance = findEntranceTile(state.grid);
+  finalizeInspectorDeparture(
+    state,
+    state.inspector.x ?? entrance.x,
+    state.inspector.y ?? entrance.y,
+    true,
+  );
+  return true;
+}
+
 export function tickInspector(state: SimState, dtSec: number): void {
   const inspector = state.inspector;
   if (dtSec <= 0) return;
@@ -251,42 +337,6 @@ export function tickInspector(state: SimState, dtSec: number): void {
       inspector.onSiteRemainingSec = 0;
       return;
     }
-    const departX = inspector.x;
-    const departY = inspector.y;
-    const cleared = inspector.sealedClearedThisVisit ?? 0;
-    const violations = inspector.violationsThisVisit ?? 0;
-    const wasSurprise = Boolean(inspector.isSurpriseAudit);
-
-    state.lastGamingVisitSec = state.elapsedSec;
-    if (cleared >= 2) {
-      const bonus = (cleared - 1) * GAMING_MOOD_TUNING.batchBonusPerExtraCab;
-      adjustGamingMood(state, bonus, `Batched ${cleared} sealed jobs in one visit`);
-      emitFloorEvent(state, departX, departY, 'BATCH BONUS!', 'repair');
-    }
-    if (violations === 0 && (cleared >= 1 || wasSurprise)) {
-      adjustGamingMood(state, GAMING_MOOD_TUNING.cleanVisitBonus, 'Clean Gaming visit');
-    }
-
-    inspector.status = 'IDLE';
-    inspector.etaSec = 0;
-    inspector.totalEtaSec = 0;
-    inspector.onSiteRemainingSec = 0;
-    inspector.onSiteTotalSec = 0;
-    inspector.visitType = null;
-    inspector.x = undefined;
-    inspector.y = undefined;
-    inspector.isSurpriseAudit = undefined;
-    inspector.graceRemainingSec = undefined;
-    inspector.graceViolationIssued = undefined;
-    inspector.sealedClearedThisVisit = undefined;
-    inspector.violationsThisVisit = undefined;
-    inspector.auditChecked = undefined;
-    appendFloorLog(state, {
-      category: 'gaming',
-      tone: 'info',
-      action: 'GAMING',
-      detail: 'Inspector departed floor',
-    });
-    emitFloorEvent(state, departX, departY, 'GAMING DEPARTED', 'warn');
+    finalizeInspectorDeparture(state, inspector.x, inspector.y, false);
   }
 }

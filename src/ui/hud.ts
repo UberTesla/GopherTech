@@ -79,6 +79,7 @@ export interface HudCallbacks {
   onKickGuest?: (machineId: string) => boolean;
   onCloseEntityCard?: () => void;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
+  onDismissInspector?: () => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
   onStartDiagnostic?: (machineId: string, techId?: string) => DiagnosticSession | null;
   onRunDiagnosticAction?: (machineId: string, actionId: string) => DiagnosticActionResult;
@@ -115,6 +116,7 @@ export interface HudController {
     restock?: PartsRestockSnapshot,
     activityLog?: readonly ActivityLogEntry[],
     policies?: PolicyBandwidthSnapshot,
+    canDismissGaming?: { ok: boolean; reason?: string },
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -132,7 +134,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -414,6 +416,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
           : 'Cannot schedule Gaming inspector right now',
       );
     },
+    onDismissInspector: () => {
+      announce(
+        callbacks.onDismissInspector?.()
+          ? 'Dismissed Gaming inspector early (+mood)'
+          : 'Cannot dismiss Gaming inspector right now',
+      );
+    },
   });
   policiesDrawer.body.append(policiesPanel.element);
 
@@ -480,6 +489,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onMove: (id) => callbacks.onMoveMachine?.(id),
     onStore: (id) => announce(callbacks.onStoreMachine?.(id) ? `Queued ${id.toUpperCase()} for removal` : `Cannot remove ${id.toUpperCase()} right now`),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? (t === 'EMERGENCY' ? 'Emergency Gaming call-in submitted' : 'Gaming inspector scheduled') : 'Cannot schedule inspector right now'),
+    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+mood)' : 'Cannot dismiss Gaming inspector right now'),
     onStartManualDiagnosis: (d) => diagnosticModal.open(d),
     onSwapFromDonor: (t, d) => announce(callbacks.onSwapFromDonor?.(t, d) ? `Swaptronics: ${d.toUpperCase()} → ${t.toUpperCase()}` : 'Swaptronics failed'),
     onRestoreDonor: (id) => announce(callbacks.onRestoreDonor?.(id) ? `Restored ${id.toUpperCase()}` : 'Missing stock'),
@@ -553,6 +563,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),
+    onDismissInspector: () => announce(callbacks.onDismissInspector?.() ? 'Dismissed Gaming inspector early (+mood)' : 'Cannot dismiss Gaming inspector right now'),
     onOpenPartsPanel: () => { selectOpsTab('parts'); opsDrawer.open(); },
     onMoveCage: (pos) => callbacks.onMoveCage?.(pos),
     onStoreCage: (pos) => {
@@ -615,6 +626,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     restock?: PartsRestockSnapshot,
     activityLog?: readonly ActivityLogEntry[],
     policies?: PolicyBandwidthSnapshot,
+    canDismissGaming?: { ok: boolean; reason?: string },
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -660,7 +672,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
     if (policies) {
-      policiesPanel.update(policies, snapshot.gamingMood, snapshot.waitingForGaming, snapshot.internalAuditActive);
+      policiesPanel.update(
+        policies,
+        snapshot.gamingMood,
+        snapshot.waitingForGaming,
+        snapshot.internalAuditActive,
+        snapshot.inspectorStatus,
+        canDismissGaming,
+      );
     }
 
     ticketsTabBtn.textContent = `Tickets (${tSummary.openCount})`;

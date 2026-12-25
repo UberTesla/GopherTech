@@ -55,7 +55,7 @@ export {
   formatLogTimestamp,
 } from './activityLog';
 export type { FloorLogInput } from './activityLog';
-export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
+export { COMPLIANCE_TUNING, canDismissInspectorEarly, dismissInspectorEarly, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
 import {
   getPromotionEligibility,

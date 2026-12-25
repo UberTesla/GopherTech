@@ -26,6 +26,7 @@ export interface EntityCardCallbacks {
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
+  onDismissInspector?: () => void;
   onOpenPartsPanel: () => void;
   onMoveCage: (pos: GridPos) => void;
   onStoreCage: (pos: GridPos) => void;
@@ -244,10 +245,15 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const inspActions = createEl('div', 'hud-entity-actions');
   const inspExtendFreeBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend +${COMPLIANCE_TUNING.extendVisitSec}s`);
   const inspExtendEmgBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend $${COMPLIANCE_TUNING.extendFeeEmergency}`);
-  inspExtendFreeBtn.type = inspExtendEmgBtn.type = 'button';
+  const inspDismissBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Dismiss Early (+Mood)');
+  inspExtendFreeBtn.type = inspExtendEmgBtn.type = inspDismissBtn.type = 'button';
   inspExtendFreeBtn.addEventListener('click', () => callbacks.onScheduleInspector('STANDARD'));
   inspExtendEmgBtn.addEventListener('click', () => callbacks.onScheduleInspector('EMERGENCY'));
-  inspActions.append(inspExtendFreeBtn, inspExtendEmgBtn);
+  inspDismissBtn.addEventListener('click', () => {
+    if (inspDismissBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onDismissInspector?.();
+  });
+  inspActions.append(inspExtendFreeBtn, inspExtendEmgBtn, inspDismissBtn);
   inspectorPane.append(inspTimerRow, inspCabBtn, inspActions);
 
   // --- Parts Cage Pane ---
@@ -435,6 +441,10 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         ? `On-site (${Math.ceil(entity.onSiteRemainingSec)}s left) · ${entity.currentMachineId.toUpperCase()}`
         : `On-site (${Math.ceil(entity.onSiteRemainingSec)}s left) · Ready for sealed faults`;
       inspCabBtn.hidden = entity.currentMachineId === null;
+      inspDismissBtn.setAttribute('aria-disabled', String(!entity.canDismissEarly));
+      inspDismissBtn.dataset.tooltip = entity.canDismissEarly
+        ? 'Release Gaming early for a mood boost'
+        : (entity.dismissBlockedReason ?? 'Cannot dismiss Gaming right now');
       return;
     }
 

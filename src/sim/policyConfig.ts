@@ -66,6 +66,7 @@ export const GAMING_MOOD_TUNING = {
   },
   batchBonusPerExtraCab: 8,
   cleanVisitBonus: 5,
+  earlyDismissMoodBonus: 8,
   annoyedFineMultMid: 1.5,
   annoyedFineMultHigh: 2.0,
   surpriseAuditCheckIntervalSec: 45,

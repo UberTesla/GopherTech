@@ -9,11 +9,13 @@ import {
   POLICY_TUNING,
   PROMOTION_TUNING,
   applyGamingFine,
+  canDismissInspectorEarly,
   claimNextConvertPlayerJob,
   completeInternalAudit,
   createDefaultWorld,
   debugSetGamingMood,
   debugSpawnHappyAnonymousGuest,
+  dismissInspectorEarly,
   forceReopenWithoutCoinTest,
   getDefaultTaskPriorities,
   getGamingFineMultiplier,
@@ -318,5 +320,45 @@ describe('Task 32: floor policies, management bandwidth, Gaming mood, fines & in
     }
     expect(patron.isTracked).toBe(true);
     expect(patron.playerName).toBeTruthy();
+  });
+
+  it('allows early Gaming dismissal with a mood boost while blocking during surprise audits or active sealed repairs', () => {
+    const state = createDefaultWorld();
+    state.gamingMood = 60;
+
+    // Blocked when IDLE or SCHEDULED
+    expect(canDismissInspectorEarly(state).ok).toBe(false);
+    expect(dismissInspectorEarly(state)).toBe(false);
+    expect(scheduleInspector(state, 'STANDARD')).toBe(true);
+    expect(dismissInspectorEarly(state)).toBe(false);
+
+    // Blocked during a surprise audit
+    state.inspector.status = 'IDLE';
+    expect(triggerSurpriseGamingAudit(state)).toBe(true);
+    expect(canDismissInspectorEarly(state).ok).toBe(false);
+    expect(dismissInspectorEarly(state)).toBe(false);
+
+    // Blocked while a sealed cabinet is actively REPAIRING
+    state.inspector.isSurpriseAudit = false;
+    state.inspector.auditChecked = true;
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-7');
+    state.machines[cabIdx] = {
+      ...state.machines[cabIdx],
+      state: 'REPAIRING',
+      activeFaultId: 'RAM_CLEAR_TILT',
+    };
+    expect(canDismissInspectorEarly(state).ok).toBe(false);
+    expect(dismissInspectorEarly(state)).toBe(false);
+
+    // Allowed once no sealed repair is active -> resets to IDLE and boosts mood
+    state.machines[cabIdx] = {
+      ...state.machines[cabIdx],
+      state: 'IDLE',
+      activeFaultId: null,
+    };
+    expect(canDismissInspectorEarly(state).ok).toBe(true);
+    expect(dismissInspectorEarly(state)).toBe(true);
+    expect(state.inspector.status).toBe('IDLE');
+    expect(getGamingMood(state)).toBe(60 + GAMING_MOOD_TUNING.earlyDismissMoodBonus);
   });
 });

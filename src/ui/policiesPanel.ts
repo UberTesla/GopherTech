@@ -1,5 +1,5 @@
 import './policiesPanel.css';
-import type { AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorVisitType, PolicyKey } from '../sim/types';
+import type { AutoCompOnKickMode, AutoRestockMode, FloorPolicies, GamingMoodTier, InspectorStatus, InspectorVisitType, PolicyKey } from '../sim/types';
 import { POLICY_TUNING, getGamingMoodTier } from '../sim/policyConfig';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 
@@ -7,6 +7,7 @@ export interface PoliciesPanelCallbacks {
   onSetPolicy: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
   onRunInternalAudit: () => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
+  onDismissInspector?: () => void;
 }
 
 export interface PoliciesPanelController {
@@ -16,6 +17,8 @@ export interface PoliciesPanelController {
     gamingMood: number,
     waitingForGaming: number,
     internalAuditActive: boolean,
+    inspectorStatus?: InspectorStatus,
+    canDismiss?: { ok: boolean; reason?: string },
   ) => void;
 }
 
@@ -216,7 +219,15 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
   callGamingBtn.type = 'button';
   callGamingBtn.dataset.tooltip = 'Schedule a Standard Gaming inspector visit';
   callGamingBtn.addEventListener('click', () => callbacks.onScheduleInspector('STANDARD'));
-  compActions.append(auditBtn, callGamingBtn);
+  const dismissGamingBtn = createEl('button', 'hud-btn hud-policy-call-btn hud-entity-ok-btn', 'Dismiss Gaming');
+  dismissGamingBtn.type = 'button';
+  dismissGamingBtn.hidden = true;
+  dismissGamingBtn.dataset.tooltip = 'Release Gaming early for a mood boost';
+  dismissGamingBtn.addEventListener('click', () => {
+    if (dismissGamingBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onDismissInspector?.();
+  });
+  compActions.append(auditBtn, callGamingBtn, dismissGamingBtn);
   compSection.append(compTitle, compActions);
 
   panel.append(bwBox, list, compSection);
@@ -226,6 +237,8 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     gamingMood: number,
     waitingForGaming: number,
     internalAuditActive: boolean,
+    inspectorStatus: InspectorStatus = 'IDLE',
+    canDismiss: { ok: boolean; reason?: string } = { ok: false },
   ): void {
     const pausedSet = new Set(snapshot.pausedPolicies);
     bwLabel.textContent = `Bandwidth: ${snapshot.used} / ${snapshot.capacity}`;
@@ -281,6 +294,16 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
       auditBtn.dataset.tooltip = 'Requires an active Lead Tech or Tech II';
     } else {
       auditBtn.dataset.tooltip = 'Pulls Lead/Tech II to fix MEAL flags, queue coin tests, and buffer Gaming mood';
+    }
+
+    const onSite = inspectorStatus === 'ON_SITE';
+    callGamingBtn.hidden = onSite;
+    dismissGamingBtn.hidden = !onSite;
+    if (onSite) {
+      dismissGamingBtn.setAttribute('aria-disabled', String(!canDismiss.ok));
+      dismissGamingBtn.dataset.tooltip = canDismiss.ok
+        ? 'Release Gaming early for a mood boost'
+        : (canDismiss.reason ?? 'Cannot dismiss Gaming right now');
     }
   }
 
