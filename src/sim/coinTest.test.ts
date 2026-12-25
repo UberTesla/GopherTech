@@ -158,7 +158,7 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
         stage: 'triage',
         remainingSuspectIds: ['rc-reel-dispute'],
         clues: [],
-        stepsTaken: 0,
+        stepsTaken: [],
         intermittent: false,
         disputedJackpot: true,
         soaked: false,
