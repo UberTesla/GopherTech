@@ -161,7 +161,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.37.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.37.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -390,6 +390,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const buildFloorTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Floor');
   const buildRoomsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Rooms (0/5)');
   buildFloorTabBtn.type = buildRoomsTabBtn.type = 'button';
+  buildFloorTabBtn.dataset.tooltip = 'Place cabinets, Parts Cages, and stored equipment';
+  buildRoomsTabBtn.dataset.tooltip = 'Unlock, place, move, and edit Casino Rooms';
   const roomsPanel = createRoomsPanel({
     onUnlockRoom: (roomId) => {
       const res = callbacks.onUnlockRoom?.(roomId);
@@ -399,6 +401,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onStartPlaceRoom: (roomId) => {
       buildDrawer.close();
       callbacks.onStartPlaceRoom?.(roomId);
+    },
+    onMoveRoom: (roomId) => {
+      buildDrawer.close();
+      callbacks.onMoveRoom?.(roomId);
     },
     onSelectRoom: (roomId) => {
       if (window.innerWidth < 600) drawers.closeAll();
@@ -414,6 +420,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const placeCageBtn = createEl('button', 'hud-btn hud-drawer-btn hud-storage-btn', 'Place Cage (0)');
   const cancelPlaceBtn = createEl('button', 'hud-btn hud-drawer-btn', 'Cancel Placement');
   pennyBtn.type = cabinetBtn.type = highLimitBtn.type = partsBtn.type = storageBtn.type = placeCageBtn.type = cancelPlaceBtn.type = 'button';
+  pennyBtn.dataset.tooltip = `Low-denom cabinet (${CABINET_MODELS.penny.defaultParHoldPct}% default par · steady traffic)`;
+  cabinetBtn.dataset.tooltip = `Mid-denom video slot (${CABINET_MODELS.video.defaultParHoldPct}% default par · balanced returns)`;
+  highLimitBtn.dataset.tooltip = `High-limit cabinet (${CABINET_MODELS.high_limit.defaultParHoldPct}% default par · VIP jackpots)`;
+  partsBtn.dataset.tooltip = 'Place a Parts Cage for tech part pickups & Bench Tech core repairs';
+  storageBtn.dataset.tooltip = 'Deploy a stored cabinet back onto the floor';
+  placeCageBtn.dataset.tooltip = 'Place a backroom Parts Cage back onto the floor';
+  cancelPlaceBtn.dataset.tooltip = 'Exit placement mode (Esc / Right-click)';
   placeCageBtn.hidden = true;
   cancelPlaceBtn.hidden = true;
   const toggleCabinetModel = (modelId: CabinetModelId): void => {
@@ -460,6 +473,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const staffHireTabBtn = createEl('button', 'hud-btn hud-drawer-tab', '+ Hire');
   const staffDiscTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Discipline (0)');
   staffRosterTabBtn.type = staffHireTabBtn.type = staffDiscTabBtn.type = 'button';
+  staffRosterTabBtn.dataset.tooltip = 'Active staff, shift assignments, priorities, and status filters';
+  staffHireTabBtn.dataset.tooltip = 'Hire slot floor techs and casino support staff';
+  staffDiscTabBtn.dataset.tooltip = 'View coaching, write-ups, suspensions, and disputes';
   const disciplineLogView = createDisciplineLogView();
   const hirePanel = createEl('div', 'hud-hire-panel');
   const hireGroups: readonly {
@@ -526,6 +542,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const analyticsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Analytics');
   const logTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Log');
   ticketsTabBtn.type = partsTabBtn.type = analyticsTabBtn.type = logTabBtn.type = 'button';
+  ticketsTabBtn.dataset.tooltip = 'Open faults, escalations, and priority queue';
+  partsTabBtn.dataset.tooltip = 'Part stock, Core Bin refurbishing, orders, and auto-restock';
+  analyticsTabBtn.dataset.tooltip = 'Floor KPIs, Actual vs. Theo charts, and cabinet leaderboard';
+  logTabBtn.dataset.tooltip = 'Chronological floor events, payouts, and compliance log';
   const selectOpsTab = (tab: 'tickets' | 'parts' | 'analytics' | 'log'): void => {
     ticketsTabBtn.setAttribute('aria-pressed', String(tab === 'tickets'));
     partsTabBtn.setAttribute('aria-pressed', String(tab === 'parts'));
@@ -550,6 +570,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const policiesMainTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Policies');
   const auditsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Audits (0)');
   policiesMainTabBtn.type = auditsTabBtn.type = 'button';
+  policiesMainTabBtn.dataset.tooltip = 'Toggle floor automation & compliance policies using Management Bandwidth';
+  auditsTabBtn.dataset.tooltip = 'Review past internal and Gaming audit reports';
   const auditLogView = createAuditLogView({
     onOpenReport: (report) => auditReportModal.open(report),
   });
@@ -702,6 +724,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const policiesNavBadge = createEl('span', 'hud-nav-badge', '(0/0)');
   policiesNavBtn.append(createEl('span', undefined, 'Policies'), policiesNavBadge);
   buildNavBtn.type = staffNavBtn.type = opsNavBtn.type = policiesNavBtn.type = 'button';
+  buildNavBtn.dataset.tooltip = 'Build cabinets, Parts Cages, and Casino Rooms';
+  staffNavBtn.dataset.tooltip = 'Manage staff roster, hiring, shifts, priorities, and discipline';
+  opsNavBtn.dataset.tooltip = 'View open tickets, Parts Cage stock, Floor Analytics, and Activity Log';
+  policiesNavBtn.dataset.tooltip = 'Configure Floor Policies, Management Bandwidth, and Compliance Audits';
 
   buildDrawer.bindTrigger(buildNavBtn);
   staffDrawer.bindTrigger(staffNavBtn);
@@ -790,6 +816,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       mode === 'place_room' ||
       mode === 'move_room';
     statusRotateBtn.hidden = !isRotateMode;
+    statusRotateBtn.dataset.tooltip =
+      mode === 'place_room' || mode === 'move_room'
+        ? 'Rotate room footprint & doorway (Hotkey: R)'
+        : 'Rotate cabinet front facing (Hotkey: R)';
     statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
     if (message) announce(message);
     else if (mode === 'cabinet') announce(`Tap an empty tile to place ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);

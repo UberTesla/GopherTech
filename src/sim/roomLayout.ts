@@ -1,7 +1,7 @@
 import type { CabinetFacing, CasinoRoom, CasinoRoomId, GridPos, SimState } from './types';
 import { appendFloorLog } from './activityLog';
 import { emitFloorEvent } from './floorActions';
-import { isInBounds, manhattanDistance } from './pathfinding';
+import { findPath, isInBounds, manhattanDistance } from './pathfinding';
 import {
   CASINO_ROOM_DEFS,
   ROOM_BLUEPRINT_REFUND_RATIO,
@@ -31,7 +31,53 @@ const DOOR_OFFSETS: Readonly<Record<CabinetFacing, GridPos>> = {
   W: { x: -1, y: 0 },
 };
 
-const STARTER_BREAK_ROOM_BOUNDS = { x: 1, y: 1, width: 3, height: 2 } as const;
+export function ensureStarterBreakRoom(state: SimState): boolean {
+  const rooms = state.rooms ?? [];
+  if (rooms.some((r) => r.id === 'break_room')) return false;
+
+  const { grid } = state;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let found = false;
+
+  for (let y = 0; y < grid.height; y += 1) {
+    for (let x = 0; x < grid.width; x += 1) {
+      if (grid.tiles[y][x].type === 'break_room') {
+        found = true;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (!found) return false;
+
+  const def = CASINO_ROOM_DEFS.break_room;
+  const width = Math.min(grid.width - minX, Math.max(def.minWidth, maxX - minX + 1));
+  const height = Math.min(grid.height - minY, Math.max(def.minHeight, maxY - minY + 1));
+  const { doorTile, facing } = getDefaultDoorForRoom(
+    { x: minX, y: minY, width, height },
+    grid.width,
+    grid.height,
+  );
+  if (!state.rooms) {
+    state.rooms = [];
+  }
+  state.rooms.push({
+    id: 'break_room',
+    x: minX,
+    y: minY,
+    width,
+    height,
+    doorTile,
+    facing,
+    unlockedAtSec: 0,
+  });
+  return true;
+}
 
 function meetsMinSize(roomId: CasinoRoomId, width: number, height: number): boolean {
   const def = CASINO_ROOM_DEFS[roomId];
@@ -199,7 +245,6 @@ function findNearestWalkableRescueTile(state: SimState, origin: GridPos): GridPo
 export function syncRoomWalkability(state: SimState): void {
   const { grid } = state;
   const rooms = state.rooms ?? [];
-  const hasBreakRoomObj = rooms.some((r) => r.id === 'break_room');
 
   // 1. Restore base walkability on floor / break_room tiles
   for (let y = 0; y < grid.height; y += 1) {
@@ -208,14 +253,8 @@ export function syncRoomWalkability(state: SimState): void {
       if (tile.type === 'floor') {
         tile.walkable = true;
       } else if (tile.type === 'break_room') {
-        if (hasBreakRoomObj) {
-          tile.type = 'floor';
-          tile.walkable = true;
-        } else if (isTileInRoom(STARTER_BREAK_ROOM_BOUNDS, { x, y })) {
-          tile.walkable = true;
-        } else {
-          tile.walkable = true;
-        }
+        tile.type = 'floor';
+        tile.walkable = true;
       } else if (tile.type === 'entrance') {
         tile.walkable = true;
       }
@@ -282,6 +321,28 @@ export function syncRoomWalkability(state: SimState): void {
 }
 
 export function repathRoomStaff(state: SimState, roomId: CasinoRoomId): void {
+  if (roomId === 'break_room') {
+    const breakRoom = getRoom(state, 'break_room');
+    const door = breakRoom
+      ? getRoomDoorTile(breakRoom, state.grid.width, state.grid.height)
+      : null;
+    for (const tech of state.techs) {
+      if (tech.state !== 'RESTING') continue;
+      if (!breakRoom || !door) {
+        tech.path = [];
+        tech.state = 'IDLE';
+        if (tech.override?.kind === 'FORCE_REST') {
+          tech.override = undefined;
+        }
+        continue;
+      }
+      const rounded = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
+      if (!isTileInRoom(breakRoom, rounded)) {
+        tech.path = findPath(state.grid, rounded, door);
+      }
+    }
+    return;
+  }
   const role = CASINO_ROOM_DEFS[roomId].staffRole;
   if (!role) return;
   for (const tech of state.techs) {

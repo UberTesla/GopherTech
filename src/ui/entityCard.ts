@@ -133,11 +133,15 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techSuspendBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Suspend');
   const techPairBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Pair');
   const techClearDiscBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Clear Step');
+  techClearDiscBtn.dataset.tooltip = 'Clear 1 progressive discipline step after coaching';
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
+  techAutoBtn.dataset.tooltip = 'Cancel manual override and return to autonomous queue';
   const techLocateBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Locate');
   techLocateBtn.dataset.tooltip = 'Pan camera to this staff member on the floor';
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
+  techRosterBtn.dataset.tooltip = 'Open Staff Roster drawer';
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
+  techCabBtn.dataset.tooltip = 'Focus camera on assigned cabinet';
   techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
   techPromoteBtn.hidden = true;
   techPromoteBenchBtn.hidden = true;
@@ -277,12 +281,15 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const inspCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Sealed Cabinet');
   inspCabBtn.type = 'button';
   inspCabBtn.hidden = true;
+  inspCabBtn.dataset.tooltip = 'Focus camera on the cabinet currently under Gaming review';
   inspCabBtn.addEventListener('click', () => {
     if (currentInspMachineId) callbacks.onFocusMachine(currentInspMachineId);
   });
   const inspActions = createEl('div', 'hud-entity-actions');
   const inspExtendFreeBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend +${COMPLIANCE_TUNING.extendVisitSec}s`);
+  inspExtendFreeBtn.dataset.tooltip = `Extend on-site visit by +${COMPLIANCE_TUNING.extendVisitSec}s (Standard)`;
   const inspExtendEmgBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-gold', `Extend $${COMPLIANCE_TUNING.extendFeeEmergency}`);
+  inspExtendEmgBtn.dataset.tooltip = `Emergency visit extension ($${COMPLIANCE_TUNING.extendFeeEmergency})`;
   const inspDismissBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Dismiss Early (+Rep)');
   inspExtendFreeBtn.type = inspExtendEmgBtn.type = inspDismissBtn.type = 'button';
   inspExtendFreeBtn.addEventListener('click', () => callbacks.onScheduleInspector('STANDARD'));
@@ -297,23 +304,27 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   // --- Parts Cage Pane ---
   const cagePane = createEl('div', 'hud-entity-pane');
   const cageMetrics = createEl('div', 'hud-entity-metrics');
-  const mkMetric = (label: string): HTMLSpanElement => {
+  const mkMetric = (label: string, tooltip: string): HTMLSpanElement => {
     const cell = createEl('div', 'hud-entity-metric-cell');
+    cell.dataset.tooltip = tooltip;
     const val = createEl('span', 'hud-entity-metric-val', '0');
     cell.append(createEl('span', 'hud-entity-metric-lbl', label), val);
     cageMetrics.append(cell);
     return val;
   };
-  const cageGoodVal = mkMetric('Good');
-  const cageBrokenVal = mkMetric('Cores');
-  const cageOutVal = mkMetric('Out');
-  const cageOrdersVal = mkMetric('Orders');
+  const cageGoodVal = mkMetric('Good', 'Usable replacement parts in stock');
+  const cageBrokenVal = mkMetric('Cores', 'Broken parts awaiting Bench Tech refurbishment');
+  const cageOutVal = mkMetric('Out', 'Part types currently out of stock');
+  const cageOrdersVal = mkMetric('Orders', 'In-flight part shipments');
   const cageWarnEl = createEl('p', 'hud-entity-warn', 'Last cage on floor — stashing pauses bench repairs.');
   cageWarnEl.hidden = true;
   const cageActions = createEl('div', 'hud-entity-actions');
   const moveCageBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Cage');
+  moveCageBtn.dataset.tooltip = 'Move this Parts Cage to another open tile without cancelling orders';
   const storeCageBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Stash in Backroom');
+  storeCageBtn.dataset.tooltip = 'Stash cage in backroom (inventory & orders are preserved)';
   const openPartsBtn = createEl('button', 'hud-btn hud-entity-btn', 'Open Parts Panel');
+  openPartsBtn.dataset.tooltip = 'Open Parts Cage inventory, orders, and auto-restock settings';
   moveCageBtn.type = storeCageBtn.type = openPartsBtn.type = 'button';
   moveCageBtn.addEventListener('click', () => {
     if (currentCagePos) callbacks.onMoveCage(currentCagePos);
@@ -331,8 +342,11 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const roomMetaEl = createEl('p', 'hud-entity-line', '');
   const roomActions = createEl('div', 'hud-entity-actions');
   const moveRoomBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Room');
+  moveRoomBtn.dataset.tooltip = 'Relocate this room anywhere on the floor (R to rotate)';
   const rotateDoorBtn = createEl('button', 'hud-btn hud-entity-btn', 'Rotate Door');
+  rotateDoorBtn.dataset.tooltip = 'Cycle the doorway to the next reachable side';
   const setDoorBtn = createEl('button', 'hud-btn hud-entity-btn', 'Set Door');
+  setDoorBtn.dataset.tooltip = 'Click any highlighted perimeter tile to place the doorway';
   const growWBtn = createEl('button', 'hud-btn hud-entity-btn', 'W +1');
   const shrinkWBtn = createEl('button', 'hud-btn hud-entity-btn', 'W -1');
   const growHBtn = createEl('button', 'hud-btn hud-entity-btn', 'H +1');
@@ -510,6 +524,12 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       techAutoBtn.hidden = !entity.override;
       techCabBtn.hidden = entity.currentMachineId === null;
       techRestBtn.textContent = currentTechResting ? 'Recall' : 'Rest';
+      techRestBtn.dataset.tooltip = currentTechResting
+        ? 'Recall back to floor duty immediately'
+        : 'Send to break room to recover stamina';
+      techSuspendBtn.dataset.tooltip = currentTechSuspended
+        ? 'Reinstate staff back to active duty'
+        : 'Suspend staff (pauses payroll & job claiming)';
       techLogSummary.textContent = `Log (${entity.activityLog.length})`;
       techLogView.update(entity.activityLog);
       return;
@@ -550,6 +570,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         ? `Target cabinet: ${entity.seatedMachineId.toUpperCase()}`
         : 'Walking the floor';
       patronCabBtn.hidden = entity.seatedMachineId === null;
+      patronCabBtn.dataset.tooltip = 'Focus camera on the cabinet this guest is using';
+      patronClubBtn.dataset.tooltip = 'Pitch Players Club membership (higher guest happiness improves odds)';
       patronKickBtn.hidden = entity.seatedMachineId === null || entity.state !== 'PLAYING';
       patronLogSummary.textContent = `Log (${entity.activityLog.length})`;
       patronLogView.update(entity.activityLog);
@@ -582,13 +604,31 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         ? (entity.staffed ? `STAFFED (${entity.staffCount})` : 'UNSTAFFED')
         : 'OPEN';
       badgeEl.dataset.tone = entity.staffed || !entity.requiresStaff ? 'ok' : 'warn';
+      badgeEl.dataset.tooltip = !entity.requiresStaff
+        ? 'Self-service room — no staff required'
+        : entity.staffed
+          ? 'Staffed and active on the current shift'
+          : `Hire a ${entity.staffRoleLabel ?? 'support staff member'} in Staff → + Hire to activate full room bonuses`;
       roomSummaryEl.textContent = entity.summary;
       roomMetaEl.textContent = `${entity.width}×${entity.height} at (${entity.x},${entity.y}) · Door ${entity.facing} (${entity.doorTile.x},${entity.doorTile.y}) · Min ${entity.minWidth}×${entity.minHeight}`;
       growWBtn.textContent = `W +1 ($${entity.expandWCost})`;
+      growWBtn.dataset.tooltip = entity.expandWCost > 0
+        ? `Expand width to ${entity.width + 1}×${entity.height} ($${entity.expandWCost})`
+        : `Expand width to ${entity.width + 1}×${entity.height} (Free)`;
       growHBtn.textContent = `H +1 ($${entity.expandHCost})`;
+      growHBtn.dataset.tooltip = entity.expandHCost > 0
+        ? `Expand height to ${entity.width}×${entity.height + 1} ($${entity.expandHCost})`
+        : `Expand height to ${entity.width}×${entity.height + 1} (Free)`;
       shrinkWBtn.setAttribute('aria-disabled', String(!entity.canShrinkW));
+      shrinkWBtn.dataset.tooltip = entity.canShrinkW
+        ? `Shrink width to ${entity.width - 1}×${entity.height}`
+        : `Already at minimum size (${entity.minWidth}×${entity.minHeight})`;
       shrinkHBtn.setAttribute('aria-disabled', String(!entity.canShrinkH));
+      shrinkHBtn.dataset.tooltip = entity.canShrinkH
+        ? `Shrink height to ${entity.width}×${entity.height - 1}`
+        : `Already at minimum size (${entity.minWidth}×${entity.minHeight})`;
       blueprintBtn.textContent = `Return to Blueprint (+$${entity.refundAmount.toLocaleString()})`;
+      blueprintBtn.dataset.tooltip = `Remove room from floor for 50% refund (+$${entity.refundAmount.toLocaleString()}); hired staff stay on payroll`;
       return;
     }
 

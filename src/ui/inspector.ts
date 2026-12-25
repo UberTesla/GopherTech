@@ -185,6 +185,8 @@ export function createCabinetInspector(
   const overviewTabBtn = createEl('button', 'hud-btn hud-inspector-tab', 'Overview');
   const mealTabBtn = createEl('button', 'hud-btn hud-inspector-tab', 'MEAL (0)');
   overviewTabBtn.type = mealTabBtn.type = 'button';
+  overviewTabBtn.dataset.tooltip = 'Cabinet status, hold metrics, faults, and controls';
+  mealTabBtn.dataset.tooltip = 'Machine Entry & Access Log (color-coded by role)';
   tabBar.append(overviewTabBtn, mealTabBtn);
 
   const overviewPane = createEl('div', 'hud-inspector-pane');
@@ -210,8 +212,11 @@ export function createCabinetInspector(
     return { box, val };
   };
   const uptimeMetric = mkMetric('Uptime');
+  uptimeMetric.box.dataset.tooltip = 'Share of shift time this cabinet was operational';
   const profitMetric = mkMetric('Net Profit');
+  profitMetric.box.dataset.tooltip = 'Total revenue minus repair costs';
   const faultsMetric = mkMetric('Faults');
+  faultsMetric.box.dataset.tooltip = 'Total recorded faults on this cabinet';
   metricsStrip.append(uptimeMetric.box, profitMetric.box, faultsMetric.box);
 
   const repeatBadge = createEl('div', 'hud-repeat-badge', 'REPEAT ISSUE FLAGGED');
@@ -285,6 +290,8 @@ export function createCabinetInspector(
   parDownBtn.type = parUpBtn.type = 'button';
   parDownBtn.setAttribute('aria-label', 'Decrease Par Hold percent');
   parUpBtn.setAttribute('aria-label', 'Increase Par Hold percent');
+  parDownBtn.dataset.tooltip = 'Decrease Par/Hold % (triggers NEEDS COIN TEST)';
+  parUpBtn.dataset.tooltip = 'Increase Par/Hold % (triggers NEEDS COIN TEST)';
   parDownBtn.addEventListener('click', () => {
     if (!currentMachineId || parDownBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onSetParHold?.(currentMachineId, currentParPct - PAR_HOLD_TUNING.stepPct);
@@ -305,8 +312,11 @@ export function createCabinetInspector(
     return val;
   };
   const theoWinVal = mkHoldCell('Theo Win');
+  theoWinVal.parentElement!.dataset.tooltip = 'Expected house win (Coin-In × Par/Hold %)';
   const actualWinVal = mkHoldCell('Actual Win');
+  actualWinVal.parentElement!.dataset.tooltip = 'Actual house win (Coin-In − Payouts)';
   const varPctVal = mkHoldCell('Variance');
+  varPctVal.parentElement!.dataset.tooltip = 'Actual hold % minus Par/Hold %';
   holdBox.append(holdTop, holdMetrics);
 
   // Coin-test compliance gate panel
@@ -317,6 +327,8 @@ export function createCabinetInspector(
   const coinTestBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-btn', `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`);
   const forceOpenBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-force', `Force Open (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`);
   coinTestBtn.type = forceOpenBtn.type = 'button';
+  coinTestBtn.dataset.tooltip = 'Queue a tech to run a compliance coin test and sign MEAL in red ink';
+  forceOpenBtn.dataset.tooltip = 'Reopen immediately without coin test (triggers Gaming fine & rep penalty)';
   coinTestBtn.addEventListener('click', () => {
     if (coinTestBtn.getAttribute('aria-disabled') === 'true') return;
     if (currentMachineId) callbacks.onRunCoinTest?.(currentMachineId);
@@ -369,6 +381,7 @@ export function createCabinetInspector(
   const diagnoseBtn = createEl('button', 'hud-btn hud-inspector-btn hud-diagnose-btn', 'Diagnostic Workbench');
   diagnoseBtn.type = 'button';
   diagnoseBtn.hidden = true;
+  diagnoseBtn.dataset.tooltip = 'Open Interactive Diagnostic Workbench';
   diagnoseBtn.addEventListener('click', (event) => {
     event.stopPropagation();
     if (lastData !== null && lastData.fault !== null) {
@@ -702,7 +715,7 @@ export function createCabinetInspector(
       const strictBlocked = Boolean(data.strictCoinTestActive);
       forceOpenBtn.setAttribute('aria-disabled', String(strictBlocked));
       if (strictBlocked) forceOpenBtn.dataset.tooltip = 'Blocked by Strict Coin Test policy';
-      else delete forceOpenBtn.dataset.tooltip;
+      else forceOpenBtn.dataset.tooltip = 'Reopen immediately without coin test (triggers Gaming fine & rep penalty)';
       const reasonLabel = machine.coinTestReason ? COIN_TEST_REASON_LABELS[machine.coinTestReason] : 'Compliance';
       if (machine.coinTestQueued) {
         const active = machine.assignedTechId !== null;
@@ -718,7 +731,7 @@ export function createCabinetInspector(
         coinTestNote.textContent = `NEEDS COIN TEST (${reasonLabel}) — held from guests until a tech verifies it.`;
         coinTestBtn.textContent = `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`;
         coinTestBtn.setAttribute('aria-disabled', 'false');
-        delete coinTestBtn.dataset.tooltip;
+        coinTestBtn.dataset.tooltip = 'Queue a tech to run a compliance coin test and sign MEAL in red ink';
       }
     }
 
@@ -782,9 +795,9 @@ export function createCabinetInspector(
       }
       standardBoardBtn.setAttribute('aria-disabled', String(!canScheduleStandard));
       emergencyBoardBtn.setAttribute('aria-disabled', String(!canScheduleEmergency));
-      if (canScheduleStandard) delete standardBoardBtn.dataset.tooltip;
+      if (canScheduleStandard) standardBoardBtn.dataset.tooltip = 'Schedule a standard Gaming inspector visit for sealed faults';
       else standardBoardBtn.dataset.tooltip = 'Gaming inspector is already scheduled';
-      if (canScheduleEmergency) delete emergencyBoardBtn.dataset.tooltip;
+      if (canScheduleEmergency) emergencyBoardBtn.dataset.tooltip = 'Call in an expedited Gaming inspector (higher fee)';
       else emergencyBoardBtn.dataset.tooltip = 'Emergency Gaming inspector is already en route';
     } else {
       canScheduleStandard = false;

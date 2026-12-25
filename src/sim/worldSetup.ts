@@ -180,6 +180,18 @@ export function createDefaultWorld(): SimState {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
     grid, machines, storedMachines: [], storedCages: 0, techs, patrons: [], tickets: [], events: [], partsInventory,
     partOrders: [], inspector: createDefaultInspector(),
+    rooms: [
+      {
+        id: 'break_room',
+        x: 1,
+        y: 1,
+        width: 3,
+        height: 2,
+        doorTile: { x: 2, y: 2 },
+        facing: 'S',
+        unlockedAtSec: 0,
+      },
+    ],
     shiftState: createDefaultShiftState(), shiftRecaps: [],
   };
 

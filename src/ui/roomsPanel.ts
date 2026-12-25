@@ -5,6 +5,7 @@ import type { CasinoRoomId } from '../sim/types';
 export interface RoomsPanelCallbacks {
   onUnlockRoom: (roomId: CasinoRoomId) => void;
   onStartPlaceRoom?: (roomId: CasinoRoomId) => void;
+  onMoveRoom?: (roomId: CasinoRoomId) => void;
   onSelectRoom?: (roomId: CasinoRoomId) => void;
 }
 
@@ -19,6 +20,7 @@ interface RoomRowRefs {
   badgeEl: HTMLSpanElement;
   placeBtn: HTMLButtonElement;
   unlockBtn: HTMLButtonElement;
+  moveBtn: HTMLButtonElement;
   editBtn: HTMLButtonElement;
   footprintEl: HTMLSpanElement;
 }
@@ -68,9 +70,13 @@ export function createRoomsPanel(callbacks: RoomsPanelCallbacks): RoomsPanelCont
     const actionsWrap = createEl('div', 'hud-room-actions');
     const placeBtn = createEl('button', 'hud-btn hud-room-unlock-btn hud-room-place-btn', 'Place');
     const unlockBtn = createEl('button', 'hud-btn hud-room-unlock-btn', 'Auto');
+    const moveBtn = createEl('button', 'hud-btn hud-room-unlock-btn hud-room-place-btn', 'Move');
     const editBtn = createEl('button', 'hud-btn hud-room-unlock-btn', 'Edit');
-    placeBtn.type = unlockBtn.type = editBtn.type = 'button';
+    placeBtn.type = unlockBtn.type = moveBtn.type = editBtn.type = 'button';
+    moveBtn.hidden = true;
     editBtn.hidden = true;
+    moveBtn.dataset.tooltip = 'Relocate this room on the floor (R to rotate)';
+    editBtn.dataset.tooltip = 'Open room card to resize, change doorway, or return to blueprint';
     placeBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onStartPlaceRoom?.(room.id);
@@ -79,17 +85,21 @@ export function createRoomsPanel(callbacks: RoomsPanelCallbacks): RoomsPanelCont
       e.stopPropagation();
       callbacks.onUnlockRoom(room.id);
     });
+    moveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onMoveRoom?.(room.id);
+    });
     editBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onSelectRoom?.(room.id);
     });
-    actionsWrap.append(placeBtn, unlockBtn, editBtn);
+    actionsWrap.append(placeBtn, unlockBtn, moveBtn, editBtn);
     foot.append(badgeEl, actionsWrap);
 
     row.append(head, summaryEl, foot);
     list.append(row);
 
-    const refs: RoomRowRefs = { row, dotEl, badgeEl, placeBtn, unlockBtn, editBtn, footprintEl };
+    const refs: RoomRowRefs = { row, dotEl, badgeEl, placeBtn, unlockBtn, moveBtn, editBtn, footprintEl };
     rowMap.set(room.id, refs);
     return refs;
   }
@@ -101,6 +111,9 @@ export function createRoomsPanel(callbacks: RoomsPanelCallbacks): RoomsPanelCont
       refs.footprintEl.textContent = room.unlocked
         ? `${room.footprintText} · Door ${room.facing}`
         : `Min ${room.minWidth}×${room.minHeight} · +$${room.tileCost}/tile`;
+      refs.footprintEl.dataset.tooltip = room.unlocked
+        ? `Size ${room.width}×${room.height} · Door faces ${room.facing} at (${room.doorTile.x},${room.doorTile.y})`
+        : `Minimum footprint ${room.minWidth}×${room.minHeight} · +$${room.tileCost} per extra tile`;
 
       if (!room.unlocked) {
         refs.dotEl.dataset.status = 'locked';
@@ -108,6 +121,9 @@ export function createRoomsPanel(callbacks: RoomsPanelCallbacks): RoomsPanelCont
         refs.badgeEl.textContent = room.requiresStaff && room.staffRoleLabel
           ? `${currencyFmt.format(room.cost)} · ${room.staffRoleLabel}`
           : currencyFmt.format(room.cost);
+        refs.badgeEl.dataset.tooltip = room.requiresStaff && room.staffRoleLabel
+          ? `Unlock cost ${currencyFmt.format(room.cost)} · Optional ${room.staffRoleLabel} activates full bonuses`
+          : `Unlock cost ${currencyFmt.format(room.cost)} · Self-service room`;
         refs.placeBtn.hidden = false;
         refs.placeBtn.disabled = cash < room.cost;
         refs.placeBtn.textContent = 'Place Room';
@@ -120,27 +136,34 @@ export function createRoomsPanel(callbacks: RoomsPanelCallbacks): RoomsPanelCont
         refs.unlockBtn.dataset.tooltip = cash < room.cost
           ? `Requires ${currencyFmt.format(room.cost)} cash`
           : `Place ${room.label} at default spot`;
+        refs.moveBtn.hidden = true;
         refs.editBtn.hidden = true;
       } else if (!room.requiresStaff) {
         refs.dotEl.dataset.status = 'staffed';
         refs.badgeEl.dataset.tone = 'ok';
         refs.badgeEl.textContent = 'Open · Self-Service';
+        refs.badgeEl.dataset.tooltip = 'Self-service room — no staff required';
         refs.placeBtn.hidden = true;
         refs.unlockBtn.hidden = true;
+        refs.moveBtn.hidden = false;
         refs.editBtn.hidden = false;
       } else if (room.staffed) {
         refs.dotEl.dataset.status = 'staffed';
         refs.badgeEl.dataset.tone = 'ok';
         refs.badgeEl.textContent = `Staffed (${room.staffCount} ${room.staffRoleLabel ?? 'Staff'})`;
+        refs.badgeEl.dataset.tooltip = 'Staffed and active on the current shift';
         refs.placeBtn.hidden = true;
         refs.unlockBtn.hidden = true;
+        refs.moveBtn.hidden = false;
         refs.editBtn.hidden = false;
       } else {
         refs.dotEl.dataset.status = 'unstaffed';
         refs.badgeEl.dataset.tone = 'warn';
         refs.badgeEl.textContent = `Unstaffed · Hire ${room.staffRoleLabel ?? 'Support'}`;
+        refs.badgeEl.dataset.tooltip = `Hire a ${room.staffRoleLabel ?? 'support staff member'} in Staff → + Hire to activate full room bonuses`;
         refs.placeBtn.hidden = true;
         refs.unlockBtn.hidden = true;
+        refs.moveBtn.hidden = false;
         refs.editBtn.hidden = false;
       }
     }

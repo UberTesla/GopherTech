@@ -4,6 +4,7 @@ import { ensurePatronTask31Fields } from './guests';
 import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
+import { ensureStarterBreakRoom, syncRoomWalkability } from './roomLayout';
 
 export const SAVE_KEY = 'slot-tech-sim-save';
 export const SAVE_VERSION = 1;
@@ -176,12 +177,17 @@ function reconcileLoadedWorld(state: SimState): SimState {
     return tech;
   });
 
-  return {
+  const reconciled: SimState = {
     ...state,
     machines,
     tickets,
     techs,
   };
+  ensureStarterBreakRoom(reconciled);
+  if ((reconciled.rooms?.length ?? 0) > 0) {
+    syncRoomWalkability(reconciled);
+  }
+  return reconciled;
 }
 
 export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimState | null {

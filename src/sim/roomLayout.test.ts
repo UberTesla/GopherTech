@@ -4,6 +4,7 @@ import {
   CASINO_ROOM_DEFS,
   ROOM_BLUEPRINT_REFUND_RATIO,
   createDefaultWorld,
+  ensureStarterBreakRoom,
   findRoomAtTile,
   getRoom,
   getRoomDoorOutsideTile,
@@ -130,5 +131,36 @@ describe('Task 37: Freeform Casino Room Placement, Resizing & Relocation', () =>
     expect(state.cash).toBe(before + expectedRefund);
     expect(getRoom(state, 'restrooms')).toBeUndefined();
     expect(isWalkableTile(state.grid, { x: 12, y: 9 })).toBe(true);
+  });
+
+  it('treats starter break_room as movable/removable and migrates legacy saves', () => {
+    const state = createDefaultWorld();
+    expect(getRoom(state, 'break_room')).toMatchObject({ id: 'break_room', x: 1, y: 1, width: 3, height: 2 });
+    expect(findRoomAtTile(state, { x: 1, y: 1 })?.id).toBe('break_room');
+
+    const restingTech = state.techs[0];
+    restingTech.pos = { x: 2, y: 1 };
+    restingTech.state = 'RESTING';
+    restingTech.path = [];
+
+    // Move break room across the floor
+    expect(moveRoom(state, 'break_room', 10, 8).ok).toBe(true);
+    expect(state.grid.tiles[1][1].type).toBe('floor');
+    expect(state.grid.tiles[8][10].type).toBe('break_room');
+    expect(restingTech.path.length).toBeGreaterThan(0);
+
+    // Return break room to blueprint clears all break_room tiles
+    expect(returnRoomToBlueprint(state, 'break_room').ok).toBe(true);
+    expect(getRoom(state, 'break_room')).toBeUndefined();
+    expect(state.grid.tiles[8][10].type).toBe('floor');
+    expect(restingTech.state).toBe('IDLE');
+    expect(restingTech.path).toEqual([]);
+
+    // Legacy migration: rooms missing while break_room tiles exist on grid
+    const legacy = createDefaultWorld();
+    delete legacy.rooms;
+    expect(ensureStarterBreakRoom(legacy)).toBe(true);
+    expect(getRoom(legacy, 'break_room')).toMatchObject({ id: 'break_room', x: 1, y: 1, width: 3, height: 2 });
+    expect(ensureStarterBreakRoom(legacy)).toBe(false);
   });
 });

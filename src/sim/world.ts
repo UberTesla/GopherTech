@@ -403,6 +403,7 @@ export {
 } from './roomConfig';
 export type { CasinoRoomDef, RoomDoorCandidate } from './roomConfig';
 export {
+  ensureStarterBreakRoom,
   findRoomAtTile,
   moveRoom,
   placeRoom,

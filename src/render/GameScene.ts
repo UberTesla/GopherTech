@@ -901,6 +901,49 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    // 5. Parts Cage & Casino Room hover tooltips
+    const hitCage = this.pickPartsCageAtWorld(worldPt.x, worldPt.y);
+    if (hitCage) {
+      let totalGood = 0;
+      let totalBroken = 0;
+      for (const p of PART_TYPES) {
+        const s = this.simState.partsInventory[p];
+        totalGood += s.good;
+        totalBroken += s.broken;
+      }
+      this.hoveredTile = hitCage;
+      this.setCanvasCursor(true);
+      this.onHoverChange?.({
+        title: `Parts Cage (${hitCage.x}, ${hitCage.y})`,
+        detail: `${totalGood} good · ${totalBroken} cores · Click to move or stash`,
+        clientX,
+        clientY,
+      });
+      return;
+    }
+
+    if (validTile) {
+      const hitRoom = findRoomAtTile(this.simState, validTile);
+      if (hitRoom) {
+        const def = CASINO_ROOM_DEFS[hitRoom.id];
+        const facing = getRoomFacing(hitRoom, this.simState.grid.width, this.simState.grid.height);
+        const statusText = def.staffRole === null
+          ? 'Open'
+          : isRoomStaffed(this.simState, hitRoom.id)
+            ? `Staffed (${countRoomStaff(this.simState, hitRoom.id)})`
+            : 'Unstaffed';
+        this.hoveredTile = validTile;
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: `${def.label} (${hitRoom.width}×${hitRoom.height})`,
+          detail: `${statusText} · Door ${facing} · Click to move, resize, or edit`,
+          clientX,
+          clientY,
+        });
+        return;
+      }
+    }
+
     this.setCanvasCursor(false);
     this.hoveredTile = validTile;
     this.onHoverChange?.(null);

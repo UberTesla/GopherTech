@@ -42,8 +42,9 @@ describe('Task 35: Casino Rooms & Support Staff', () => {
     expect(state.cash).toBe(startCash - cost);
 
     const roundTrip = JSON.parse(JSON.stringify(state)) as typeof state;
+    expect(hasRoom(roundTrip, 'break_room')).toBe(true);
     expect(hasRoom(roundTrip, 'main_cage')).toBe(true);
-    expect(roundTrip.rooms).toHaveLength(1);
+    expect(roundTrip.rooms).toHaveLength(2);
 
     const snap = getRoomsSnapshot(roundTrip).find((r) => r.id === 'main_cage');
     expect(snap?.unlocked).toBe(true);
@@ -160,6 +161,10 @@ describe('Task 35: Casino Rooms & Support Staff', () => {
 
   it('break_room speeds stamina recovery and restrooms prevent long-session comfort decay', () => {
     const state = createDefaultWorld();
+    expect(hasRoom(state, 'break_room')).toBe(true);
+    expect(getBreakRoomRecoveryMultiplier(state)).toBe(ROOM_TUNING.breakRoomRecoveryMult);
+    // Remove starter break_room to verify base recovery multiplier drops back to 1
+    state.rooms = [];
     expect(getBreakRoomRecoveryMultiplier(state)).toBe(1);
 
     const cab = state.machines[0];
