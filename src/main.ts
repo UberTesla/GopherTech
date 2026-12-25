@@ -20,6 +20,7 @@ import {
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
+  debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
   debugSetPartsStock,
@@ -454,6 +455,11 @@ export const hud = initHud({
       const rep = debugSetReputation(gameScene.getSimState(), value);
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Rep set to ${rep}`);
+    },
+    onSetEconomyBalance: (value) => {
+      const bal = debugSetEconomyBalance(gameScene.getSimState(), value);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Economy balance -> ${bal.toFixed(2)}×`);
     },
     onTimeWarp: (seconds) => {
       debugTimeWarp(gameScene.getSimState(), seconds);

@@ -105,6 +105,36 @@
   color: #bae6fd;
 }
 
+.hud-debug-slider-box {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 7px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-debug-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-debug-slider {
+  inline-size: 100%;
+  accent-color: var(--hud-accent);
+  cursor: pointer;
+}
+
+.hud-debug-slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.56rem;
+  color: var(--hud-muted);
+}
+
 @media (forced-colors: active) {
   .hud-debug-cell,
   .hud-debug-select {

@@ -1,6 +1,6 @@
 import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
-import { CABINET_MODELS, getEffectiveParHoldPct, pickThemeName } from './cabinets';
+import { CABINET_MODELS, PAR_HOLD_TUNING, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
   GUEST_TUNING,
   applyJackpotHappinessAura,
@@ -125,6 +125,7 @@ export {
   CABINET_MODEL_IDS,
   FACING_OFFSETS,
   PAR_HOLD_TUNING,
+  clampEconomyBalance,
   clampParHoldPct,
   completeHandPay,
   ensureMachineTask30Fields,
@@ -174,6 +175,7 @@ export {
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
+  debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
   debugSetPartsStock,
@@ -343,7 +345,14 @@ export function tickWorld(
       : undefined;
     const betMult = getPatronBetMultiplier(seatedPatron);
     const impMult = getPatronImpatienceMultiplier(seatedPatron);
-    const result = tickMachine(preMachine, dtSec, rng, betMult, impMult);
+    const result = tickMachine(
+      preMachine,
+      dtSec,
+      rng,
+      betMult,
+      impMult,
+      state.economyBalance ?? PAR_HOLD_TUNING.defaultEconomyBalance,
+    );
     const ms = result.machine.state;
     if (seatedPatron) {
       if (result.coinInEarned && result.coinInEarned > 0) {

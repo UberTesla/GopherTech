@@ -28,7 +28,16 @@ export const PAR_HOLD_TUNING = {
   maxParHoldPct: 14,
   stepPct: 0.5,
   spinIntervalSec: 2.5,
-  bigWinChance: 0.04,
+  bigWinChance: 0.03,
+  bigWinMinMult: 1.2,
+  bigWinSpanMult: 1.6,
+  minEconomyBalance: 0.5,
+  maxEconomyBalance: 2.5,
+  economyBalanceStep: 0.25,
+  defaultEconomyBalance: 1.0,
+  minEffectiveHoldPct: 1,
+  maxEffectiveHoldPct: 35,
+  minBasePayoutRatio: 0.1,
   handPayDurationSec: 6,
   maxEvents: 40,
 } as const;
@@ -57,7 +66,7 @@ export const CABINET_MODELS: Readonly<Record<CabinetModelId, CabinetModelDef>> =
     defaultParHoldPct: 11,
     coinInPerSec: 12,
     jackpotThreshold: 1200,
-    jackpotChancePerSpin: 0.0025,
+    jackpotChancePerSpin: 0.0004,
     jackpotMin: 1200,
     jackpotMax: 1650,
     trimColor: 0xd97706,
@@ -71,7 +80,7 @@ export const CABINET_MODELS: Readonly<Record<CabinetModelId, CabinetModelDef>> =
     defaultParHoldPct: 8,
     coinInPerSec: 25,
     jackpotThreshold: 1200,
-    jackpotChancePerSpin: 0.0035,
+    jackpotChancePerSpin: 0.0007,
     jackpotMin: 1250,
     jackpotMax: 2400,
     trimColor: 0x38bdf8,
@@ -85,7 +94,7 @@ export const CABINET_MODELS: Readonly<Record<CabinetModelId, CabinetModelDef>> =
     defaultParHoldPct: 4.5,
     coinInPerSec: 65,
     jackpotThreshold: 2500,
-    jackpotChancePerSpin: 0.0045,
+    jackpotChancePerSpin: 0.001,
     jackpotMin: 2500,
     jackpotMax: 5200,
     trimColor: 0xfbbf24,
@@ -150,6 +159,12 @@ export function clampParHoldPct(pct: number): number {
   if (!Number.isFinite(pct)) return CABINET_MODELS.video.defaultParHoldPct;
   const stepped = Math.round(pct / PAR_HOLD_TUNING.stepPct) * PAR_HOLD_TUNING.stepPct;
   return Math.max(PAR_HOLD_TUNING.minParHoldPct, Math.min(PAR_HOLD_TUNING.maxParHoldPct, stepped));
+}
+
+export function clampEconomyBalance(value: number): number {
+  if (!Number.isFinite(value)) return PAR_HOLD_TUNING.defaultEconomyBalance;
+  const stepped = Math.round(value / PAR_HOLD_TUNING.economyBalanceStep) * PAR_HOLD_TUNING.economyBalanceStep;
+  return Math.max(PAR_HOLD_TUNING.minEconomyBalance, Math.min(PAR_HOLD_TUNING.maxEconomyBalance, stepped));
 }
 
 export function getEffectiveParHoldPct(

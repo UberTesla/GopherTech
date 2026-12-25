@@ -420,6 +420,7 @@ export interface SimState {
   policies?: FloorPolicies;
   gamingMood?: number;
   lastGamingVisitSec?: number;
+  economyBalance?: number;
   activityLog?: ActivityLogEntry[];
   inspector: InspectorState;
 }

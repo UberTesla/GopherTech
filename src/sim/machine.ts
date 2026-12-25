@@ -1,5 +1,5 @@
 import type { CabinetFacing, CabinetModelId, FaultDef, FaultId, Machine, MachineState } from './types';
-import { PAR_HOLD_TUNING, getCabinetModel, getEffectiveParHoldPct, pickThemeName } from './cabinets';
+import { PAR_HOLD_TUNING, clampEconomyBalance, getCabinetModel, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
 import { MEAL_TUNING, createDefaultMetrics } from './meal';
 
@@ -267,6 +267,7 @@ export function tickMachine(
   rng: () => number = Math.random,
   betMultiplier = 1,
   impatienceMultiplier = 1,
+  economyBalance: number = PAR_HOLD_TUNING.defaultEconomyBalance,
 ): MachineTickResult {
   if (dtSec <= 0) {
     return {
@@ -282,8 +283,23 @@ export function tickMachine(
     case 'IN_USE': {
       const model = getCabinetModel(machine.modelId);
       const parHoldPct = getEffectiveParHoldPct(machine);
+      const balance = clampEconomyBalance(economyBalance);
+      const effectiveHoldPct = Math.max(
+        PAR_HOLD_TUNING.minEffectiveHoldPct,
+        Math.min(PAR_HOLD_TUNING.maxEffectiveHoldPct, parHoldPct * balance),
+      );
+      const effectiveJackpotChance = model.jackpotChancePerSpin / balance;
       const coinInEarned = model.coinInPerSec * betMultiplier * dtSec;
-      const basePayoutRatio = 1 - parHoldPct / 100;
+      const spinCoinIn = model.coinInPerSec * betMultiplier * PAR_HOLD_TUNING.spinIntervalSec;
+      const avgBigWinMult = PAR_HOLD_TUNING.bigWinMinMult + PAR_HOLD_TUNING.bigWinSpanMult / 2;
+      const avgBigWinRtp = PAR_HOLD_TUNING.bigWinChance * avgBigWinMult;
+      const avgJackpot = (model.jackpotMin + model.jackpotMax) / 2;
+      const avgJackpotRtp = spinCoinIn > 0 ? (effectiveJackpotChance * avgJackpot) / spinCoinIn : 0;
+      const targetRtp = 1 - effectiveHoldPct / 100;
+      const basePayoutRatio = Math.max(
+        PAR_HOLD_TUNING.minBasePayoutRatio,
+        targetRtp - avgBigWinRtp - avgJackpotRtp,
+      );
       let payoutDeducted = coinInEarned * basePayoutRatio;
       let winPopupAmount = 0;
       let jackpotHitAmount = 0;
@@ -292,13 +308,15 @@ export function tickMachine(
       while (spinAccumSec >= PAR_HOLD_TUNING.spinIntervalSec) {
         spinAccumSec -= PAR_HOLD_TUNING.spinIntervalSec;
         const spinRoll = rng();
-        if (spinRoll < model.jackpotChancePerSpin) {
+        if (spinRoll < effectiveJackpotChance) {
           const span = model.jackpotMax - model.jackpotMin;
           jackpotHitAmount = Math.round(model.jackpotMin + Math.max(0, Math.min(1, rng())) * span);
           break;
         }
-        if (spinRoll < model.jackpotChancePerSpin + PAR_HOLD_TUNING.bigWinChance) {
-          const lineWin = Math.round(model.coinInPerSec * PAR_HOLD_TUNING.spinIntervalSec * (1.2 + rng() * 1.8));
+        if (spinRoll < effectiveJackpotChance + PAR_HOLD_TUNING.bigWinChance) {
+          const lineWin = Math.round(
+            spinCoinIn * (PAR_HOLD_TUNING.bigWinMinMult + rng() * PAR_HOLD_TUNING.bigWinSpanMult),
+          );
           payoutDeducted += lineWin;
           winPopupAmount = Math.max(winPopupAmount, lineWin);
         }

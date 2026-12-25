@@ -1,4 +1,5 @@
 import './debugPanel.css';
+import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
@@ -10,6 +11,7 @@ export interface DebugPanelCallbacks {
   onTriggerStumped: (faultId: FaultId, machineId?: string) => string | null;
   onAdjustCash: (delta: number) => void;
   onSetReputation: (value: number) => void;
+  onSetEconomyBalance?: (value: number) => void;
   onTimeWarp: (seconds: number) => void;
   onSetPartsStock: (mode: DebugPartsMode) => void;
   onDeliverOrders: () => number;
@@ -153,6 +155,37 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn(`+${DEBUG_CONFIG.timeWarpLongSec}s Warp`, () => callbacks.onTimeWarp(DEBUG_CONFIG.timeWarpLongSec)),
   );
 
+  const sliderBox = createEl('div', 'hud-debug-slider-box');
+  const sliderHead = createEl('div', 'hud-debug-slider-head');
+  const sliderLabel = createEl('label', 'hud-debug-cell-lbl', 'Economy Balance');
+  sliderLabel.htmlFor = 'hud-debug-econ-slider';
+  const sliderVal = createEl('span', 'hud-debug-val', '1.00× Par');
+  sliderHead.append(sliderLabel, sliderVal);
+  const econSlider = document.createElement('input');
+  econSlider.id = 'hud-debug-econ-slider';
+  econSlider.className = 'hud-debug-slider';
+  econSlider.type = 'range';
+  econSlider.min = String(PAR_HOLD_TUNING.minEconomyBalance);
+  econSlider.max = String(PAR_HOLD_TUNING.maxEconomyBalance);
+  econSlider.step = String(PAR_HOLD_TUNING.economyBalanceStep);
+  econSlider.value = String(PAR_HOLD_TUNING.defaultEconomyBalance);
+  const formatBalanceTag = (v: number): string =>
+    v < 0.99 ? `${v.toFixed(2)}× Loose` : v > 2.0 ? `${v.toFixed(2)}× Rich` : v > 1.01 ? `${v.toFixed(2)}× Tight` : `${v.toFixed(2)}× Par`;
+  econSlider.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const next = Number(econSlider.value);
+    sliderVal.textContent = formatBalanceTag(next);
+    callbacks.onSetEconomyBalance?.(next);
+  });
+  const sliderTicks = createEl('div', 'hud-debug-slider-ticks');
+  sliderTicks.append(
+    createEl('span', undefined, '0.5× Loose'),
+    createEl('span', undefined, '1.0× Par'),
+    createEl('span', undefined, '2.5× Rich'),
+  );
+  sliderBox.append(sliderHead, econSlider, sliderTicks);
+  econSection.root.append(sliderBox);
+
   // 4. Parts & Shipments
   const partsSection = makeSection('Parts & Shipments');
   partsSection.body.append(
@@ -250,6 +283,10 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     diagVal.textContent = String(snapshot.activeDiagSessionCount);
     gamingVal.textContent = snapshot.inspectorStatus;
     floorVal.textContent = `${snapshot.stateCounts.inUse}/${snapshot.stateCounts.faulted}/${snapshot.stateCounts.oos}`;
+    sliderVal.textContent = formatBalanceTag(snapshot.economyBalance);
+    if (document.activeElement !== econSlider) {
+      econSlider.value = String(snapshot.economyBalance);
+    }
 
     const machineSig = snapshot.machineIds.join(',');
     if (machineSig !== lastMachineSig) {

@@ -7,6 +7,7 @@ import {
   completeHandPay,
   createDefaultWorld,
   debugRotateCabinet,
+  debugSetEconomyBalance,
   debugSimulateVariance,
   debugToggleCoinTest,
   debugTriggerJackpot,
@@ -168,5 +169,41 @@ describe('Task 30: orientations, varieties, themes, par/hold & hand-pay jackpots
     const rotated = debugRotateCabinet(state, 'cab-1');
     expect(rotated?.id).toBe('cab-1');
     expect(rotated?.facing).not.toBe(before);
+  });
+
+  it('converges spin payouts toward parHoldPct and scales with debugSetEconomyBalance', () => {
+    let seed = 1337;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const runSpins = (balance: number) => {
+      let cab = assignPatron(createMachine('cab-ev', 2, 2, { modelId: 'video' }), 'p-1');
+      let net = 0;
+      let coinIn = 0;
+      for (let i = 0; i < 4000; i += 1) {
+        if (cab.state !== 'IN_USE') {
+          cab = { ...cab, state: 'IN_USE', activeFaultId: null, patronId: 'p-1', pendingPayoutAmount: undefined };
+        }
+        const res = tickMachine(cab, 2.5, rng, 1, 1, balance);
+        cab = res.machine;
+        coinIn += res.coinInEarned ?? 0;
+        net += res.revenueEarned;
+        if (res.jackpotHitAmount) net -= res.jackpotHitAmount;
+      }
+      return { net, coinIn, holdPct: (net / coinIn) * 100 };
+    };
+
+    const state = createDefaultWorld();
+    expect(debugSetEconomyBalance(state, 99)).toBe(2.5);
+    expect(debugSetEconomyBalance(state, 0.1)).toBe(0.5);
+    expect(debugSetEconomyBalance(state, 1.37)).toBe(1.25);
+
+    const normal = runSpins(1.0);
+    const rich = runSpins(2.0);
+    expect(normal.net).toBeGreaterThan(0);
+    expect(normal.holdPct).toBeGreaterThan(2);
+    expect(rich.holdPct).toBeGreaterThan(normal.holdPct);
   });
 });

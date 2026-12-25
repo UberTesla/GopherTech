@@ -1,6 +1,7 @@
 import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
+  clampEconomyBalance,
   findCabinetInteractionTile,
   getCabinetModel,
   getEffectiveParHoldPct,
@@ -47,6 +48,7 @@ export type DebugVarianceMode = 'spins' | 'cold';
 export interface DebugSnapshot {
   readonly elapsedSec: number;
   readonly speed: SimSpeed;
+  readonly economyBalance: number;
   readonly patronCount: number;
   readonly openTicketCount: number;
   readonly activeOrderCount: number;
@@ -279,6 +281,7 @@ export function getDebugSnapshot(state: SimState): DebugSnapshot {
   return {
     elapsedSec: state.elapsedSec,
     speed: state.speed,
+    economyBalance: clampEconomyBalance(state.economyBalance ?? PAR_HOLD_TUNING.defaultEconomyBalance),
     patronCount: state.patrons.length,
     openTicketCount: state.tickets.filter((t) => t.status !== 'RESOLVED').length,
     activeOrderCount: state.partOrders.length,
@@ -431,6 +434,12 @@ export function debugTriggerJackpotAura(state: SimState, machineId?: string): nu
     : state.machines.find((m) => m.state === 'IN_USE') ?? state.machines[0];
   if (!target) return 0;
   return applyJackpotHappinessAura(state, target.pos);
+}
+
+export function debugSetEconomyBalance(state: SimState, value: number): number {
+  const clamped = clampEconomyBalance(value);
+  state.economyBalance = clamped;
+  return clamped;
 }
 
 export function debugSetGamingMood(state: SimState, mood: number): number {
