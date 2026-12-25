@@ -1,12 +1,17 @@
 import './diagnosticModal.css';
 import { playEventSfx } from '../audio/sfx';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import { getDiagnosticActionsForFault } from '../sim/diagnosticCatalog';
 import { DIAGNOSTIC_TUNING } from '../sim/diagnostics';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import { getPartOrderCost } from '../sim/parts';
-import { SEVERITY_RISK_TUNING, getDiagnosticActionsForSession, getSymptomEntry } from '../sim/symptomMatrix';
-import type { DiagnosticActionSeverity, DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
+import {
+  SEVERITY_RISK_TUNING,
+  getDiagnosticActionsForSession,
+  getRelevantActionIdsForSuspect,
+  getRootCauseDef,
+  getSymptomEntry,
+} from '../sim/symptomMatrix';
+import type { AmbiguousSymptomId, DiagnosticActionSeverity, DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
 import type { CabinetInspectorData } from './inspector';
 import { PART_LABELS } from './partsPanel';
 import { createTimerRing } from './timerRing';
@@ -67,10 +72,35 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 
 export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): DiagnosticModalController {
   let activeMachineId: string | null = null;
+  let activeSymptomId: AmbiguousSymptomId | null = null;
+  let hoveredSuspectId: string | null = null;
   let lastData: CabinetInspectorData | null = null;
   let lastActionSig = '';
   let lastRecoverySig = '';
   let lastLogSig = '';
+  const actionButtons = new Map<string, HTMLButtonElement>();
+  const suspectPills = new Map<string, HTMLSpanElement>();
+
+  function applySuspectHighlight(suspectId: string | null): void {
+    hoveredSuspectId = suspectId;
+    for (const [id, pill] of suspectPills.entries()) {
+      if (suspectId !== null && id === suspectId) {
+        pill.dataset.hovered = 'true';
+      } else {
+        delete pill.dataset.hovered;
+      }
+    }
+    if (suspectId === null || activeSymptomId === null) {
+      for (const btn of actionButtons.values()) {
+        delete btn.dataset.related;
+      }
+      return;
+    }
+    const related = new Set(getRelevantActionIdsForSuspect(activeSymptomId, suspectId));
+    for (const [actionId, btn] of actionButtons.entries()) {
+      btn.dataset.related = related.has(actionId) ? 'true' : 'dim';
+    }
+  }
 
   const dialog = document.createElement('dialog');
   dialog.className = 'hud-diag-modal';
@@ -80,6 +110,10 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   dialog.addEventListener('close', () => {
     dialog.returnValue = '';
     activeMachineId = null;
+    activeSymptomId = null;
+    hoveredSuspectId = null;
+    actionButtons.clear();
+    suspectPills.clear();
     lastData = null;
     lastActionSig = '';
     lastRecoverySig = '';
@@ -196,7 +230,11 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       }
       return;
     }
-    const part = reason === 'BLOCKED_NO_PART' ? data.fault.requiredPart : null;
+    const rcPart =
+      session.symptomId && session.hiddenRootCauseId
+        ? getRootCauseDef(session.symptomId, session.hiddenRootCauseId)?.requiredPart
+        : undefined;
+    const part = reason === 'BLOCKED_NO_PART' ? (rcPart ?? data.fault.requiredPart) : null;
     const insp = data.inspector;
     const recoverySig = `${data.machine.id}|${reason}|${part ?? ''}|${insp.status}|${insp.visitType ?? ''}`;
     const shouldRebuildActions = recoverySig !== lastRecoverySig;
@@ -333,23 +371,36 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       : `Operator · ${assignedTechMasteryPct}% Mastery`;
 
     symptomEl.textContent = session.symptom;
+    activeSymptomId = session.symptomId ?? null;
     if (session.symptomId && session.candidateRootCauseIds) {
       const entry = getSymptomEntry(session.symptomId);
       const remainingSet = new Set(session.candidateRootCauseIds);
       suspectsWrap.hidden = false;
       suspectsWrap.replaceChildren();
+      suspectPills.clear();
       suspectsWrap.append(createEl('span', 'hud-diag-suspects-lbl', 'Suspects:'));
       for (const rc of entry.rootCauses) {
         const pill = createEl('span', 'hud-diag-suspect-pill', rc.label);
+        pill.tabIndex = 0;
         pill.dataset.eliminated = String(!remainingSet.has(rc.id));
         if (session.rootCauseConfirmed && remainingSet.has(rc.id)) {
           pill.dataset.confirmed = 'true';
         }
+        pill.addEventListener('pointerenter', (e) => {
+          if (e.pointerType === 'touch') return;
+          applySuspectHighlight(rc.id);
+        });
+        pill.addEventListener('pointerleave', () => applySuspectHighlight(null));
+        pill.addEventListener('focus', () => applySuspectHighlight(rc.id));
+        pill.addEventListener('blur', () => applySuspectHighlight(null));
+        suspectPills.set(rc.id, pill);
         suspectsWrap.append(pill);
       }
     } else {
       suspectsWrap.hidden = true;
       suspectsWrap.replaceChildren();
+      suspectPills.clear();
+      hoveredSuspectId = null;
     }
     if (session.rootCauseConfirmed) {
       const confirmedRc =
@@ -373,11 +424,8 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       }
 
       actionList.replaceChildren();
-      const actions = getDiagnosticActionsForSession(
-        fault.id,
-        session.symptomId,
-        getDiagnosticActionsForFault(fault.id),
-      );
+      actionButtons.clear();
+      const actions = getDiagnosticActionsForSession(fault.id, session.symptomId);
       for (const action of actions) {
         const priorStatus = latestStatusByAction.get(action.id);
         const isDone = priorStatus !== undefined && COMPLETED_STATUSES.includes(priorStatus);
@@ -419,7 +467,11 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
           if (lastData) render(lastData);
         });
 
+        actionButtons.set(action.id, btn);
         actionList.append(btn);
+      }
+      if (hoveredSuspectId !== null) {
+        applySuspectHighlight(hoveredSuspectId);
       }
     }
 

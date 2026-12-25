@@ -6,7 +6,7 @@ import {
   getCabinetModel,
 } from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import { getDiagnosticScript } from '../sim/diagnosticCatalog';
+import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
@@ -593,7 +593,7 @@ export function createCabinetInspector(
       } else {
         faultNameEl.textContent = 'Unidentified Tilt';
         faultCodeEl.textContent = `SYMPTOM · SEV ${fault.severity}`;
-        faultSymptomEl.textContent = getDiagnosticScript(fault.id).symptom;
+        faultSymptomEl.textContent = getSymptomTextForMachine(machine);
       }
       if (ticket?.needsEscalation) {
         faultTicketEl.textContent = 'STUMPED';

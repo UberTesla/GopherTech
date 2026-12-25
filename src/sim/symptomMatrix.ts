@@ -3,6 +3,7 @@ import type {
   DiagnosticAction,
   DiagnosticActionSeverity,
   FaultId,
+  Machine,
   PartType,
   SlotTech,
 } from './types';
@@ -131,6 +132,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
         resultText: 'Swapped in a spare bill validator head assembly.',
         severity: 'high',
         targetsRootCauses: ['faulty_bv_head'],
+        requiresPart: 'BILL_VALIDATOR',
         riskPart: 'BILL_VALIDATOR',
       },
     ],
@@ -174,6 +176,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
         resultText: 'Installed replacement power supply module.',
         severity: 'high',
         targetsRootCauses: ['failing_psu'],
+        requiresPart: 'POWER_SUPPLY',
         riskPart: 'POWER_SUPPLY',
       },
       {
@@ -182,6 +185,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
         resultText: 'Replaced display controller / GPU driver card.',
         severity: 'high',
         targetsRootCauses: ['bad_gpu_card'],
+        requiresPart: 'TOUCHSCREEN',
         riskPart: 'TOUCHSCREEN',
       },
     ],
@@ -270,6 +274,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
         resultText: 'Replaced deck/door I/O board assembly.',
         severity: 'high',
         targetsRootCauses: ['faulty_io_board'],
+        requiresPart: 'BUTTON_PACK',
         riskPart: 'BUTTON_PACK',
       },
     ],
@@ -312,6 +317,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
         resultText: 'Swapped entire play-deck switch assembly.',
         severity: 'high',
         targetsRootCauses: ['mechanical_button_jam'],
+        requiresPart: 'BUTTON_PACK',
         riskPart: 'BUTTON_PACK',
       },
     ],
@@ -343,16 +349,80 @@ export function pickHiddenRootCause(
   return entry.rootCauses[idx];
 }
 
+const DEFAULT_FAULT_MAPPING: Readonly<
+  Record<FaultId, { readonly symptomId: AmbiguousSymptomId; readonly rootCauseId: string }>
+> = {
+  TITO_PAPER_OUT: { symptomId: 'PRINTER_JAM', rootCauseId: 'paper_roll_out' },
+  TITO_JAM: { symptomId: 'PRINTER_JAM', rootCauseId: 'dirty_thermal_head' },
+  BILL_VAL_JAM: { symptomId: 'BV_REJECT', rootCauseId: 'dirty_optical_lenses' },
+  BILL_VAL_FAIL: { symptomId: 'BV_REJECT', rootCauseId: 'faulty_bv_head' },
+  DOOR_OPEN_TILT: { symptomId: 'DOOR_OPEN_ERROR', rootCauseId: 'bent_latch_switch' },
+  BUTTON_STUCK: { symptomId: 'HANDPAY_LOCKUP_STUCK', rootCauseId: 'mechanical_button_jam' },
+  TOUCH_DRIFT: { symptomId: 'DISPLAY_BLANK', rootCauseId: 'loose_lvds_cable' },
+  TOUCH_DEAD: { symptomId: 'DISPLAY_BLANK', rootCauseId: 'bad_gpu_card' },
+  PSU_FAULT: { symptomId: 'DISPLAY_BLANK', rootCauseId: 'failing_psu' },
+  RAM_CLEAR_TILT: { symptomId: 'RAM_CLEAR_TILT', rootCauseId: 'dead_cmos_battery' },
+};
+
+export function getSymptomMappingForFault(
+  faultId: FaultId,
+  rng?: () => number,
+): { symptomId: AmbiguousSymptomId; rootCause: RootCauseDef } {
+  const mapped = DEFAULT_FAULT_MAPPING[faultId];
+  if (rng) {
+    const candidates = SYMPTOM_MATRIX[mapped.symptomId].rootCauses.filter(
+      (rc) => rc.mappedFaultId === faultId,
+    );
+    if (candidates.length > 0) {
+      const idx = Math.floor(Math.max(0, Math.min(0.9999, rng())) * candidates.length);
+      return { symptomId: mapped.symptomId, rootCause: candidates[idx] };
+    }
+  }
+  const rootCause =
+    getRootCauseDef(mapped.symptomId, mapped.rootCauseId) ??
+    SYMPTOM_MATRIX[mapped.symptomId].rootCauses[0];
+  return { symptomId: mapped.symptomId, rootCause };
+}
+
+export function getSymptomTextForMachine(
+  machine: Pick<Machine, 'symptomId' | 'activeFaultId'>,
+): string {
+  if (machine.symptomId && SYMPTOM_MATRIX[machine.symptomId]) {
+    return SYMPTOM_MATRIX[machine.symptomId].symptomText;
+  }
+  if (machine.activeFaultId !== null) {
+    const { symptomId } = getSymptomMappingForFault(machine.activeFaultId);
+    return SYMPTOM_MATRIX[symptomId].symptomText;
+  }
+  return 'Cabinet tilt active — inspect on the Diagnostic Workbench.';
+}
+
+export function getRelevantActionIdsForSuspect(
+  symptomId: AmbiguousSymptomId,
+  rootCauseId: string,
+): string[] {
+  const entry = SYMPTOM_MATRIX[symptomId];
+  if (!entry) return [];
+  const ids: string[] = [];
+  for (const action of entry.actions) {
+    const inElim = action.eliminatesRootCauses?.includes(rootCauseId) ?? false;
+    const inTarget = action.targetsRootCauses?.includes(rootCauseId) ?? false;
+    if (inElim || inTarget) {
+      ids.push(action.id);
+    }
+  }
+  return ids;
+}
+
 export function getDiagnosticActionsForSession(
   faultId: FaultId,
-  symptomId: AmbiguousSymptomId | undefined,
-  fallbackActions: readonly DiagnosticAction[],
+  symptomId?: AmbiguousSymptomId,
 ): readonly DiagnosticAction[] {
-  if (symptomId && SYMPTOM_MATRIX[symptomId]) {
-    return SYMPTOM_MATRIX[symptomId].actions;
-  }
-  void faultId;
-  return fallbackActions;
+  const resolvedId =
+    symptomId && SYMPTOM_MATRIX[symptomId]
+      ? symptomId
+      : getSymptomMappingForFault(faultId).symptomId;
+  return SYMPTOM_MATRIX[resolvedId].actions;
 }
 
 export function computeActionBreakageChance(

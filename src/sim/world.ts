@@ -164,12 +164,6 @@ export {
 } from './cageActions';
 export { completeManualDiagnosis } from './tech';
 export {
-  DIAGNOSTIC_CATALOG,
-  getDiagnosticActionsForFault,
-  getDiagnosticScript,
-} from './diagnosticCatalog';
-export type { FaultDiagnosticScript } from './diagnosticCatalog';
-export {
   DIAGNOSTIC_TUNING,
   completeDiagnosticRepair,
   runDiagnosticAction,
@@ -183,8 +177,11 @@ export {
   SYMPTOM_MATRIX,
   computeActionBreakageChance,
   getDiagnosticActionsForSession,
+  getRelevantActionIdsForSuspect,
   getRootCauseDef,
   getSymptomEntry,
+  getSymptomMappingForFault,
+  getSymptomTextForMachine,
   pickHiddenRootCause,
 } from './symptomMatrix';
 export type { RootCauseDef, SymptomMatrixEntry } from './symptomMatrix';

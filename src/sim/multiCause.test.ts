@@ -6,6 +6,8 @@ import {
   computeActionBreakageChance,
   createDefaultWorld,
   getPairedMentor,
+  getRelevantActionIdsForSuspect,
+  getSymptomMappingForFault,
   isPolicyEffective,
   runAutoPairTraineesCheck,
   runDiagnosticAction,
@@ -146,5 +148,17 @@ describe('Task 36: Multi-Root-Cause Diagnostic Workbench & autoPairTrainees', ()
     trainee.state = 'IDLE';
     tickTech(trainee, 0.2, state, () => 0.9);
     expect(trainee.assignedTicketId).toBeNull();
+  });
+
+  it('links every suspect in every symptom to at least one diagnostic action for hover highlighting', () => {
+    for (const sId of AMBIGUOUS_SYMPTOM_IDS) {
+      const entry = SYMPTOM_MATRIX[sId];
+      for (const rc of entry.rootCauses) {
+        const ids = getRelevantActionIdsForSuspect(sId, rc.id);
+        expect(ids.length).toBeGreaterThanOrEqual(1);
+      }
+    }
+    expect(getSymptomMappingForFault('RAM_CLEAR_TILT').rootCause.requiresGamingSeal).toBe(true);
+    expect(getSymptomMappingForFault('BILL_VAL_FAIL').rootCause.requiredPart).toBe('BILL_VALIDATOR');
   });
 });

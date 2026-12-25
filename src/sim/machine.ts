@@ -2,6 +2,7 @@ import type { CabinetFacing, CabinetModelId, FaultDef, FaultId, Machine, Machine
 import { PAR_HOLD_TUNING, clampEconomyBalance, getCabinetModel, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
 import { MEAL_TUNING, createDefaultMetrics } from './meal';
+import { getSymptomMappingForFault } from './symptomMatrix';
 
 export const MACHINE_TUNING = {
   revenuePerSec: 2.5,
@@ -101,11 +102,14 @@ export function assignPatron(machine: Machine, patronId: string): Machine {
 export function triggerFault(machine: Machine, fault: FaultDef | FaultId): Machine {
   assertState(machine, ['IN_USE', 'IDLE'], 'triggerFault');
   const faultDef = typeof fault === 'string' ? FAULTS_BY_ID[fault] : fault;
+  const mapping = getSymptomMappingForFault(faultDef.id);
 
   return {
     ...machine,
     state: 'FAULTED',
     activeFaultId: faultDef.id,
+    symptomId: mapping.symptomId,
+    hiddenRootCauseId: mapping.rootCause.id,
     assignedTechId: null,
     faultRollElapsedSec: 0,
     frustrationSec: 0,
@@ -235,6 +239,8 @@ export function togglePower(machine: Machine): Machine {
       oosReason: undefined,
       oosDetail: undefined,
       diagnosticSession: undefined,
+      symptomId: undefined,
+      hiddenRootCauseId: undefined,
       faultIdentified: undefined,
     };
   }
@@ -254,6 +260,8 @@ export function togglePower(machine: Machine): Machine {
       oosReason: undefined,
       oosDetail: undefined,
       diagnosticSession: undefined,
+      symptomId: undefined,
+      hiddenRootCauseId: undefined,
       faultIdentified: undefined,
     };
   }
@@ -475,6 +483,8 @@ export function tickMachine(
             oosReason: undefined,
       oosDetail: undefined,
             diagnosticSession: undefined,
+            symptomId: undefined,
+            hiddenRootCauseId: undefined,
             faultIdentified: undefined,
           },
           revenueEarned: 0,

@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
 import { getCabinetDisplayName, getCabinetModel } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
-import { getDiagnosticScript } from '../sim/diagnosticCatalog';
+import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { FAULTS_BY_ID } from '../sim/faults';
 import {
   COMP_CONFIG,
@@ -842,7 +842,7 @@ export class GameScene extends Phaser.Scene {
           cab.state === 'REPAIRING';
         detail = isIdentified
           ? `${cab.activeFaultId.replaceAll('_', ' ')} · Wear ${Math.round(cab.wear)}%`
-          : `Unidentified Tilt — ${getDiagnosticScript(cab.activeFaultId).symptom}`;
+          : `Unidentified Tilt — ${getSymptomTextForMachine(cab)}`;
       } else if (cab.state === 'OUT_OF_SERVICE') {
         const reason = cab.oosReason ?? 'MANUAL';
         detail = cab.oosDetail ? `OOS (${reason}): ${cab.oosDetail}` : `OOS (${reason})`;
