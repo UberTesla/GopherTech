@@ -202,7 +202,25 @@ export function clearMachineOos(state: SimState, machineId: string, auto = false
   state.machines[idx] = updated;
 
   if ((nextState === 'FAULTED' || nextState === 'AWAITING_INSPECTOR') && updated.activeFaultId !== null) {
-    const hasOpen = state.tickets.some((t) => t.machineId === machineId && t.status !== 'RESOLVED');
+    for (const t of state.tickets) {
+      if (t.machineId === machineId && t.status !== 'RESOLVED' && t.faultId !== updated.activeFaultId) {
+        t.status = 'RESOLVED';
+        t.assignedTechId = null;
+        t.needsEscalation = false;
+        for (const tech of state.techs) {
+          if (tech.assignedTicketId === t.id) {
+            tech.assignedTicketId = null;
+            tech.path = [];
+            tech.actionRemainingSec = 0;
+            tech.state = 'IDLE';
+            if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
+          }
+        }
+      }
+    }
+    const hasOpen = state.tickets.some(
+      (t) => t.machineId === machineId && t.status !== 'RESOLVED' && t.faultId === updated.activeFaultId,
+    );
     if (!hasOpen) {
       const def = FAULTS_BY_ID[updated.activeFaultId];
       state.tickets.push({

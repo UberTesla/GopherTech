@@ -1,4 +1,5 @@
 import type { PartStock, SimState } from './types';
+import { FAULTS_BY_ID } from './faults';
 import { ensurePatronTask31Fields } from './guests';
 import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
@@ -116,6 +117,73 @@ export function saveWorld(
   }
 }
 
+function reconcileLoadedWorld(state: SimState): SimState {
+  const nonFaultStates = new Set([
+    'IDLE',
+    'IN_USE',
+    'REBOOTING',
+    'JACKPOT_LOCKUP',
+    'POWERED_OFF',
+    'PARTS_DONOR',
+  ]);
+  const machines = state.machines.map((m) => {
+    if (
+      m.state === 'AWAITING_INSPECTOR' &&
+      (m.activeFaultId === null || !FAULTS_BY_ID[m.activeFaultId]?.requiresGamingBoard)
+    ) {
+      return {
+        ...m,
+        state: m.activeFaultId !== null ? ('FAULTED' as const) : ('IDLE' as const),
+        assignedTechId: null,
+      };
+    }
+    return m;
+  });
+
+  const machineById = new Map(machines.map((m) => [m.id, m]));
+  const remainingUnresolved = new Set<string>();
+  const tickets = state.tickets.map((t) => {
+    if (t.status === 'RESOLVED') return t;
+    const m = machineById.get(t.machineId);
+    const stale =
+      !m ||
+      m.activeFaultId === null ||
+      m.activeFaultId !== t.faultId ||
+      nonFaultStates.has(m.state);
+    if (stale) {
+      return {
+        ...t,
+        status: 'RESOLVED' as const,
+        assignedTechId: null,
+        needsEscalation: false,
+      };
+    }
+    remainingUnresolved.add(t.id);
+    return t;
+  });
+
+  const techs = state.techs.map((tech) => {
+    if (tech.assignedTicketId !== null && !remainingUnresolved.has(tech.assignedTicketId)) {
+      return {
+        ...tech,
+        assignedTicketId: null,
+        state: 'IDLE' as const,
+        path: [],
+        actionRemainingSec: 0,
+        ...(tech.override?.kind === 'ASSIGN_MACHINE' ? { override: undefined } : {}),
+      };
+    }
+    return tech;
+  });
+
+  return {
+    ...state,
+    machines,
+    tickets,
+    techs,
+  };
+}
+
 export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimState | null {
   if (!store) return null;
   try {
@@ -124,14 +192,14 @@ export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimS
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.version !== SAVE_VERSION) return null;
     if (!isValidSavedState(parsed.state)) return null;
-    return {
+    return reconcileLoadedWorld({
       ...parsed.state,
       machines: parsed.state.machines.map(ensureMachineMealAndMetrics),
       storedMachines: parsed.state.storedMachines.map(ensureMachineMealAndMetrics),
       techs: parsed.state.techs.map(ensureTechHierarchyFields),
       patrons: parsed.state.patrons.map(ensurePatronTask31Fields),
       events: [],
-    };
+    });
   } catch {
     return null;
   }

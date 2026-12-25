@@ -134,7 +134,18 @@ function findTicketAndMachine(
   if (!ticket) return null;
   const machineIndex = state.machines.findIndex((m) => m.id === ticket.machineId);
   if (machineIndex === -1) return null;
-  return { ticket, machine: state.machines[machineIndex], machineIndex };
+  const machine = state.machines[machineIndex];
+  if (
+    ticket.status === 'RESOLVED' ||
+    machine.activeFaultId === null ||
+    ticket.faultId !== machine.activeFaultId
+  ) {
+    ticket.status = 'RESOLVED';
+    ticket.assignedTechId = null;
+    ticket.needsEscalation = false;
+    return null;
+  }
+  return { ticket, machine, machineIndex };
 }
 
 function countUrgentMalfunctions(state: SimState): number {
@@ -183,7 +194,7 @@ export function claimNextTicket(
     .filter((t) => {
       if (!isRoleEligible(t)) return false;
       const m = machineById.get(t.machineId);
-      if (!m) return false;
+      if (!m || m.activeFaultId === null || m.activeFaultId !== t.faultId) return false;
       const isLeadTakeover =
         isLeadCapable &&
         t.status === 'ASSIGNED' &&

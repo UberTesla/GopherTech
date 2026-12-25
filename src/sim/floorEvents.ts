@@ -43,7 +43,26 @@ function applyPowerFlicker(state: SimState, rng: () => number): number {
     const faulted = triggerFault(m, faultId);
     state.machines[idx] = faulted;
 
-    const hasTicket = state.tickets.some((t) => t.machineId === m.id && t.status !== 'RESOLVED');
+    for (const t of state.tickets) {
+      if (t.machineId === m.id && t.status !== 'RESOLVED' && t.faultId !== faultId) {
+        t.status = 'RESOLVED';
+        t.assignedTechId = null;
+        t.needsEscalation = false;
+        for (const tech of state.techs) {
+          if (tech.assignedTicketId === t.id) {
+            tech.assignedTicketId = null;
+            tech.path = [];
+            tech.actionRemainingSec = 0;
+            tech.state = 'IDLE';
+            if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
+          }
+        }
+      }
+    }
+
+    const hasTicket = state.tickets.some(
+      (t) => t.machineId === m.id && t.status !== 'RESOLVED' && t.faultId === faultId,
+    );
     if (!hasTicket) {
       counters.ticket += 1;
       const def = FAULTS_BY_ID[faultId];

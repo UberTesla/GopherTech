@@ -335,6 +335,14 @@ export function triggerJackpotLockup(
     }
   }
 
+  for (const ticket of state.tickets) {
+    if (ticket.machineId === machineId && ticket.status !== 'RESOLVED') {
+      ticket.status = 'RESOLVED';
+      ticket.assignedTechId = null;
+      ticket.needsEscalation = false;
+    }
+  }
+
   const lowCash = state.cash + getMainCagePayoutBuffer(state) < payout;
   const updated: Machine = {
     ...machine,

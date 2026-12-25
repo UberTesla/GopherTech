@@ -633,8 +633,25 @@ export function tickWorld(
       if (result.machine.activeFaultId === 'RAM_CLEAR_TILT' && result.machine.patronId !== null) {
         kickGuestFromMachine(state, result.machine.id, 'hard_tilt');
       }
+      const activeFaultId = result.machine.activeFaultId;
+      for (const t of state.tickets) {
+        if (t.machineId === result.machine.id && t.status !== 'RESOLVED' && t.faultId !== activeFaultId) {
+          t.status = 'RESOLVED';
+          t.assignedTechId = null;
+          t.needsEscalation = false;
+          for (const tech of state.techs) {
+            if (tech.assignedTicketId === t.id) {
+              tech.assignedTicketId = null;
+              tech.path = [];
+              tech.actionRemainingSec = 0;
+              tech.state = 'IDLE';
+              if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
+            }
+          }
+        }
+      }
       const hasActiveTicket = state.tickets.some(
-        (t) => t.machineId === result.machine.id && t.status !== 'RESOLVED',
+        (t) => t.machineId === result.machine.id && t.status !== 'RESOLVED' && t.faultId === activeFaultId,
       );
       if (!hasActiveTicket) {
         counters.ticket += 1;
@@ -859,9 +876,13 @@ export function toggleMachinePower(state: SimState, machineId: string): boolean 
     const nextMachine = togglePower(machine);
     state.machines[machineIndex] = nextMachine;
     if (nextMachine.state === 'POWERED_OFF') {
-      state.tickets = state.tickets.filter(
-        (t) => !(t.machineId === machineId && t.status === 'OPEN' && t.assignedTechId === null),
-      );
+      for (const t of state.tickets) {
+        if (t.machineId === machineId && t.status !== 'RESOLVED') {
+          t.status = 'RESOLVED';
+          t.assignedTechId = null;
+          t.needsEscalation = false;
+        }
+      }
     }
     return true;
   } catch {
