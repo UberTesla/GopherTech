@@ -12,10 +12,9 @@ import {
   setFloorPolicy,
   spawnAmbiguousTilt,
   startDiagnosticSession,
-  tickTech,
   tryAutoPairTrainee,
 } from './world';
-import { claimNextTicket } from './tech';
+import { claimNextTicket, tickTech } from './tech';
 
 describe('Task 36: Multi-Root-Cause Diagnostic Workbench & autoPairTrainees', () => {
   it('defines 3-4 hidden root causes for all 6 ambiguous symptoms and narrows via low-severity checks', () => {
