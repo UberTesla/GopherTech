@@ -522,6 +522,8 @@ export interface CasinoRoom {
   y: number;
   width: number;
   height: number;
+  doorTile?: GridPos;
+  facing?: CabinetFacing;
   unlockedAtSec: number;
 }
 
@@ -628,5 +630,6 @@ export interface SimState {
   opsAccum?: OpsMetricsAccum;
   lastMetricsSampleSec?: number;
   rooms?: CasinoRoom[];
+  debugFreeRoomEdits?: boolean;
   inspector: InspectorState;
 }

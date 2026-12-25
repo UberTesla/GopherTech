@@ -40,6 +40,9 @@ export type PlacementMode =
   | 'move_machine'
   | 'move_cage'
   | 'place_stored_cage'
+  | 'place_room'
+  | 'move_room'
+  | 'set_room_door'
   | null;
 
 export interface HudCallbacks {
@@ -107,6 +110,14 @@ export interface HudCallbacks {
   onReset?: () => void;
   onCloseInspector?: () => void;
   onUnlockRoom?: (roomId: CasinoRoomId) => { ok: boolean; reason?: string };
+  onStartPlaceRoom?: (roomId: CasinoRoomId) => void;
+  onSelectRoom?: (roomId: CasinoRoomId) => void;
+  onMoveRoom?: (roomId: CasinoRoomId) => void;
+  onResizeRoom?: (roomId: CasinoRoomId, newW: number, newH: number) => { ok: boolean; reason?: string };
+  onRotateRoomDoor?: (roomId: CasinoRoomId) => { ok: boolean; reason?: string };
+  onStartSetRoomDoor?: (roomId: CasinoRoomId) => void;
+  onReturnRoomToBlueprint?: (roomId: CasinoRoomId) => { ok: boolean; refund: number; reason?: string };
+  onRotateRoomPreview?: () => void;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -150,7 +161,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.36.6';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.37.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -385,6 +396,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (res?.ok) announce(`Unlocked ${roomId.replaceAll('_', ' ')}`);
       else announce(res?.reason ?? 'Cannot unlock room right now');
     },
+    onStartPlaceRoom: (roomId) => {
+      buildDrawer.close();
+      callbacks.onStartPlaceRoom?.(roomId);
+    },
+    onSelectRoom: (roomId) => {
+      if (window.innerWidth < 600) drawers.closeAll();
+      callbacks.onSelectRoom?.(roomId);
+    },
   });
   const buildGrid = createEl('div', 'hud-drawer-grid');
   const pennyBtn = createEl('button', 'hud-btn hud-drawer-btn', `Penny (${currencyFmt.format(CABINET_MODELS.penny.cost)})`);
@@ -602,6 +621,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       announce(`Placing ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
     } else if (currentPlacementMode === 'deploy_stored' || currentPlacementMode === 'move_machine') {
       announce(`Tap an empty tile to place cabinet (Facing ${currentPlacementFacing})`);
+    } else if (currentPlacementMode === 'place_room' || currentPlacementMode === 'move_room') {
+      callbacks.onRotateRoomPreview?.();
+      announce(`Rotated room footprint (Door ${currentPlacementFacing})`);
     }
   };
   statusRotateBtn.addEventListener('click', rotatePlacementFacing);
@@ -625,7 +647,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (
         currentPlacementMode === 'cabinet' ||
         currentPlacementMode === 'deploy_stored' ||
-        currentPlacementMode === 'move_machine'
+        currentPlacementMode === 'move_machine' ||
+        currentPlacementMode === 'place_room' ||
+        currentPlacementMode === 'move_room'
       ) {
         event.preventDefault();
         rotatePlacementFacing();
@@ -722,6 +746,23 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (callbacks.onStoreCage?.(pos)) announce('Stashed Parts Cage in backroom');
       else announce('Cannot stash Parts Cage');
     },
+    onMoveRoom: (roomId) => callbacks.onMoveRoom?.(roomId),
+    onResizeRoom: (roomId, w, h) => {
+      const res = callbacks.onResizeRoom?.(roomId, w, h);
+      if (res?.ok) announce(`Resized ${roomId.replaceAll('_', ' ')} to ${w}×${h}`);
+      else announce(res?.reason ?? 'Cannot resize room');
+    },
+    onRotateRoomDoor: (roomId) => {
+      const res = callbacks.onRotateRoomDoor?.(roomId);
+      if (res?.ok) announce(`Rotated doorway on ${roomId.replaceAll('_', ' ')}`);
+      else announce(res?.reason ?? 'Cannot rotate doorway');
+    },
+    onStartSetRoomDoor: (roomId) => callbacks.onStartSetRoomDoor?.(roomId),
+    onReturnRoomToBlueprint: (roomId) => {
+      const res = callbacks.onReturnRoomToBlueprint?.(roomId);
+      if (res?.ok) announce(`Returned room to blueprint (+$${res.refund.toLocaleString()})`);
+      else announce(res?.reason ?? 'Cannot return room to blueprint');
+    },
     onClose: () => callbacks.onCloseEntityCard?.(),
   });
 
@@ -742,8 +783,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     cancelPlaceBtn.hidden = mode === null;
     statusEl.dataset.placement = String(mode !== null);
     statusCancelBtn.hidden = mode === null;
-    const isCabinetMode = mode === 'cabinet' || mode === 'deploy_stored' || mode === 'move_machine';
-    statusRotateBtn.hidden = !isCabinetMode;
+    const isRotateMode =
+      mode === 'cabinet' ||
+      mode === 'deploy_stored' ||
+      mode === 'move_machine' ||
+      mode === 'place_room' ||
+      mode === 'move_room';
+    statusRotateBtn.hidden = !isRotateMode;
     statusRotateBtn.textContent = `↻ Rotate (${currentPlacementFacing})`;
     if (message) announce(message);
     else if (mode === 'cabinet') announce(`Tap an empty tile to place ${CABINET_MODELS[currentPlacementModel].label} (Facing ${currentPlacementFacing})`);
@@ -752,6 +798,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
     else if (mode === 'move_machine') announce(`Tap an empty tile to move cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
+    else if (mode === 'place_room') announce(`Tap an open area to place room (Door ${currentPlacementFacing} · R to rotate)`);
+    else if (mode === 'move_room') announce(`Tap an open area to move room (Door ${currentPlacementFacing} · R to rotate)`);
+    else if (mode === 'set_room_door') announce('Tap a highlighted edge tile to place doorway');
     else {
       if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }
       statusEl.hidden = true;

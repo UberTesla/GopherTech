@@ -1,15 +1,29 @@
 import type Phaser from 'phaser';
 import type { CabinetFacing, CabinetModelId, CasinoRoom, CasinoRoomId, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
 import { getCabinetFrontTile, getCabinetModel } from '../sim/cabinets';
+import { getRoomDoorTile, getRoomFacing, getRoomPerimeterDoorCandidates } from '../sim/roomConfig';
+import type { RoomFootprintValidation } from '../sim/roomLayout';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 
 export interface PlacementPreview {
-  readonly mode: 'cabinet' | 'deploy_stored' | 'move_machine' | 'parts_cage' | 'move_cage' | 'place_stored_cage';
+  readonly mode:
+    | 'cabinet'
+    | 'deploy_stored'
+    | 'move_machine'
+    | 'parts_cage'
+    | 'move_cage'
+    | 'place_stored_cage'
+    | 'place_room'
+    | 'move_room'
+    | 'set_room_door';
   readonly facing: CabinetFacing;
   readonly modelId: CabinetModelId;
   readonly sourceMachineId?: string;
   readonly anchorPos?: GridPos;
+  readonly roomId?: CasinoRoomId;
+  readonly roomWidth?: number;
+  readonly roomHeight?: number;
 }
 
 export type ViewMode = 'solid' | 'xray' | 'outline';
@@ -581,25 +595,33 @@ export function drawCasinoRoom(
   room: CasinoRoom,
   layout: IsoLayout,
   viewMode: ViewMode = 'solid',
+  isSelected = false,
+  gridWidth = 16,
+  gridHeight = 12,
 ): { sx: number; labelY: number } {
   const { halfW, halfH, scale, verticalScale, projection } = layout;
   const style = ROOM_STYLE[room.id];
   const isTopDown = projection === 'topdown';
   const fillAlpha = viewMode === 'outline' ? 0.14 : viewMode === 'xray' ? 0.42 : 0.72;
-  const wallH = isTopDown ? 0 : Math.max(8, 16 * scale * verticalScale);
+  const wallH = isTopDown || room.id === 'break_room' ? 0 : Math.max(8, 16 * scale * verticalScale);
+  const door = getRoomDoorTile(room, gridWidth, gridHeight);
+  const facing = getRoomFacing(room, gridWidth, gridHeight);
 
   for (let dy = 0; dy < room.height; dy += 1) {
     for (let dx = 0; dx < room.width; dx += 1) {
-      const { sx, sy } = gridToIso(room.x + dx, room.y + dy, layout);
-      g.fillStyle(style.floor, fillAlpha);
-      g.lineStyle(1, style.border, 0.48);
+      const tx = room.x + dx;
+      const ty = room.y + dy;
+      const isDoor = tx === door.x && ty === door.y;
+      const { sx, sy } = gridToIso(tx, ty, layout);
+      g.fillStyle(isDoor ? 0xfbbf24 : style.floor, isDoor ? 0.28 : fillAlpha);
+      g.lineStyle(1, isDoor ? 0xfbbf24 : style.border, isDoor ? 0.9 : 0.48);
       tilePath(g, sx, sy, halfW * 0.96, halfH * 0.96, isTopDown);
       g.fillPath();
       g.strokePath();
 
-      // Subtle cutaway back-wall strips along the north & west outer room edges
+      // Dynamic cutaway walls around all edges except the doorway opening
       if (!isTopDown && wallH > 0) {
-        if (dy === 0) {
+        if (dy === 0 && !(isDoor && facing === 'N')) {
           g.fillStyle(style.wall, viewMode === 'solid' ? 0.85 : 0.36);
           g.lineStyle(1, style.border, 0.7);
           g.beginPath();
@@ -611,7 +633,7 @@ export function drawCasinoRoom(
           g.fillPath();
           g.strokePath();
         }
-        if (dx === 0) {
+        if (dx === 0 && !(isDoor && facing === 'W')) {
           g.fillStyle(shadeHex(style.wall, 0.82), viewMode === 'solid' ? 0.85 : 0.36);
           g.lineStyle(1, style.border, 0.7);
           g.beginPath();
@@ -623,20 +645,69 @@ export function drawCasinoRoom(
           g.fillPath();
           g.strokePath();
         }
+        // Subtle low sill along south/east outer edges so center-floor islands read crisply
+        const lowH = wallH * 0.32;
+        if (dy === room.height - 1 && !(isDoor && facing === 'S')) {
+          g.fillStyle(shadeHex(style.wall, 0.72), viewMode === 'solid' ? 0.78 : 0.3);
+          g.lineStyle(1, style.border, 0.65);
+          g.beginPath();
+          g.moveTo(sx - halfW, sy);
+          g.lineTo(sx, sy + halfH);
+          g.lineTo(sx, sy + halfH - lowH);
+          g.lineTo(sx - halfW, sy - lowH);
+          g.closePath();
+          g.fillPath();
+          g.strokePath();
+        }
+        if (dx === room.width - 1 && !(isDoor && facing === 'E')) {
+          g.fillStyle(shadeHex(style.wall, 0.66), viewMode === 'solid' ? 0.78 : 0.3);
+          g.lineStyle(1, style.border, 0.65);
+          g.beginPath();
+          g.moveTo(sx, sy + halfH);
+          g.lineTo(sx + halfW, sy);
+          g.lineTo(sx + halfW, sy - lowH);
+          g.lineTo(sx, sy + halfH - lowH);
+          g.closePath();
+          g.fillPath();
+          g.strokePath();
+        }
       }
     }
   }
 
-  // Outer perimeter highlight
-  if (isTopDown) {
-    const tl = gridToIso(room.x, room.y, layout);
-    g.lineStyle(2, style.border, 0.92);
-    g.strokeRect(
-      tl.sx - halfW * 0.98,
-      tl.sy - halfH * 0.98,
-      halfW * 2 * room.width,
-      halfH * 2 * room.height,
-    );
+  // Doorway threshold accent marker
+  const dPt = gridToIso(door.x, door.y, layout);
+  g.lineStyle(2, 0xfbbf24, 0.95);
+  tilePath(g, dPt.sx, dPt.sy, halfW * 0.56, halfH * 0.56, isTopDown);
+  g.strokePath();
+
+  // Outer perimeter highlight when selected or in top-down
+  if (isTopDown || isSelected) {
+    const borderColor = isSelected ? RENDER_CONFIG.selectionAccentColor : style.border;
+    const widthPx = isSelected ? 2.6 : 2;
+    if (isTopDown) {
+      const tl = gridToIso(room.x, room.y, layout);
+      g.lineStyle(widthPx, borderColor, 0.95);
+      g.strokeRect(
+        tl.sx - halfW * 0.98,
+        tl.sy - halfH * 0.98,
+        halfW * 2 * room.width,
+        halfH * 2 * room.height,
+      );
+    } else if (isSelected) {
+      const n = gridToIso(room.x, room.y, layout);
+      const e = gridToIso(room.x + room.width - 1, room.y, layout);
+      const s = gridToIso(room.x + room.width - 1, room.y + room.height - 1, layout);
+      const w = gridToIso(room.x, room.y + room.height - 1, layout);
+      g.lineStyle(widthPx, borderColor, 0.95);
+      g.beginPath();
+      g.moveTo(n.sx, n.sy - halfH);
+      g.lineTo(e.sx + halfW, e.sy);
+      g.lineTo(s.sx, s.sy + halfH);
+      g.lineTo(w.sx - halfW, w.sy);
+      g.closePath();
+      g.strokePath();
+    }
   }
 
   const center = gridToIso(
@@ -648,4 +719,54 @@ export function drawCasinoRoom(
     sx: center.sx,
     labelY: center.sy - (isTopDown ? halfH * 0.25 : wallH + halfH * 0.5),
   };
+}
+
+export function drawRoomPlacementPreview(
+  g: Phaser.GameObjects.Graphics,
+  originPos: GridPos,
+  width: number,
+  height: number,
+  validation: RoomFootprintValidation,
+  layout: IsoLayout,
+): void {
+  const { halfW, halfH, projection } = layout;
+  const isTopDown = projection === 'topdown';
+  const blockedSet = new Set(validation.blockedTiles.map((p) => `${p.x},${p.y}`));
+
+  for (let dy = 0; dy < height; dy += 1) {
+    for (let dx = 0; dx < width; dx += 1) {
+      const tx = originPos.x + dx;
+      const ty = originPos.y + dy;
+      const isBlocked = !validation.valid && (blockedSet.has(`${tx},${ty}`) || blockedSet.size === 0);
+      const isDoor = validation.valid && tx === validation.doorTile.x && ty === validation.doorTile.y;
+      const { sx, sy } = gridToIso(tx, ty, layout);
+      const fill = isBlocked ? 0xef4444 : isDoor ? 0xfbbf24 : 0x22c55e;
+      g.fillStyle(fill, isBlocked ? 0.36 : 0.26);
+      g.lineStyle(2, fill, 0.95);
+      tilePath(g, sx, sy, halfW * 0.94, halfH * 0.94, isTopDown);
+      g.fillPath();
+      g.strokePath();
+    }
+  }
+}
+
+export function drawRoomDoorCandidates(
+  g: Phaser.GameObjects.Graphics,
+  room: CasinoRoom,
+  layout: IsoLayout,
+  hoveredTile: GridPos | null,
+): void {
+  const { halfW, halfH, projection } = layout;
+  const isTopDown = projection === 'topdown';
+  const candidates = getRoomPerimeterDoorCandidates(room);
+  for (const c of candidates) {
+    const { sx, sy } = gridToIso(c.pos.x, c.pos.y, layout);
+    const isHovered = hoveredTile !== null && hoveredTile.x === c.pos.x && hoveredTile.y === c.pos.y;
+    const color = isHovered ? 0x38bdf8 : 0xfbbf24;
+    g.fillStyle(color, isHovered ? 0.45 : 0.25);
+    g.lineStyle(2, color, 0.95);
+    tilePath(g, sx, sy, halfW * 0.72, halfH * 0.72, isTopDown);
+    g.fillPath();
+    g.strokePath();
+  }
 }

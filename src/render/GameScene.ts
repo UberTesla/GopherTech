@@ -18,7 +18,19 @@ import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
 import { countWaitingForGaming, getGamingMood, getMaxPrioritySlots, isPolicyEffective } from '../sim/policyConfig';
 import { getEffectiveTaskPriorities } from '../sim/priorities';
-import { isSupportRole } from '../sim/roomConfig';
+import {
+  CASINO_ROOM_DEFS,
+  ROOM_BLUEPRINT_REFUND_RATIO,
+  countRoomStaff,
+  getRoom,
+  getRoomDoorTile,
+  getRoomExpansionCost,
+  getRoomFacing,
+  getRoomTileCost,
+  isRoomStaffed,
+  isSupportRole,
+} from '../sim/roomConfig';
+import { findRoomAtTile } from '../sim/roomLayout';
 import { getStaffAssignedShift } from '../sim/shiftConfig';
 import {
   getPromotionEligibility,
@@ -30,6 +42,8 @@ import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type {
   ActivityLogEntry,
+  CabinetFacing,
+  CasinoRoomId,
   CompKind,
   DisciplineLevel,
   FaultDef,
@@ -153,7 +167,8 @@ export type SelectedEntityRef =
   | { readonly kind: 'tech'; readonly id: string }
   | { readonly kind: 'patron'; readonly id: string }
   | { readonly kind: 'inspector' }
-  | { readonly kind: 'cage'; readonly x: number; readonly y: number };
+  | { readonly kind: 'cage'; readonly x: number; readonly y: number }
+  | { readonly kind: 'room'; readonly id: CasinoRoomId };
 
 export type EntityInspectionSnapshot =
   | {
@@ -231,6 +246,30 @@ export type EntityInspectionSnapshot =
       readonly outCount: number;
       readonly activeOrderCount: number;
       readonly cageCountOnFloor: number;
+    }
+  | {
+      readonly kind: 'room';
+      readonly id: CasinoRoomId;
+      readonly label: string;
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+      readonly minWidth: number;
+      readonly minHeight: number;
+      readonly tileCost: number;
+      readonly facing: CabinetFacing;
+      readonly doorTile: GridPos;
+      readonly staffed: boolean;
+      readonly staffCount: number;
+      readonly requiresStaff: boolean;
+      readonly staffRoleLabel: string | null;
+      readonly summary: string;
+      readonly expandWCost: number;
+      readonly expandHCost: number;
+      readonly canShrinkW: boolean;
+      readonly canShrinkH: boolean;
+      readonly refundAmount: number;
     };
 
 export type SelectEntityHandler = (entity: EntityInspectionSnapshot | null) => void;
@@ -372,6 +411,12 @@ export class GameScene extends Phaser.Scene {
     const tech = this.simState.techs.find((t) => t.id === techId);
     if (!tech) return;
     this.selectEntity({ kind: 'tech', id: tech.id });
+  }
+
+  public selectRoom(roomId: CasinoRoomId): void {
+    const room = getRoom(this.simState, roomId);
+    if (!room) return;
+    this.selectEntity({ kind: 'room', id: room.id });
   }
 
   public focusTech(techId: string): void {
@@ -1016,8 +1061,15 @@ export class GameScene extends Phaser.Scene {
       this.selectedMachineId = tile.entityId;
       this.emitSelectedMachine();
       this.renderFrame();
-    } else if (this.selectedMachineId !== null || this.selectedEntity !== null) {
-      this.clearSelection();
+    } else {
+      const hitRoom = findRoomAtTile(this.simState, gridPos);
+      if (hitRoom) {
+        this.selectEntity({ kind: 'room', id: hitRoom.id });
+        return;
+      }
+      if (this.selectedMachineId !== null || this.selectedEntity !== null) {
+        this.clearSelection();
+      }
     }
     this.onTileClick?.(gridPos);
   }
@@ -1204,6 +1256,52 @@ export class GameScene extends Phaser.Scene {
         currentMachineId: currentMachine?.id ?? null,
         canDismissEarly: dismissCheck.ok,
         ...(dismissCheck.reason ? { dismissBlockedReason: dismissCheck.reason } : {}),
+      });
+      return;
+    }
+
+    if (ref.kind === 'room') {
+      const room = getRoom(this.simState, ref.id);
+      if (!room) {
+        this.selectedEntity = null;
+        this.onSelectEntity(null);
+        return;
+      }
+      const def = CASINO_ROOM_DEFS[room.id];
+      const staffCount = countRoomStaff(this.simState, room.id);
+      const freeEdits = Boolean(this.simState.debugFreeRoomEdits);
+      const roleLabels: Partial<Record<StaffRole, string>> = {
+        cage_cashier: 'Cage Cashier',
+        cocktail_server: 'Cocktail Server',
+        club_host: 'Club Host',
+      };
+      this.onSelectEntity({
+        kind: 'room',
+        id: room.id,
+        label: def.label,
+        x: room.x,
+        y: room.y,
+        width: room.width,
+        height: room.height,
+        minWidth: def.minWidth,
+        minHeight: def.minHeight,
+        tileCost: def.tileCost,
+        facing: getRoomFacing(room, this.simState.grid.width, this.simState.grid.height),
+        doorTile: getRoomDoorTile(room, this.simState.grid.width, this.simState.grid.height),
+        staffed: isRoomStaffed(this.simState, room.id),
+        staffCount,
+        requiresStaff: def.staffRole !== null,
+        staffRoleLabel: def.staffRole ? (roleLabels[def.staffRole] ?? def.staffRole) : null,
+        summary: def.summary,
+        expandWCost: freeEdits ? 0 : getRoomExpansionCost(room, room.width + 1, room.height),
+        expandHCost: freeEdits ? 0 : getRoomExpansionCost(room, room.width, room.height + 1),
+        canShrinkW:
+          (room.width - 1 >= def.minWidth && room.height >= def.minHeight) ||
+          (room.width - 1 >= def.minHeight && room.height >= def.minWidth),
+        canShrinkH:
+          (room.width >= def.minWidth && room.height - 1 >= def.minHeight) ||
+          (room.width >= def.minHeight && room.height - 1 >= def.minWidth),
+        refundAmount: Math.round(getRoomTileCost(room.id, room.width, room.height) * ROOM_BLUEPRINT_REFUND_RATIO),
       });
       return;
     }

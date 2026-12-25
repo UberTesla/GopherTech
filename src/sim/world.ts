@@ -267,6 +267,7 @@ export {
   debugSpawnUnpairedTech0,
   debugStaffAction,
   debugToggleCoinTest,
+  debugToggleFreeRoomEdits,
   debugToggleLeadSuspend,
   debugTriggerFault,
   debugTriggerFloorEvent,
@@ -276,6 +277,7 @@ export {
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
   debugUnlockAllRooms,
+  debugVerifyRoomPathing,
   getDebugSnapshot,
 } from './debug';
 export {
@@ -379,19 +381,39 @@ export type { OpsKpiSummary } from './metrics';
 export {
   CASINO_ROOM_DEFS,
   CASINO_ROOM_IDS,
+  ROOM_BLUEPRINT_REFUND_RATIO,
   ROOM_TUNING,
   SUPPORT_ROLES,
   countRoomStaff,
   getBreakRoomRecoveryMultiplier,
+  getDefaultDoorForRoom,
   getHandPayDurationMultiplier,
   getMainCagePayoutBuffer,
   getOnDutyRoomStaff,
   getRoom,
+  getRoomDoorOutsideTile,
+  getRoomDoorTile,
+  getRoomExpansionCost,
+  getRoomFacing,
+  getRoomPerimeterDoorCandidates,
+  getRoomTileCost,
   hasRoom,
   isRoomStaffed,
   isSupportRole,
 } from './roomConfig';
-export type { CasinoRoomDef } from './roomConfig';
+export type { CasinoRoomDef, RoomDoorCandidate } from './roomConfig';
+export {
+  findRoomAtTile,
+  moveRoom,
+  placeRoom,
+  repathRoomStaff,
+  resizeRoom,
+  returnRoomToBlueprint,
+  rotateRoomDoor,
+  syncRoomWalkability,
+  validateRoomFootprint,
+} from './roomLayout';
+export type { RoomFootprintValidation } from './roomLayout';
 export {
   getRoomsSnapshot,
   tickRoomEffects,

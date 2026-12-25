@@ -38,7 +38,8 @@ export function isWalkableTile(grid: Grid, pos: Coord): boolean {
   if (!isInBounds(grid, tilePos)) {
     return false;
   }
-  return WALKABLE_TILE_TYPES.includes(grid.tiles[tilePos.y][tilePos.x].type);
+  const tile = grid.tiles[tilePos.y][tilePos.x];
+  return tile.walkable && WALKABLE_TILE_TYPES.includes(tile.type);
 }
 
 function reconstructPath(

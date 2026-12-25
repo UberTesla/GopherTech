@@ -1,10 +1,10 @@
-import type { CasinoRoom, CasinoRoomId, GridPos, Patron, SimState, SlotTech } from './types';
-import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
+import type { CabinetFacing, CasinoRoom, CasinoRoomId, GridPos, Patron, SimState, SlotTech } from './types';
+import { appendPatronLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { emitFloorEvent } from './floorActions';
 import { clampHappiness, getPatronHappiness, getPatronTier, offerPlayersClub } from './guests';
 import { recordOpsMetric } from './metrics';
-import { findPath, isInBounds, manhattanDistance } from './pathfinding';
+import { findPath, manhattanDistance } from './pathfinding';
 import {
   CASINO_ROOM_DEFS,
   CASINO_ROOM_IDS,
@@ -12,9 +12,12 @@ import {
   countRoomStaff,
   getOnDutyRoomStaff,
   getRoom,
+  getRoomDoorTile,
+  getRoomFacing,
   hasRoom,
   isRoomStaffed,
 } from './roomConfig';
+import { placeRoom } from './roomLayout';
 import { isTechOnDuty } from './shiftConfig';
 import {
   TECH_TUNING,
@@ -28,6 +31,13 @@ export interface RoomSnapshot {
   readonly id: CasinoRoomId;
   readonly label: string;
   readonly cost: number;
+  readonly tileCost: number;
+  readonly width: number;
+  readonly height: number;
+  readonly minWidth: number;
+  readonly minHeight: number;
+  readonly facing: CabinetFacing;
+  readonly doorTile: GridPos;
   readonly unlocked: boolean;
   readonly staffed: boolean;
   readonly staffCount: number;
@@ -44,10 +54,7 @@ const SUPPORT_ROLE_LABELS: Readonly<Record<string, string>> = {
 };
 
 function getRoomAnchor(room: CasinoRoom): GridPos {
-  return {
-    x: room.x + Math.floor(room.width / 2),
-    y: room.y + Math.floor(room.height / 2),
-  };
+  return getRoomDoorTile(room);
 }
 
 function isPointInsideRoom(room: CasinoRoom, pos: GridPos): boolean {
@@ -56,22 +63,8 @@ function isPointInsideRoom(room: CasinoRoom, pos: GridPos): boolean {
   return rx >= room.x && rx < room.x + room.width && ry >= room.y && ry < room.y + room.height;
 }
 
-function ensureBreakRoomTiles(state: SimState, room: CasinoRoom): void {
-  for (let y = room.y; y < room.y + room.height; y += 1) {
-    for (let x = room.x; x < room.x + room.width; x += 1) {
-      if (!isInBounds(state.grid, { x, y })) continue;
-      const tile = state.grid.tiles[y]?.[x];
-      if (!tile) continue;
-      if (tile.type === 'floor' || tile.type === 'break_room') {
-        tile.type = 'break_room';
-        tile.walkable = true;
-      }
-    }
-  }
-}
-
 export function getRoomsSnapshot(
-  state: Pick<SimState, 'rooms' | 'techs' | 'shiftState'>,
+  state: Pick<SimState, 'rooms' | 'techs' | 'shiftState' | 'grid'>,
 ): RoomSnapshot[] {
   return CASINO_ROOM_IDS.map((id) => {
     const def = CASINO_ROOM_DEFS[id];
@@ -79,17 +72,27 @@ export function getRoomsSnapshot(
     const staffCount = countRoomStaff(state, id);
     const requiresStaff = def.staffRole !== null;
     const staffed = room !== undefined ? isRoomStaffed(state, id) : false;
+    const geom = room ?? { x: def.defaultX, y: def.defaultY, width: def.width, height: def.height };
+    const doorTile = getRoomDoorTile(geom, state.grid.width, state.grid.height);
+    const facing = getRoomFacing(geom, state.grid.width, state.grid.height);
     return {
       id,
       label: def.label,
       cost: def.cost,
+      tileCost: def.tileCost,
+      width: geom.width,
+      height: geom.height,
+      minWidth: def.minWidth,
+      minHeight: def.minHeight,
+      facing,
+      doorTile,
       unlocked: room !== undefined,
       staffed,
       staffCount,
       requiresStaff,
       staffRoleLabel: def.staffRole ? (SUPPORT_ROLE_LABELS[def.staffRole] ?? def.staffRole) : null,
       summary: def.summary,
-      footprintText: `${def.width}×${def.height} (${room ? `${room.x},${room.y}` : `${def.defaultX},${def.defaultY}`})`,
+      footprintText: `${geom.width}×${geom.height} (${geom.x},${geom.y})`,
     };
   });
 }
@@ -97,60 +100,18 @@ export function getRoomsSnapshot(
 export function unlockRoom(
   state: SimState,
   roomId: CasinoRoomId,
-  options?: { free?: boolean; x?: number; y?: number },
+  options?: { free?: boolean; x?: number; y?: number; width?: number; height?: number; facing?: CabinetFacing },
 ): { ok: boolean; reason?: string } {
   const def = CASINO_ROOM_DEFS[roomId];
-  if (hasRoom(state, roomId)) {
-    return { ok: false, reason: `${def.label} is already unlocked` };
-  }
-  const free = Boolean(options?.free);
-  if (!free && state.cash < def.cost) {
-    return { ok: false, reason: `Needs $${def.cost.toLocaleString()} cash` };
-  }
-
-  const x = options?.x ?? def.defaultX;
-  const y = options?.y ?? def.defaultY;
-  if (
-    !Number.isInteger(x) ||
-    !Number.isInteger(y) ||
-    x < 0 ||
-    y < 0 ||
-    x + def.width > state.grid.width ||
-    y + def.height > state.grid.height
-  ) {
-    return { ok: false, reason: 'Room footprint out of bounds' };
-  }
-
-  if (!free) {
-    state.cash -= def.cost;
-  }
-
-  const room: CasinoRoom = {
-    id: roomId,
-    x,
-    y,
-    width: def.width,
-    height: def.height,
-    unlockedAtSec: state.elapsedSec,
-  };
-  if (!state.rooms) {
-    state.rooms = [];
-  }
-  state.rooms.push(room);
-
-  if (roomId === 'break_room') {
-    ensureBreakRoomTiles(state, room);
-  }
-
-  const anchor = getRoomAnchor(room);
-  appendFloorLog(state, {
-    category: 'system',
-    tone: 'ok',
-    action: 'ROOM UNLOCK',
-    detail: `Opened ${def.label}${free ? ' (free)' : ` (-$${def.cost.toLocaleString()})`}`,
-  });
-  emitFloorEvent(state, anchor.x, anchor.y, `${def.shortLabel} OPEN`, 'repair');
-  return { ok: true };
+  return placeRoom(
+    state,
+    roomId,
+    options?.x ?? def.defaultX,
+    options?.y ?? def.defaultY,
+    options?.width ?? def.width,
+    options?.height ?? def.height,
+    { free: options?.free, facing: options?.facing },
+  );
 }
 
 export function unlockAllRooms(state: SimState, free = true): number {

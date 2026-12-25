@@ -113,3 +113,14 @@
   font-size: 0.7rem;
   font-weight: 700;
 }
+
+.hud-room-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-room-place-btn {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}

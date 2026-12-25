@@ -49,6 +49,8 @@ export interface DebugPanelCallbacks {
   onSpawnAmbiguousTilt?: (symptomId: AmbiguousSymptomId, forceFirst: boolean, machineId?: string) => void;
   onForceBlindSwapBreakage?: (machineId?: string) => void;
   onSpawnUnpairedTech0?: () => void;
+  onToggleFreeRoomEdits?: () => void;
+  onVerifyRoomPathing?: () => void;
 }
 
 export interface DebugPanelController {
@@ -354,6 +356,13 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }, 'ok'),
   );
 
+  // 14. Task 37: Freeform Rooms
+  const task37Section = makeSection('Task 37: Freeform Rooms');
+  task37Section.body.append(
+    makeDebugBtn('Free Room Edits', () => callbacks.onToggleFreeRoomEdits?.(), 'accent'),
+    makeDebugBtn('Verify Pathing', () => callbacks.onVerifyRoomPathing?.(), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -364,6 +373,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task34Section.root,
     task35Section.root,
     task36Section.root,
+    task37Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

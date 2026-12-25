@@ -32,6 +32,9 @@ import { spawnPatronToIdleMachine } from './patron';
 import { applyGamingFine, runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
 import { POLICY_TUNING, clampGamingMood } from './policyConfig';
 import { getStaffRoleLabel, pickUniqueStaffName } from './progression';
+import { findPath, isWalkableTile } from './pathfinding';
+import { getRoom, getRoomDoorOutsideTile, getRoomDoorTile } from './roomConfig';
+import { moveRoom, placeRoom } from './roomLayout';
 import { unlockAllRooms } from './rooms';
 import { getEffectiveShiftState } from './shiftConfig';
 import { transitionToShift } from './shifts';
@@ -737,4 +740,65 @@ export function debugSpawnUnpairedTech0(state: SimState): { id: string; name: st
   state.techs.push(tech);
   pushEvent(state, spawn.x, spawn.y, '+TECH 0', 'repair');
   return { id: tech.id, name: tech.name };
+}
+
+export function debugToggleFreeRoomEdits(state: SimState): boolean {
+  const next = !state.debugFreeRoomEdits;
+  state.debugFreeRoomEdits = next;
+  return next;
+}
+
+export function debugVerifyRoomPathing(state: SimState): {
+  ok: boolean;
+  roomId: string;
+  techPathLen: number;
+  guestPathLen: number;
+  message: string;
+} {
+  let room = getRoom(state, 'players_club_desk');
+  if (!room) {
+    // Try central island spot first; fall back to any open 2×2 spot
+    const placed = placeRoom(state, 'players_club_desk', 9, 6, 2, 2, { free: true });
+    if (!placed.ok) {
+      placeRoom(state, 'players_club_desk', 1, 8, 2, 2, { free: true });
+    }
+    room = getRoom(state, 'players_club_desk');
+  } else {
+    moveRoom(state, 'players_club_desk', 9, 6, { width: 2, height: 2, free: true });
+    room = getRoom(state, 'players_club_desk');
+  }
+  if (!room) {
+    return {
+      ok: false,
+      roomId: 'players_club_desk',
+      techPathLen: 0,
+      guestPathLen: 0,
+      message: 'Could not place test island room',
+    };
+  }
+  const door = getRoomDoorTile(room, state.grid.width, state.grid.height);
+  const out = getRoomDoorOutsideTile(room, state.grid.width, state.grid.height);
+  const leftTile = { x: Math.max(0, room.x - 1), y: Math.min(state.grid.height - 1, room.y + 1) };
+  const rightTile = { x: Math.min(state.grid.width - 1, room.x + room.width), y: Math.max(0, room.y) };
+  const techStart = isWalkableTile(state.grid, leftTile) ? leftTile : out;
+  const guestStart = isWalkableTile(state.grid, rightTile) ? rightTile : out;
+
+  const techPath = findPath(state.grid, techStart, door);
+  const guestPath = findPath(state.grid, guestStart, out);
+  const ok = techPath.length > 0 || (techStart.x === door.x && techStart.y === door.y);
+  const tech = state.techs.find((t) => !t.suspended);
+  if (tech && ok) {
+    tech.pos = { x: techStart.x, y: techStart.y };
+    tech.path = [...techPath];
+    tech.state = techPath.length > 0 ? 'WALKING_TO_CABINET' : 'IDLE';
+  }
+  return {
+    ok,
+    roomId: room.id,
+    techPathLen: techPath.length,
+    guestPathLen: guestPath.length,
+    message: ok
+      ? `Path OK around ${room.id} (tech ${techPath.length} steps -> door, guest ${guestPath.length} steps)`
+      : `Pathing blocked to ${room.id} door (${door.x},${door.y})`,
+  };
 }

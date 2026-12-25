@@ -3,7 +3,7 @@ import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { FAULT_CATALOG, getRelevantFaultsForRole } from '../sim/faults';
 import { COMP_CONFIG, COMP_KINDS } from '../sim/guests';
-import type { CompKind, FaultId, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
+import type { CasinoRoomId, CompKind, FaultId, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
 import { createActivityLogView } from './activityLogView';
 import { FAULT_META } from './inspector';
 import { createPriorityList } from './priorityList';
@@ -32,6 +32,11 @@ export interface EntityCardCallbacks {
   onOpenPartsPanel: () => void;
   onMoveCage: (pos: GridPos) => void;
   onStoreCage: (pos: GridPos) => void;
+  onMoveRoom?: (roomId: CasinoRoomId) => void;
+  onResizeRoom?: (roomId: CasinoRoomId, newW: number, newH: number) => void;
+  onRotateRoomDoor?: (roomId: CasinoRoomId) => void;
+  onStartSetRoomDoor?: (roomId: CasinoRoomId) => void;
+  onReturnRoomToBlueprint?: (roomId: CasinoRoomId) => void;
   onClose: () => void;
 }
 
@@ -78,6 +83,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   let currentPatronMachineId: string | null = null;
   let currentInspMachineId: string | null = null;
   let currentCagePos: GridPos | null = null;
+  let currentRoomId: CasinoRoomId | null = null;
+  let currentRoomW = 2;
+  let currentRoomH = 2;
 
   const card = createEl('aside', 'hud-entity-card');
   card.setAttribute('aria-label', 'Entity details');
@@ -317,12 +325,46 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   cageActions.append(moveCageBtn, storeCageBtn, openPartsBtn);
   cagePane.append(cageMetrics, cageWarnEl, cageActions);
 
-  card.append(header, techPane, patronPane, inspectorPane, cagePane);
+  // --- Casino Room Pane ---
+  const roomPane = createEl('div', 'hud-entity-pane');
+  const roomSummaryEl = createEl('p', 'hud-entity-line', '');
+  const roomMetaEl = createEl('p', 'hud-entity-line', '');
+  const roomActions = createEl('div', 'hud-entity-actions');
+  const moveRoomBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Room');
+  const rotateDoorBtn = createEl('button', 'hud-btn hud-entity-btn', 'Rotate Door');
+  const setDoorBtn = createEl('button', 'hud-btn hud-entity-btn', 'Set Door');
+  const growWBtn = createEl('button', 'hud-btn hud-entity-btn', 'W +1');
+  const shrinkWBtn = createEl('button', 'hud-btn hud-entity-btn', 'W -1');
+  const growHBtn = createEl('button', 'hud-btn hud-entity-btn', 'H +1');
+  const shrinkHBtn = createEl('button', 'hud-btn hud-entity-btn', 'H -1');
+  const blueprintBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Return to Blueprint');
+  moveRoomBtn.type = rotateDoorBtn.type = setDoorBtn.type = growWBtn.type = shrinkWBtn.type = growHBtn.type = shrinkHBtn.type = blueprintBtn.type = 'button';
+  moveRoomBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onMoveRoom?.(currentRoomId); });
+  rotateDoorBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onRotateRoomDoor?.(currentRoomId); });
+  setDoorBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onStartSetRoomDoor?.(currentRoomId); });
+  growWBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onResizeRoom?.(currentRoomId, currentRoomW + 1, currentRoomH); });
+  shrinkWBtn.addEventListener('click', () => {
+    if (currentRoomId && shrinkWBtn.getAttribute('aria-disabled') !== 'true') {
+      callbacks.onResizeRoom?.(currentRoomId, currentRoomW - 1, currentRoomH);
+    }
+  });
+  growHBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onResizeRoom?.(currentRoomId, currentRoomW, currentRoomH + 1); });
+  shrinkHBtn.addEventListener('click', () => {
+    if (currentRoomId && shrinkHBtn.getAttribute('aria-disabled') !== 'true') {
+      callbacks.onResizeRoom?.(currentRoomId, currentRoomW, currentRoomH - 1);
+    }
+  });
+  blueprintBtn.addEventListener('click', () => { if (currentRoomId) callbacks.onReturnRoomToBlueprint?.(currentRoomId); });
+  roomActions.append(moveRoomBtn, rotateDoorBtn, setDoorBtn, growWBtn, shrinkWBtn, growHBtn, shrinkHBtn, blueprintBtn);
+  roomPane.append(roomSummaryEl, roomMetaEl, roomActions);
+
+  card.append(header, techPane, patronPane, inspectorPane, cagePane, roomPane);
 
   function update(entity: EntityInspectionSnapshot | null): void {
     if (entity === null) {
       currentTechId = null;
       currentCagePos = null;
+      currentRoomId = null;
       card.hidden = true;
       return;
     }
@@ -332,6 +374,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     patronPane.hidden = entity.kind !== 'patron';
     inspectorPane.hidden = entity.kind !== 'inspector';
     cagePane.hidden = entity.kind !== 'cage';
+    roomPane.hidden = entity.kind !== 'room';
 
     if (entity.kind === 'tech') {
       currentTechId = entity.id;
@@ -527,6 +570,25 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       inspDismissBtn.dataset.tooltip = entity.canDismissEarly
         ? 'Release Gaming early for a Gaming Rep boost'
         : (entity.dismissBlockedReason ?? 'Cannot dismiss Gaming right now');
+      return;
+    }
+
+    if (entity.kind === 'room') {
+      currentRoomId = entity.id;
+      currentRoomW = entity.width;
+      currentRoomH = entity.height;
+      titleEl.textContent = entity.label;
+      badgeEl.textContent = entity.requiresStaff
+        ? (entity.staffed ? `STAFFED (${entity.staffCount})` : 'UNSTAFFED')
+        : 'OPEN';
+      badgeEl.dataset.tone = entity.staffed || !entity.requiresStaff ? 'ok' : 'warn';
+      roomSummaryEl.textContent = entity.summary;
+      roomMetaEl.textContent = `${entity.width}×${entity.height} at (${entity.x},${entity.y}) · Door ${entity.facing} (${entity.doorTile.x},${entity.doorTile.y}) · Min ${entity.minWidth}×${entity.minHeight}`;
+      growWBtn.textContent = `W +1 ($${entity.expandWCost})`;
+      growHBtn.textContent = `H +1 ($${entity.expandHCost})`;
+      shrinkWBtn.setAttribute('aria-disabled', String(!entity.canShrinkW));
+      shrinkHBtn.setAttribute('aria-disabled', String(!entity.canShrinkH));
+      blueprintBtn.textContent = `Return to Blueprint (+$${entity.refundAmount.toLocaleString()})`;
       return;
     }
 

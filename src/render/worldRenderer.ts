@@ -5,11 +5,22 @@ import { getRebootTime } from '../sim/faults';
 import { getStaffInitials } from '../sim/meal';
 import { isInBounds, isWalkableTile } from '../sim/pathfinding';
 import { PARTS_TUNING } from '../sim/parts';
-import { CASINO_ROOM_DEFS, isRoomStaffed } from '../sim/roomConfig';
+import { CASINO_ROOM_DEFS, getRoom, isRoomStaffed } from '../sim/roomConfig';
+import { validateRoomFootprint } from '../sim/roomLayout';
 import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
-import { RENDER_CONFIG, diamondPath, drawCabinet, drawCasinoRoom, drawFloorTile, drawPartsCage, drawPlacementPreview } from './isoDraw';
+import {
+  RENDER_CONFIG,
+  diamondPath,
+  drawCabinet,
+  drawCasinoRoom,
+  drawFloorTile,
+  drawPartsCage,
+  drawPlacementPreview,
+  drawRoomDoorCandidates,
+  drawRoomPlacementPreview,
+} from './isoDraw';
 import type { PlacementPreview, ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
 import { drawWorldTimerRing } from './timerRingDraw';
@@ -93,7 +104,15 @@ export class WorldRenderer {
     const roomLabelSize = Math.max(9, Math.min(11, Math.floor(10 * scale)));
     for (const room of state.rooms ?? []) {
       activeRoomIds.add(room.id);
-      const anchor = drawCasinoRoom(gGrid, room, layout, viewMode);
+      const anchor = drawCasinoRoom(
+        gGrid,
+        room,
+        layout,
+        viewMode,
+        selectedEntity?.kind === 'room' && selectedEntity.id === room.id,
+        state.grid.width,
+        state.grid.height,
+      );
       const def = CASINO_ROOM_DEFS[room.id];
       const staffed = isRoomStaffed(state, room.id);
       const dot = staffed ? '● ' : '○ ';
@@ -381,37 +400,60 @@ export class WorldRenderer {
     }
 
     if (placementPreview) {
-      const previewPos = hoveredTile ?? placementPreview.anchorPos ?? null;
-      if (previewPos && isInBounds(state.grid, previewPos)) {
-        const tile = state.grid.tiles[previewPos.y][previewPos.x];
-        const isMoveSelf =
-          placementPreview.mode === 'move_machine' &&
-          placementPreview.sourceMachineId !== undefined &&
-          tile.entityId === placementPreview.sourceMachineId;
-        const isMoveCageSelf =
-          placementPreview.mode === 'move_cage' &&
-          placementPreview.anchorPos !== undefined &&
-          previewPos.x === placementPreview.anchorPos.x &&
-          previewPos.y === placementPreview.anchorPos.y;
-        const techOrPatronHere =
-          (placementPreview.mode === 'cabinet' ||
-            placementPreview.mode === 'deploy_stored' ||
-            placementPreview.mode === 'move_machine' ||
-            placementPreview.mode === 'parts_cage' ||
-            placementPreview.mode === 'move_cage' ||
-            placementPreview.mode === 'place_stored_cage') &&
-          (state.techs.some((t) => Math.round(t.pos.x) === previewPos.x && Math.round(t.pos.y) === previewPos.y) ||
-            (placementPreview.mode !== 'parts_cage' &&
-              placementPreview.mode !== 'move_cage' &&
-              placementPreview.mode !== 'place_stored_cage' &&
-              state.patrons.some((p) => Math.round(p.x) === previewPos.x && Math.round(p.y) === previewPos.y)));
-        const validTile =
-          isMoveSelf ||
-          isMoveCageSelf ||
-          (tile.type === 'floor' && tile.entityId === null && !techOrPatronHere);
-        const front = getCabinetFrontTile(previewPos, placementPreview.facing);
-        const frontClear = isInBounds(state.grid, front) && isWalkableTile(state.grid, front);
-        drawPlacementPreview(g, previewPos, placementPreview, validTile, frontClear, layout);
+      if (
+        (placementPreview.mode === 'place_room' || placementPreview.mode === 'move_room') &&
+        placementPreview.roomId
+      ) {
+        const def = CASINO_ROOM_DEFS[placementPreview.roomId];
+        const w = placementPreview.roomWidth ?? def.width;
+        const h = placementPreview.roomHeight ?? def.height;
+        const existingRoom = getRoom(state, placementPreview.roomId);
+        const origin = hoveredTile ?? placementPreview.anchorPos ?? (existingRoom ? { x: existingRoom.x, y: existingRoom.y } : null);
+        if (origin) {
+          const validation = validateRoomFootprint(state, placementPreview.roomId, origin.x, origin.y, w, h, {
+            ignoreRoomId: placementPreview.mode === 'move_room' ? placementPreview.roomId : undefined,
+            facing: placementPreview.facing,
+          });
+          drawRoomPlacementPreview(g, origin, w, h, validation, layout);
+        }
+      } else if (placementPreview.mode === 'set_room_door' && placementPreview.roomId) {
+        const room = getRoom(state, placementPreview.roomId);
+        if (room) {
+          drawRoomDoorCandidates(g, room, layout, hoveredTile ?? null);
+        }
+      } else {
+        const previewPos = hoveredTile ?? placementPreview.anchorPos ?? null;
+        if (previewPos && isInBounds(state.grid, previewPos)) {
+          const tile = state.grid.tiles[previewPos.y][previewPos.x];
+          const isMoveSelf =
+            placementPreview.mode === 'move_machine' &&
+            placementPreview.sourceMachineId !== undefined &&
+            tile.entityId === placementPreview.sourceMachineId;
+          const isMoveCageSelf =
+            placementPreview.mode === 'move_cage' &&
+            placementPreview.anchorPos !== undefined &&
+            previewPos.x === placementPreview.anchorPos.x &&
+            previewPos.y === placementPreview.anchorPos.y;
+          const techOrPatronHere =
+            (placementPreview.mode === 'cabinet' ||
+              placementPreview.mode === 'deploy_stored' ||
+              placementPreview.mode === 'move_machine' ||
+              placementPreview.mode === 'parts_cage' ||
+              placementPreview.mode === 'move_cage' ||
+              placementPreview.mode === 'place_stored_cage') &&
+            (state.techs.some((t) => Math.round(t.pos.x) === previewPos.x && Math.round(t.pos.y) === previewPos.y) ||
+              (placementPreview.mode !== 'parts_cage' &&
+                placementPreview.mode !== 'move_cage' &&
+                placementPreview.mode !== 'place_stored_cage' &&
+                state.patrons.some((p) => Math.round(p.x) === previewPos.x && Math.round(p.y) === previewPos.y)));
+          const validTile =
+            isMoveSelf ||
+            isMoveCageSelf ||
+            (tile.type === 'floor' && tile.entityId === null && !techOrPatronHere);
+          const front = getCabinetFrontTile(previewPos, placementPreview.facing);
+          const frontClear = isInBounds(state.grid, front) && isWalkableTile(state.grid, front);
+          drawPlacementPreview(g, previewPos, placementPreview, validTile, frontClear, layout);
+        }
       }
     }
   }

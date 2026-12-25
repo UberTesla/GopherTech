@@ -3,9 +3,10 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
-import type { CabinetFacing, CabinetModelId, GridPos } from './sim/types';
+import type { CabinetFacing, CabinetModelId, CasinoRoomId, GridPos } from './sim/types';
 import {
   CABINET_MODELS,
+  CASINO_ROOM_DEFS,
   assignTechToMachine,
   canDismissInspectorEarly,
   cancelTechOverride,
@@ -48,6 +49,7 @@ import {
   debugStaffAction,
   debugTimeWarp,
   debugToggleCoinTest,
+  debugToggleFreeRoomEdits,
   debugToggleLeadSuspend,
   debugTriggerFault,
   debugTriggerFloorEvent,
@@ -57,6 +59,7 @@ import {
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
   debugUnlockAllRooms,
+  debugVerifyRoomPathing,
   deployStoredMachine,
   dismissInspectorEarly,
   findFirstPartsCage,
@@ -64,6 +67,7 @@ import {
   getDebugSnapshot,
   getEffectivePartParLevels,
   getPolicyBandwidthSnapshot,
+  getRoom,
   getRoomsSnapshot,
   getTaskPriority,
   hireTech,
@@ -71,10 +75,12 @@ import {
   kickGuestFromMachine,
   moveMachine,
   movePartsCage,
+  moveRoom,
   moveTechTaskPriority,
   offerPlayersClub,
   orderPart,
   pairTechs,
+  placeRoom,
   placeStoredCage,
   placeTile,
   prioritizeTicket,
@@ -82,8 +88,11 @@ import {
   recallTechToFloor,
   recycleBrokenPart,
   reinstateStaff,
+  resizeRoom,
   restoreDonorMachine,
+  returnRoomToBlueprint,
   rotateCabinet,
+  rotateRoomDoor,
   runCoinTest,
   runDiagnosticAction,
   runInternalAudit,
@@ -132,6 +141,9 @@ let placementModelId: CabinetModelId = 'video';
 let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
+let activeRoomId: CasinoRoomId | null = null;
+let activeRoomWidth = 2;
+let activeRoomHeight = 2;
 
 function syncPlacementPreview(): void {
   if (placementMode === null) {
@@ -141,6 +153,10 @@ function syncPlacementPreview(): void {
   const movingMachine =
     placementMode === 'move_machine' && movingMachineId !== null
       ? gameScene.getSimState().machines.find((m) => m.id === movingMachineId)
+      : undefined;
+  const activeRoom =
+    (placementMode === 'move_room' || placementMode === 'set_room_door') && activeRoomId !== null
+      ? getRoom(gameScene.getSimState(), activeRoomId)
       : undefined;
   gameScene.setPlacementPreview({
     mode: placementMode,
@@ -153,7 +169,13 @@ function syncPlacementPreview(): void {
       ? { anchorPos: { x: movingMachine.pos.x, y: movingMachine.pos.y } }
       : placementMode === 'move_cage' && movingCagePos !== null
         ? { anchorPos: { x: movingCagePos.x, y: movingCagePos.y } }
-        : {}),
+        : activeRoom
+          ? { anchorPos: { x: activeRoom.x, y: activeRoom.y } }
+          : {}),
+    ...(activeRoomId !== null &&
+    (placementMode === 'place_room' || placementMode === 'move_room' || placementMode === 'set_room_door')
+      ? { roomId: activeRoomId, roomWidth: activeRoomWidth, roomHeight: activeRoomHeight }
+      : {}),
   });
 }
 
@@ -161,6 +183,7 @@ function clearActivePlacement(): void {
   placementMode = null;
   movingMachineId = null;
   movingCagePos = null;
+  activeRoomId = null;
   gameScene.setPlacementPreview(null);
   hud.setPlacementMode(null);
 }
@@ -464,6 +487,63 @@ export const hud = initHud({
     if (res.ok) gameScene.notifyHud();
     return res;
   },
+  onStartPlaceRoom: (roomId) => {
+    const def = CASINO_ROOM_DEFS[roomId];
+    activeRoomId = roomId;
+    activeRoomWidth = def.width;
+    activeRoomHeight = def.height;
+    placementMode = 'place_room';
+    syncPlacementPreview();
+    hud.setPlacementMode('place_room', `Tap floor to place ${def.label} (${activeRoomWidth}×${activeRoomHeight} · R to rotate)`);
+  },
+  onSelectRoom: (roomId) => gameScene.selectRoom(roomId),
+  onMoveRoom: (roomId) => {
+    const room = getRoom(gameScene.getSimState(), roomId);
+    if (!room) return;
+    activeRoomId = roomId;
+    activeRoomWidth = room.width;
+    activeRoomHeight = room.height;
+    placementFacing = room.facing ?? placementFacing;
+    placementMode = 'move_room';
+    syncPlacementPreview();
+    hud.setPlacementMode('move_room', `Tap floor to move ${CASINO_ROOM_DEFS[roomId].label} (R to rotate)`);
+  },
+  onResizeRoom: (roomId, newW, newH) => {
+    const res = resizeRoom(gameScene.getSimState(), roomId, newW, newH);
+    if (res.ok) gameScene.notifyHud();
+    return res;
+  },
+  onRotateRoomDoor: (roomId) => {
+    const res = rotateRoomDoor(gameScene.getSimState(), roomId);
+    if (res.ok) gameScene.notifyHud();
+    return res;
+  },
+  onStartSetRoomDoor: (roomId) => {
+    const room = getRoom(gameScene.getSimState(), roomId);
+    if (!room) return;
+    activeRoomId = roomId;
+    activeRoomWidth = room.width;
+    activeRoomHeight = room.height;
+    placementMode = 'set_room_door';
+    syncPlacementPreview();
+    hud.setPlacementMode('set_room_door', `Tap a highlighted edge tile for ${CASINO_ROOM_DEFS[roomId].label} door`);
+  },
+  onReturnRoomToBlueprint: (roomId) => {
+    const res = returnRoomToBlueprint(gameScene.getSimState(), roomId);
+    if (res.ok) {
+      gameScene.clearSelection();
+      gameScene.notifyHud();
+    }
+    return res;
+  },
+  onRotateRoomPreview: () => {
+    if (placementMode === 'place_room' || placementMode === 'move_room') {
+      const prevW = activeRoomWidth;
+      activeRoomWidth = activeRoomHeight;
+      activeRoomHeight = prevW;
+      syncPlacementPreview();
+    }
+  },
   debugCallbacks: {
     onTriggerFault: (faultId, machineId) => {
       const id = debugTriggerFault(gameScene.getSimState(), faultId, machineId);
@@ -751,6 +831,16 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(res ? `[DEBUG] Spawned unpaired Tech 0: ${res.name}` : '[DEBUG] No spawn tile available');
     },
+    onToggleFreeRoomEdits: () => {
+      const enabled = debugToggleFreeRoomEdits(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Free Room Edits: ${enabled ? 'ON ($0 moves/resizes)' : 'OFF'}`);
+    },
+    onVerifyRoomPathing: () => {
+      const res = debugVerifyRoomPathing(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] ${res.message}`);
+    },
   },
 });
 
@@ -818,6 +908,54 @@ gameScene.setTileClickHandler((pos) => {
   }
   const state = gameScene.getSimState();
   if (placementMode === null) return;
+
+  if (placementMode === 'place_room' && activeRoomId !== null) {
+    const res = placeRoom(state, activeRoomId, pos.x, pos.y, activeRoomWidth, activeRoomHeight, {
+      facing: placementFacing,
+    });
+    if (res.ok) {
+      const placedId = activeRoomId;
+      clearActivePlacement();
+      gameScene.selectRoom(placedId);
+      gameScene.notifyHud();
+      hud.announce(`Placed ${CASINO_ROOM_DEFS[placedId].label}`);
+    } else {
+      hud.announce(res.reason ?? 'Cannot place room there');
+    }
+    return;
+  }
+
+  if (placementMode === 'move_room' && activeRoomId !== null) {
+    const res = moveRoom(state, activeRoomId, pos.x, pos.y, {
+      width: activeRoomWidth,
+      height: activeRoomHeight,
+      facing: placementFacing,
+    });
+    if (res.ok) {
+      const movedId = activeRoomId;
+      clearActivePlacement();
+      gameScene.selectRoom(movedId);
+      gameScene.notifyHud();
+      hud.announce(`Moved ${CASINO_ROOM_DEFS[movedId].label}`);
+    } else {
+      hud.announce(res.reason ?? 'Cannot move room there');
+    }
+    return;
+  }
+
+  if (placementMode === 'set_room_door' && activeRoomId !== null) {
+    const res = rotateRoomDoor(state, activeRoomId, pos);
+    if (res.ok) {
+      const editedId = activeRoomId;
+      clearActivePlacement();
+      gameScene.selectRoom(editedId);
+      gameScene.notifyHud();
+      hud.announce(`Set doorway on ${CASINO_ROOM_DEFS[editedId].label} (${res.facing})`);
+    } else {
+      hud.announce(res.reason ?? 'Pick a reachable perimeter edge tile');
+    }
+    return;
+  }
 
   if (placementMode === 'move_cage' && movingCagePos !== null) {
     const from = movingCagePos;
