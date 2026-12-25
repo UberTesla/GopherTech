@@ -7,6 +7,7 @@ import { autoClearOosForInspector } from './overrides';
 import { findEntranceTile } from './patron';
 import { adjustGamingMood, applyGamingFine, runGamingAuditChecks } from './policies';
 import { GAMING_MOOD_TUNING, getGamingMood } from './policyConfig';
+import { getEffectiveShiftState, getShiftModifier } from './shiftConfig';
 
 export const COMPLIANCE_TUNING = {
   standardFee: 0,
@@ -95,8 +96,11 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     state.lastGamingVisitSec = state.elapsedSec;
     inspector.status = 'SCHEDULED';
     inspector.visitType = type;
-    inspector.etaSec =
-      type === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec;
+    const etaMult = getShiftModifier(getEffectiveShiftState(state).current).gamingEtaMult;
+    inspector.etaSec = Math.round(
+      (type === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec) *
+      etaMult,
+    );
     inspector.totalEtaSec = inspector.etaSec;
     inspector.onSiteRemainingSec = 0;
     inspector.onSiteTotalSec = 0;

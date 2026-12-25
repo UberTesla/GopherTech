@@ -3,7 +3,7 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId, PatronTier } from '../sim/types';
+import type { FaultId, PatronTier, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -31,6 +31,9 @@ export interface DebugPanelCallbacks {
   onMasterCoreFaults?: () => void;
   onToggleLeadSuspend?: () => void;
   onSpawnHappyAnonGuest?: () => void;
+  onAdvanceShift?: () => void;
+  onJumpToShift?: (shift: ShiftName) => void;
+  onFlagMultipleCoinTests?: () => void;
 }
 
 export interface DebugPanelController {
@@ -262,12 +265,24 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Happy Anon', () => callbacks.onSpawnHappyAnonGuest?.(), 'ok'),
   );
 
+  // 10. Task 33: Shifts & Sweeps
+  const task33Section = makeSection('Task 33: Shifts & Sweeps');
+  task33Section.body.classList.add('hud-debug-grid-3');
+  task33Section.body.append(
+    makeDebugBtn('Next Shift', () => callbacks.onAdvanceShift?.(), 'accent'),
+    makeDebugBtn('Day', () => callbacks.onJumpToShift?.('day')),
+    makeDebugBtn('Swing', () => callbacks.onJumpToShift?.('swing'), 'warn'),
+    makeDebugBtn('Graveyard', () => callbacks.onJumpToShift?.('graveyard')),
+    makeDebugBtn('Flag 3 CT', () => callbacks.onFlagMultipleCoinTests?.(), 'danger'),
+  );
+
   panel.append(
     telSection,
     faultSection,
     task30Section.root,
     task31Section.root,
     task32Section.root,
+    task33Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

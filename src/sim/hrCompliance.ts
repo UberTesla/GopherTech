@@ -13,6 +13,7 @@ import {
   isPolicyEffective,
 } from './policyConfig';
 import { getTechTier } from './progression';
+import { isTechOnDuty, recordShiftMetric } from './shiftConfig';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
 
@@ -193,7 +194,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   state.machines[idx] = updated;
 
   if (techId !== undefined && (updated.state === 'IDLE' || updated.state === 'OUT_OF_SERVICE')) {
-    const tech = state.techs.find((t) => t.id === techId && !t.suspended && t.role !== 'attendant');
+    const tech = state.techs.find((t) => t.id === techId && isTechOnDuty(state, t) && t.role !== 'attendant');
     if (tech) {
       const techTile = roundPos(tech.pos);
       const adj = findCabinetInteractionTile(state.grid, techTile, updated);
@@ -291,6 +292,7 @@ export function forceReopenWithoutCoinTest(
   const cashFine = Math.round(HR_COMPLIANCE_TUNING.coinTestSkipFineCash * fineMult);
   state.cash -= cashFine;
   state.reputation = clampReputation(state.reputation - HR_COMPLIANCE_TUNING.coinTestSkipRepPenalty);
+  recordShiftMetric(state, 'gamingFines', cashFine);
   state.gamingMood = clampGamingMood(getGamingMood(state) - GAMING_MOOD_TUNING.violationMoodDrop.moderate);
 
   const nextMachine = {

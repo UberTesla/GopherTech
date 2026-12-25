@@ -1,4 +1,4 @@
-import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, SimSpeed, SimState } from './types';
+import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -26,6 +26,7 @@ import { spawnPatronToIdleMachine } from './patron';
 import { runPayForSkillsCheck, triggerSurpriseGamingAudit } from './policies';
 import { clampGamingMood } from './policyConfig';
 import { getStaffRoleLabel } from './progression';
+import { transitionToShift } from './shifts';
 import { TECH_TUNING } from './techHelpers';
 import { clampReputation, getCounters, pushEvent } from './worldSetup';
 
@@ -385,6 +386,30 @@ export function debugSpawnPatronByTier(state: SimState, tier: PatronTier): strin
   return patron.id;
 }
 
+export function debugAdvanceShift(state: SimState): ShiftRecapEntry {
+  return transitionToShift(state);
+}
+
+export function debugJumpToShift(state: SimState, shift: ShiftName): ShiftRecapEntry {
+  return transitionToShift(state, shift);
+}
+
+export function debugFlagMultipleCoinTests(state: SimState, count = 3): number {
+  let flagged = 0;
+  for (let i = 0; i < state.machines.length && flagged < count; i += 1) {
+    const m = state.machines[i];
+    if (m.pendingInstall || m.pendingRemoval || m.needsCoinTest) continue;
+    state.machines[i] = {
+      ...m,
+      needsCoinTest: true,
+      coinTestQueued: false,
+      coinTestReason: 'SECURE_SETTING',
+    };
+    flagged += 1;
+  }
+  return flagged;
+}
+
 export function debugSetPatronHappiness(
   state: SimState,
   value: number,
@@ -512,4 +537,28 @@ export function debugSpawnHappyAnonymousGuest(state: SimState): string | null {
     }
   }
   return patron.id;
+}
+
+export function debugAdvanceShift(state: SimState): ShiftRecapEntry {
+  return transitionToShift(state);
+}
+
+export function debugJumpToShift(state: SimState, shift: ShiftName): ShiftRecapEntry {
+  return transitionToShift(state, shift);
+}
+
+export function debugFlagMultipleCoinTests(state: SimState, count = 3): number {
+  let flagged = 0;
+  for (let i = 0; i < state.machines.length && flagged < count; i += 1) {
+    const m = state.machines[i];
+    if (m.pendingInstall || m.pendingRemoval || m.needsCoinTest) continue;
+    state.machines[i] = {
+      ...m,
+      needsCoinTest: true,
+      coinTestQueued: false,
+      coinTestReason: 'SECURE_SETTING',
+    };
+    flagged += 1;
+  }
+  return flagged;
 }

@@ -3,7 +3,9 @@ import { findCabinetInteractionTile } from './cabinets';
 import { releaseTechAssignments } from './overrides';
 import { findPath, isInBounds, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { isPolicyEffective } from './policyConfig';
 import { getTaskPriority } from './priorities';
+import { isTechOnDuty } from './shiftConfig';
 
 const MAX_FLOOR_EVENTS = 40;
 
@@ -206,8 +208,9 @@ export function deployStoredMachine(
 }
 
 export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.suspended || tech.role === 'bench_tech') return false;
+  if (!isTechOnDuty(state, tech) || tech.role === 'bench_tech') return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
+  const hlPrio = isPolicyEffective(state, 'highLimitPriority');
   const candidates = state.machines
     .filter(
       (m) =>
@@ -217,7 +220,15 @@ export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
         !m.pendingInstall &&
         !m.pendingRemoval,
     )
-    .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
+    .sort((a, b) => {
+      if (hlPrio) {
+        const hlDiff =
+          ((b.modelId ?? 'video') === 'high_limit' ? 1 : 0) -
+          ((a.modelId ?? 'video') === 'high_limit' ? 1 : 0);
+        if (hlDiff !== 0) return hlDiff;
+      }
+      return manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos);
+    });
 
   for (const m of candidates) {
     const adj = findCabinetInteractionTile(state.grid, techTile, m);
@@ -236,7 +247,7 @@ export function claimNextHandPayJob(tech: SlotTech, state: SimState): boolean {
 }
 
 export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant' || tech.suspended) return false;
+  if (tech.role === 'attendant' || !isTechOnDuty(state, tech)) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter(
@@ -267,7 +278,7 @@ export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
 }
 
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant' || tech.suspended || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
+  if (tech.role === 'attendant' || !isTechOnDuty(state, tech) || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter((m) => {

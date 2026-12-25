@@ -252,6 +252,38 @@ export type AutoCompOnKickMode = 'off' | 'vip' | 'all';
 
 export type AutoRestockMode = 'off' | 'standard' | 'rush_critical';
 
+export type ShiftName = 'day' | 'swing' | 'graveyard';
+
+export type StaffShiftAssignment = ShiftName | 'flex';
+
+export interface ShiftState {
+  current: ShiftName;
+  day: number;
+  shiftElapsedSec: number;
+  shiftDurationSec: number;
+}
+
+export interface ShiftAccumulators {
+  actualWin: number;
+  theoWin: number;
+  payrollPaid: number;
+  faultsCleared: number;
+  gamingFines: number;
+  clubSignUps: number;
+}
+
+export interface ShiftRecapEntry {
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly actualWin: number;
+  readonly theoWin: number;
+  readonly payrollPaid: number;
+  readonly faultsCleared: number;
+  readonly gamingFines: number;
+  readonly clubSignUps: number;
+  readonly completedAtSec: number;
+}
+
 export interface FloorPolicies {
   gamingPriority: boolean;
   strictCoinTest: boolean;
@@ -260,6 +292,11 @@ export interface FloorPolicies {
   autoCompOnKick: AutoCompOnKickMode;
   autoPitchPlayersClub: boolean;
   autoRestockMode: AutoRestockMode;
+  batchCoinTest: boolean;
+  autoBatchGaming: boolean;
+  autoInternalAudit: boolean;
+  diagnosticFirst: boolean;
+  highLimitPriority: boolean;
 }
 
 export type PolicyKey = keyof FloorPolicies;
@@ -321,6 +358,8 @@ export interface SlotTech {
   disciplineHistory?: DisciplineRecord[];
   suspended?: boolean;
   suspendedReason?: string;
+  assignedShift?: StaffShiftAssignment;
+  clockedOut?: boolean;
   taskPriorities?: Record<TaskCategory, number>;
   activityLog?: ActivityLogEntry[];
   knownFaults: Partial<Record<FaultId, number>>;
@@ -421,6 +460,9 @@ export interface SimState {
   gamingMood?: number;
   lastGamingVisitSec?: number;
   economyBalance?: number;
+  shiftState?: ShiftState;
+  shiftRecaps?: ShiftRecapEntry[];
+  shiftAccum?: ShiftAccumulators;
   activityLog?: ActivityLogEntry[];
   inspector: InspectorState;
 }

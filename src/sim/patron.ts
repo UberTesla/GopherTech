@@ -7,6 +7,7 @@ import {
 } from './guests';
 import { assignPatron } from './machine';
 import { findPath } from './pathfinding';
+import { getEffectiveShiftState, getShiftModifier } from './shiftConfig';
 
 export const PATRON_TUNING = {
   walkTilesPerSec: 2.2,
@@ -74,6 +75,7 @@ export function spawnPatronToIdleMachine(
 
   const tier: PatronTier = forcedTier ?? 'bronze';
   const tierDef = PATRON_TIER_CONFIG[tier];
+  const shiftMod = getShiftModifier(getEffectiveShiftState(state).current);
   const pool = forcedTier !== undefined
     ? (() => {
         const preferred = openMachines.filter((m) =>
@@ -81,7 +83,12 @@ export function spawnPatronToIdleMachine(
         );
         return preferred.length > 0 ? preferred : openMachines;
       })()
-    : openMachines;
+    : shiftMod.highLimitPrefBonus > 0 && rng() < shiftMod.highLimitPrefBonus
+      ? (() => {
+          const hl = openMachines.filter((m) => (m.modelId ?? 'video') === 'high_limit');
+          return hl.length > 0 ? hl : openMachines;
+        })()
+      : openMachines;
 
   const startPick = Math.min(pool.length - 1, Math.floor(Math.max(0, rng()) * pool.length));
   const entrance = findEntranceTile(state.grid);

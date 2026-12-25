@@ -16,7 +16,10 @@ import {
   completeManualDiagnosis,
   countPartsCages,
   debugAdjustCash,
+  debugAdvanceShift,
   debugDeliverPartOrders,
+  debugFlagMultipleCoinTests,
+  debugJumpToShift,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
@@ -75,11 +78,13 @@ import {
   setMachineOos,
   setPartParLevel,
   setSpeed,
+  setStaffShift,
   startDiagnosticSession,
   storeMachine,
   storePartsCage,
   suspendStaff,
   swapPartFromDonor,
+  sweepCoinTests,
   toggleMachinePower,
   toggleTechTaskPriority,
   unpairTech,
@@ -250,6 +255,11 @@ export const hud = initHud({
     const next = toggleTechTaskPriority(gameScene.getSimState(), techId, category);
     if (next !== null) gameScene.notifyHud();
   },
+  onSetStaffShift: (techId, shift) => {
+    if (setStaffShift(gameScene.getSimState(), techId, shift)) {
+      gameScene.notifyHud();
+    }
+  },
   onToggleAutoRestock: (enabled) => {
     setAutoRestockEnabled(gameScene.getSimState(), enabled);
     gameScene.notifyHud();
@@ -269,6 +279,11 @@ export const hud = initHud({
     const ok = runInternalAudit(gameScene.getSimState());
     if (ok) gameScene.notifyHud();
     return ok;
+  },
+  onSweepCoinTests: () => {
+    const queued = sweepCoinTests(gameScene.getSimState());
+    if (queued > 0) gameScene.notifyHud();
+    return queued;
   },
   onRunCoinTest: (machineId) => {
     const ok = runCoinTest(gameScene.getSimState(), machineId);
@@ -586,6 +601,23 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(id ? `[DEBUG] Spawned happy anonymous guest (${id})` : '[DEBUG] No idle cabinet available');
     },
+    onAdvanceShift: () => {
+      const recap = debugAdvanceShift(gameScene.getSimState());
+      const s = gameScene.getSimState().shiftState;
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Ended D${recap.day} ${recap.shift.toUpperCase()} -> D${s?.day ?? 1} ${(s?.current ?? 'day').toUpperCase()}`);
+    },
+    onJumpToShift: (shift) => {
+      debugJumpToShift(gameScene.getSimState(), shift);
+      const s = gameScene.getSimState().shiftState;
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Jumped to D${s?.day ?? 1} ${shift.toUpperCase()}`);
+    },
+    onFlagMultipleCoinTests: () => {
+      const count = debugFlagMultipleCoinTests(gameScene.getSimState(), 3);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Flagged ${count} cabinet(s) NEEDS COIN TEST`);
+    },
   },
 });
 
@@ -614,6 +646,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     state.activityLog ?? [],
     getPolicyBandwidthSnapshot(state),
     canDismissInspectorEarly(state),
+    state.shiftRecaps ?? [],
   );
 });
 

@@ -360,13 +360,15 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         techPromoteBenchBtn.hidden = true;
       }
 
-      const taskBase = entity.floorJobKind === 'internal_audit'
-        ? 'Running Internal Audit'
-        : entity.floorJobKind === 'convert_player'
-          ? 'Pitching Players Club'
-          : entity.tipBoostTimer > 0
-            ? 'TIP BOOST!'
-            : entity.state.replaceAll('_', ' ');
+      const taskBase = entity.clockedOut
+        ? `OFF-SHIFT (${entity.assignedShift.toUpperCase()})`
+        : entity.floorJobKind === 'internal_audit'
+          ? 'Running Internal Audit'
+          : entity.floorJobKind === 'convert_player'
+            ? 'Pitching Players Club'
+            : entity.tipBoostTimer > 0
+              ? 'TIP BOOST!'
+              : entity.state.replaceAll('_', ' ');
       const machinePart = entity.currentMachineId ? ` · ${entity.currentMachineId.toUpperCase()}` : '';
       const partCarry = entity.carriedPart ? ` · Carrying ${entity.carriedPart.replaceAll('_', ' ')}` : '';
       techTaskEl.textContent = `${taskBase}${machinePart}${partCarry}`;

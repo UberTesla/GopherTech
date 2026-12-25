@@ -1,4 +1,6 @@
 import './analyticsPanel.css';
+import { SHIFT_LABELS } from '../sim/shiftConfig';
+import type { ShiftRecapEntry } from '../sim/types';
 import type { MachineAnalyticsRow, MachineAnalyticsSnapshot } from '../sim/world';
 
 export type AnalyticsSortMode = 'uptime' | 'profit_desc' | 'profit_asc' | 'repeat';
@@ -9,7 +11,10 @@ export interface AnalyticsPanelCallbacks {
 
 export interface AnalyticsPanelController {
   readonly element: HTMLElement;
-  update: (analytics: MachineAnalyticsSnapshot) => { flaggedCount: number; donorCount: number };
+  update: (
+    analytics: MachineAnalyticsSnapshot,
+    shiftRecaps?: readonly ShiftRecapEntry[],
+  ) => { flaggedCount: number; donorCount: number };
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -116,7 +121,14 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   const list = createEl('ul', 'hud-analytics-list');
   list.setAttribute('role', 'list');
 
-  root.append(summaryStrip, sortBar, list);
+  let lastRecapSig = '';
+  const recapDetails = createEl('details', 'hud-shift-recaps');
+  const recapSummary = createEl('summary', 'hud-shift-recaps-summary', 'Shift Recaps (0)');
+  const recapList = createEl('ul', 'hud-shift-recap-list');
+  recapList.setAttribute('role', 'list');
+  recapDetails.append(recapSummary, recapList);
+
+  root.append(summaryStrip, sortBar, list, recapDetails);
 
   function renderRows(analytics: MachineAnalyticsSnapshot, force = false): void {
     const sorted = sortRows(analytics.rows, sortMode);
@@ -193,7 +205,10 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     }
   }
 
-  function update(analytics: MachineAnalyticsSnapshot): { flaggedCount: number; donorCount: number } {
+  function update(
+    analytics: MachineAnalyticsSnapshot,
+    shiftRecaps: readonly ShiftRecapEntry[] = [],
+  ): { flaggedCount: number; donorCount: number } {
     lastSnapshot = analytics;
     const { summary } = analytics;
     avgUptimeCell.val.textContent = `${summary.floorAvgUptimePct}%`;
@@ -210,6 +225,35 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     donorsCell.val.dataset.tone = summary.donorCount > 0 ? 'donor' : '';
 
     renderRows(analytics);
+
+    const recapSig = shiftRecaps
+      .map((r) => `${r.day}:${r.shift}:${r.actualWin}:${r.theoWin}:${r.payrollPaid}:${r.faultsCleared}:${r.gamingFines}:${r.clubSignUps}`)
+      .join('|');
+    if (recapSig !== lastRecapSig) {
+      lastRecapSig = recapSig;
+      recapSummary.textContent = `Shift Recaps (${shiftRecaps.length})`;
+      recapList.replaceChildren();
+      if (shiftRecaps.length === 0) {
+        recapList.append(createEl('li', 'hud-analytics-empty', 'No completed shifts yet.'));
+      } else {
+        for (let i = shiftRecaps.length - 1; i >= 0; i -= 1) {
+          const r = shiftRecaps[i];
+          const li = createEl('li', 'hud-shift-recap-row');
+          const top = createEl('div', 'hud-shift-recap-top');
+          top.append(
+            createEl('span', 'hud-analytics-id', `Day ${r.day} · ${SHIFT_LABELS[r.shift]}`),
+            createEl('span', 'hud-analytics-metric', `Act ${formatMoney(r.actualWin)} / Theo ${formatMoney(r.theoWin)}`),
+          );
+          const sub = createEl(
+            'div',
+            'hud-analytics-metrics',
+            `Pay ${formatMoney(r.payrollPaid)} · Fixed ${r.faultsCleared} · Fines ${formatMoney(r.gamingFines)} · Club +${r.clubSignUps}`,
+          );
+          li.append(top, sub);
+          recapList.append(li);
+        }
+      }
+    }
     return { flaggedCount: summary.flaggedCount, donorCount: summary.donorCount };
   }
 

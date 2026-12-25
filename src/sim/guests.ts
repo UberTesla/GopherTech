@@ -7,6 +7,7 @@ import { tryStartBenchRefurb } from './parts';
 import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { POLICY_TUNING, getEffectiveAutoCompMode } from './policyConfig';
+import { recordShiftMetric } from './shiftConfig';
 import { findNearestTilePath, roundPos } from './techHelpers';
 
 export const PATRON_TIER_ORDER: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
@@ -279,6 +280,7 @@ export function offerPlayersClub(
     patron.isTracked = true;
     patron.playerName = name;
     patron.happiness = clampHappiness(happiness + GUEST_TUNING.clubAcceptHappinessGain);
+    recordShiftMetric(state, 'clubSignUps', 1);
     appendPatronLog(state, patron, 'CLUB JOIN', `Enrolled in Players Club as ${name}`, 'ok');
     emitGuestEvent(state, patron.x, patron.y, 'CLUB JOINED!', 'repair');
     return { joined: true, playerName: name };
@@ -302,6 +304,7 @@ export function enrollGuestOnHandPay(
   const name = generateGuestName(state.patrons, rng);
   patron.isTracked = true;
   patron.playerName = name;
+  recordShiftMetric(state, 'clubSignUps', 1);
   return name;
 }
 

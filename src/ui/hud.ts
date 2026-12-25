@@ -4,8 +4,8 @@ import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
-import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
+import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -56,10 +56,12 @@ export interface HudCallbacks {
   onClearDiscipline?: (techId: string) => boolean;
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
+  onSetStaffShift?: (techId: string, shift: StaffShiftAssignment) => void;
   onToggleAutoRestock?: (enabled: boolean) => void;
   onSetPartParLevel?: (partType: PartType, par: number) => void;
   onSetFloorPolicy?: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
   onRunInternalAudit?: () => boolean;
+  onSweepCoinTests?: () => number;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
   onSelectTech?: (techId: string) => void;
@@ -117,6 +119,7 @@ export interface HudController {
     activityLog?: readonly ActivityLogEntry[],
     policies?: PolicyBandwidthSnapshot,
     canDismissGaming?: { ok: boolean; reason?: string },
+    shiftRecaps?: readonly ShiftRecapEntry[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -134,7 +137,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.4';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -196,6 +199,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   gamingMoodChip.dataset.tier = 'cooperative';
   gamingMoodChip.dataset.tooltip = 'Gaming mood: 75 (Cooperative · 1× fines) · 0 waiting';
 
+  const shiftChip = createEl('span', 'hud-shift-chip');
+  shiftChip.dataset.shift = 'day';
+  const shiftRing = createTimerRing({ size: 16, showText: false, tone: 'accent', ariaLabel: 'Shift progress' });
+  const shiftChipText = createEl('span', 'hud-shift-chip-text', 'D1 • DAY');
+  shiftChip.append(shiftRing.element, shiftChipText);
+  shiftChip.dataset.tooltip = 'Day Shift';
+
   const versionPill = createEl('span', 'hud-version-pill');
   versionPill.dataset.tooltip = `GopherTech v${APP_VERSION} (${APP_COMMIT})`;
   versionPill.setAttribute('aria-label', `Version ${APP_VERSION}, commit ${APP_COMMIT}`);
@@ -204,7 +214,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
   );
 
-  topBar.append(statsWrap, boardChip, gamingMoodChip, versionPill);
+  topBar.append(statsWrap, shiftChip, boardChip, gamingMoodChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -299,6 +309,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
     onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
     onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
+    onSetStaffShift: (id, shift) => {
+      callbacks.onSetStaffShift?.(id, shift);
+      announce(`Updated shift assignment to ${shift.toUpperCase()}`);
+    },
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -407,6 +421,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         callbacks.onRunInternalAudit?.()
           ? 'Internal compliance audit started'
           : 'No eligible Lead/Tech II available for audit',
+      );
+    },
+    onSweepCoinTests: () => {
+      const queued = callbacks.onSweepCoinTests?.() ?? 0;
+      announce(
+        queued > 0
+          ? `Queued coin test sweep on ${queued} cabinet(s)`
+          : 'No eligible cabinets queued for coin test sweep',
       );
     },
     onScheduleInspector: (t) => {
@@ -628,6 +650,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     activityLog?: readonly ActivityLogEntry[],
     policies?: PolicyBandwidthSnapshot,
     canDismissGaming?: { ok: boolean; reason?: string },
+    shiftRecaps?: readonly ShiftRecapEntry[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -653,6 +676,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         : `Gaming: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
     }
 
+    const shiftMod = SHIFT_MODIFIERS[snapshot.shiftName];
+    shiftChip.dataset.shift = snapshot.shiftName;
+    shiftChipText.textContent = `D${snapshot.shiftDay} • ${SHIFT_LABELS[snapshot.shiftName]}`;
+    const shiftRemaining = Math.max(0, snapshot.shiftDurationSec - snapshot.shiftElapsedSec);
+    shiftRing.update(
+      shiftRemaining,
+      Math.max(1, snapshot.shiftDurationSec),
+      snapshot.shiftName === 'swing' ? 'warn' : snapshot.shiftName === 'graveyard' ? 'gold' : 'accent',
+    );
+    shiftChip.dataset.tooltip = `${shiftMod.label} · ${Math.ceil(shiftRemaining)}s remaining`;
+
     const moodVal = Math.round(snapshot.gamingMood);
     const fineMult = getGamingFineMultiplier({ gamingMood: snapshot.gamingMood });
     const tierTitle =
@@ -662,7 +696,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
           ? 'Cautious'
           : 'Annoyed';
     gamingMoodChip.dataset.tier = snapshot.gamingMoodTier;
-    gamingMoodChip.textContent = snapshot.waitingForGaming > 0
+    gamingMoodChip.textContent = snapshot.waitingForGaming > 0 && !snapshot.suppressGamingAlert
       ? `G:${moodVal} (${snapshot.waitingForGaming})`
       : `G:${moodVal}`;
     gamingMoodChip.dataset.tooltip = `Gaming mood: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
@@ -670,7 +704,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
-    const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
+    const aSummary = analytics ? analyticsPanel.update(analytics, shiftRecaps) : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
     if (policies) {
       policiesPanel.update(
@@ -680,6 +714,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         snapshot.internalAuditActive,
         snapshot.inspectorStatus,
         canDismissGaming,
+        snapshot.pendingCoinTests,
       );
     }
 

@@ -6,6 +6,7 @@ import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 export interface PoliciesPanelCallbacks {
   onSetPolicy: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
   onRunInternalAudit: () => void;
+  onSweepCoinTests?: () => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
   onDismissInspector?: () => void;
 }
@@ -19,6 +20,7 @@ export interface PoliciesPanelController {
     internalAuditActive: boolean,
     inspectorStatus?: InspectorStatus,
     canDismiss?: { ok: boolean; reason?: string },
+    pendingCoinTests?: number,
   ) => void;
 }
 
@@ -28,7 +30,20 @@ interface PolicyMeta {
   readonly description: string;
 }
 
-const BOOLEAN_POLICY_META: readonly (PolicyMeta & { readonly key: 'gamingPriority' | 'strictCoinTest' | 'zeroToleranceMeal' | 'payForSkills' | 'autoPitchPlayersClub'; readonly cost: number })[] = [
+const BOOLEAN_POLICY_META: readonly (PolicyMeta & {
+  readonly key:
+    | 'gamingPriority'
+    | 'strictCoinTest'
+    | 'zeroToleranceMeal'
+    | 'payForSkills'
+    | 'autoPitchPlayersClub'
+    | 'batchCoinTest'
+    | 'autoBatchGaming'
+    | 'autoInternalAudit'
+    | 'diagnosticFirst'
+    | 'highLimitPriority';
+  readonly cost: number;
+})[] = [
   {
     key: 'gamingPriority',
     label: 'Gaming Priority',
@@ -58,6 +73,36 @@ const BOOLEAN_POLICY_META: readonly (PolicyMeta & { readonly key: 'gamingPriorit
     label: 'Auto-Pitch Players Club',
     cost: POLICY_TUNING.costs.autoPitchPlayersClub,
     description: 'Attendants pitch Players Club to happy anonymous guests.',
+  },
+  {
+    key: 'batchCoinTest',
+    label: 'Batch Coin Test',
+    cost: POLICY_TUNING.costs.batchCoinTest,
+    description: 'Unlock Sweep Coin Tests button to queue all flagged cabinets at once.',
+  },
+  {
+    key: 'autoBatchGaming',
+    label: 'Auto-Batch Gaming',
+    cost: POLICY_TUNING.costs.autoBatchGaming,
+    description: 'Stage sealed cabinets OOS — AWAITING GAMING until 2+ jobs batch.',
+  },
+  {
+    key: 'autoInternalAudit',
+    label: 'Auto-Audit (Grave)',
+    cost: POLICY_TUNING.costs.autoInternalAudit,
+    description: 'Auto-run Internal Audit at the start of every Graveyard shift.',
+  },
+  {
+    key: 'diagnosticFirst',
+    label: 'Diagnostic First',
+    cost: POLICY_TUNING.costs.diagnosticFirst,
+    description: 'Junior techs take longer diagnosing to sharply reduce broken parts.',
+  },
+  {
+    key: 'highLimitPriority',
+    label: 'High-Limit Priority',
+    cost: POLICY_TUNING.costs.highLimitPriority,
+    description: 'Prioritize High Limit faults and jackpots ahead of equal-severity cabs.',
   },
 ];
 
@@ -115,7 +160,16 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
 
   const list = createEl('div', 'hud-policies-list');
   const boolRows = new Map<
-    'gamingPriority' | 'strictCoinTest' | 'zeroToleranceMeal' | 'payForSkills' | 'autoPitchPlayersClub',
+    | 'gamingPriority'
+    | 'strictCoinTest'
+    | 'zeroToleranceMeal'
+    | 'payForSkills'
+    | 'autoPitchPlayersClub'
+    | 'batchCoinTest'
+    | 'autoBatchGaming'
+    | 'autoInternalAudit'
+    | 'diagnosticFirst'
+    | 'highLimitPriority',
     { row: HTMLDivElement; toggleBtn: HTMLButtonElement; pausedBadge: HTMLSpanElement; value: boolean }
   >();
 
@@ -227,8 +281,14 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     if (dismissGamingBtn.getAttribute('aria-disabled') === 'true') return;
     callbacks.onDismissInspector?.();
   });
+  const sweepBtn = createEl('button', 'hud-btn hud-policy-audit-btn', 'Sweep Coin Tests (0)');
+  sweepBtn.type = 'button';
+  sweepBtn.addEventListener('click', () => {
+    if (sweepBtn.getAttribute('aria-disabled') === 'true') return;
+    callbacks.onSweepCoinTests?.();
+  });
   compActions.append(auditBtn, callGamingBtn, dismissGamingBtn);
-  compSection.append(compTitle, compActions);
+  compSection.append(compTitle, compActions, sweepBtn);
 
   panel.append(bwBox, list, compSection);
 
@@ -239,6 +299,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     internalAuditActive: boolean,
     inspectorStatus: InspectorStatus = 'IDLE',
     canDismiss: { ok: boolean; reason?: string } = { ok: false },
+    pendingCoinTests = 0,
   ): void {
     const pausedSet = new Set(snapshot.pausedPolicies);
     bwLabel.textContent = `Bandwidth: ${snapshot.used} / ${snapshot.capacity}`;
@@ -305,6 +366,15 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
         ? 'Release Gaming early for a mood boost'
         : (canDismiss.reason ?? 'Cannot dismiss Gaming right now');
     }
+
+    const batchEnabled = snapshot.effective.batchCoinTest;
+    sweepBtn.textContent = `Sweep Coin Tests (${pendingCoinTests})`;
+    sweepBtn.setAttribute('aria-disabled', String(!batchEnabled || pendingCoinTests <= 0));
+    sweepBtn.dataset.tooltip = !batchEnabled
+      ? 'Enable Batch Coin Test policy to sweep coin tests'
+      : pendingCoinTests <= 0
+        ? 'No unqueued cabinets need a coin test'
+        : `Queue coin tests on all ${pendingCoinTests} flagged cabinet(s)`;
   }
 
   return { element: panel, update };

@@ -268,6 +268,7 @@ export function tickMachine(
   betMultiplier = 1,
   impatienceMultiplier = 1,
   economyBalance: number = PAR_HOLD_TUNING.defaultEconomyBalance,
+  shiftMults?: { faultRateMult?: number; jackpotChanceMult?: number },
 ): MachineTickResult {
   if (dtSec <= 0) {
     return {
@@ -288,7 +289,8 @@ export function tickMachine(
         PAR_HOLD_TUNING.minEffectiveHoldPct,
         Math.min(PAR_HOLD_TUNING.maxEffectiveHoldPct, parHoldPct * balance),
       );
-      const effectiveJackpotChance = model.jackpotChancePerSpin / balance;
+      const effectiveJackpotChance =
+        (model.jackpotChancePerSpin / balance) * (shiftMults?.jackpotChanceMult ?? 1);
       const coinInEarned = model.coinInPerSec * betMultiplier * dtSec;
       const spinCoinIn = model.coinInPerSec * betMultiplier * PAR_HOLD_TUNING.spinIntervalSec;
       const avgBigWinMult = PAR_HOLD_TUNING.bigWinMinMult + PAR_HOLD_TUNING.bigWinSpanMult / 2;
@@ -372,8 +374,9 @@ export function tickMachine(
       while (faultRollElapsedSec >= MACHINE_TUNING.faultRollIntervalSec) {
         faultRollElapsedSec -= MACHINE_TUNING.faultRollIntervalSec;
         const rawFaultChance =
-          MACHINE_TUNING.baseFaultChancePerRoll +
-          (wear / MACHINE_TUNING.maxWear) * MACHINE_TUNING.maxWearFaultBonus;
+          (MACHINE_TUNING.baseFaultChancePerRoll +
+            (wear / MACHINE_TUNING.maxWear) * MACHINE_TUNING.maxWearFaultBonus) *
+          (shiftMults?.faultRateMult ?? 1);
         const faultChance = prevShield > 0
           ? rawFaultChance * MEAL_TUNING.rootCauseShieldFaultMultiplier
           : rawFaultChance;

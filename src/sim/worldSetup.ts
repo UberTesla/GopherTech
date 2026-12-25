@@ -1,8 +1,9 @@
-import type { GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
 import { createDefaultPartsInventory } from './parts';
 import { isWalkableTile } from './pathfinding';
+import { createDefaultShiftState } from './shiftConfig';
 import { createTech } from './tech';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
@@ -27,6 +28,12 @@ export interface WorldStatsSnapshot {
   readonly policyCapacity: number;
   readonly policyOverBandwidth: boolean;
   readonly internalAuditActive: boolean;
+  readonly shiftName: ShiftName;
+  readonly shiftDay: number;
+  readonly shiftElapsedSec: number;
+  readonly shiftDurationSec: number;
+  readonly pendingCoinTests: number;
+  readonly suppressGamingAlert: boolean;
 }
 
 export const WORLD_TUNING = {
@@ -164,6 +171,7 @@ export function createDefaultWorld(): SimState {
     elapsedSec: 0, speed: 1, cash: WORLD_TUNING.startingCash, reputation: WORLD_TUNING.startingReputation,
     grid, machines, storedMachines: [], storedCages: 0, techs, patrons: [], tickets: [], events: [], partsInventory,
     partOrders: [], inspector: createDefaultInspector(),
+    shiftState: createDefaultShiftState(), shiftRecaps: [],
   };
 
   worldCounters.set(state, {

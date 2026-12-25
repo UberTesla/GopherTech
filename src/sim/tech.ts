@@ -27,7 +27,7 @@ import {
   completeInternalAudit,
   recordGamingSealCleared,
 } from './policies';
-import { isPolicyEffective } from './policyConfig';
+import { POLICY_TUNING, isPolicyEffective } from './policyConfig';
 import {
   AUTO_RESTOCK_TUNING,
   getActiveTaskOrder,
@@ -35,6 +35,11 @@ import {
   getTicketTaskCategory,
 } from './priorities';
 import { PROMOTION_TUNING, getTechTier } from './progression';
+import {
+  SHIFT_TUNING,
+  getEffectiveShiftState,
+  isTechScheduledForShift,
+} from './shiftConfig';
 import { setMachineOos } from './overrides';
 import { findPath, manhattanDistance } from './pathfinding';
 import {
@@ -154,8 +159,9 @@ export function claimNextTicket(
   grid: Grid,
   inspectorOnSite = false,
   categoryFilter?: 'MALFUNCTIONS' | 'CUSTOMER_SERVICE',
+  highLimitPriority = false,
 ): Ticket | null {
-  if (tech.suspended) return null;
+  if (tech.suspended || tech.clockedOut) return null;
   const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
@@ -208,6 +214,12 @@ export function claimNextTicket(
         if (leadDiff !== 0) return leadDiff;
       }
       if (a.severity !== b.severity) return a.severity - b.severity;
+      if (highLimitPriority) {
+        const hlDiff =
+          ((machineById.get(b.machineId)?.modelId ?? 'video') === 'high_limit' ? 1 : 0) -
+          ((machineById.get(a.machineId)?.modelId ?? 'video') === 'high_limit' ? 1 : 0);
+        if (hlDiff !== 0) return hlDiff;
+      }
       const distDiff =
         manhattanDistance(tech.pos, machineById.get(a.machineId)!.pos) -
         manhattanDistance(tech.pos, machineById.get(b.machineId)!.pos);
@@ -241,6 +253,13 @@ export function tickTech(
   rng: () => number = Math.random,
 ): SlotTech {
   if (dtSec <= 0 || tech.suspended) return tech;
+  if (tech.clockedOut) {
+    tech.stamina = Math.min(
+      TECH_TUNING.maxStat,
+      tech.stamina + SHIFT_TUNING.offShiftStaminaRecoverPerSec * dtSec,
+    );
+    return tech;
+  }
   if (
     tech.role === 'bench_tech' &&
     tech.refurbPart !== null &&
@@ -254,6 +273,12 @@ export function tickTech(
 
   switch (tech.state) {
     case 'IDLE': {
+      if (!isTechScheduledForShift(tech, getEffectiveShiftState(state).current)) {
+        tech.clockedOut = true;
+        tech.override = undefined;
+        tech.path = [];
+        return tech;
+      }
       if (
         tech.override?.kind === 'MOVE_TO_TILE' ||
         tech.override?.kind === 'ASSIGN_MACHINE' ||
@@ -275,13 +300,14 @@ export function tickTech(
         return tech;
       }
       const inspectorOnSite = state.inspector.status === 'ON_SITE';
+      const hlPrio = isPolicyEffective(state, 'highLimitPriority');
       let claimed = false;
       if (
         tech.role === 'bench_tech' &&
         getTaskPriority(tech, 'MALFUNCTIONS') > 0 &&
         countUrgentMalfunctions(state) >= AUTO_RESTOCK_TUNING.urgentBackupThreshold
       ) {
-        claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite) !== null;
+        claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, undefined, hlPrio) !== null;
       }
       if (!claimed) {
         for (const category of getActiveTaskOrder(tech)) {
@@ -295,7 +321,7 @@ export function tickTech(
               claimed = true;
               break;
             }
-            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category) !== null) {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category, hlPrio) !== null) {
               claimed = true;
               break;
             }
@@ -396,7 +422,12 @@ export function tickTech(
           emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
         }
         tech.state = 'DIAGNOSING';
-        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill));
+        const isJunior = tech.role === 'green_tech' && (getTechTier(tech) === '0' || getTechTier(tech) === 'I');
+        const diagMult =
+          isJunior && fault.requiredPart !== null && isPolicyEffective(state, 'diagnosticFirst')
+            ? POLICY_TUNING.diagnosticFirstDiagMult
+            : 1;
+        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill) * diagMult);
       } else if (machine.state === 'DIAGNOSING' && ticket.assignedTechId === tech.id) {
         const knowsTilt = isFaultMastered(tech, fault.id);
         const nextM = {
@@ -415,7 +446,12 @@ export function tickTech(
           emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
         }
         tech.state = 'DIAGNOSING';
-        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill));
+        const isJunior = tech.role === 'green_tech' && (getTechTier(tech) === '0' || getTechTier(tech) === 'I');
+        const diagMult =
+          isJunior && fault.requiredPart !== null && isPolicyEffective(state, 'diagnosticFirst')
+            ? POLICY_TUNING.diagnosticFirstDiagMult
+            : 1;
+        setTechActionTimer(tech, getEffectiveDiagTime(fault, tech.skill) * diagMult);
       } else if (machine.state === 'AWAITING_PART') {
         if (fault.requiredPart === null || tech.carriedPart === fault.requiredPart) {
           const nextM = startRepair(machine, tech.id);
@@ -634,12 +670,18 @@ export function tickTech(
           ? PROMOTION_TUNING.tierBreakMultipliers[getTechTier(tech) ?? '0']
           : 1;
         const pairMult = mentor ? HR_COMPLIANCE_TUNING.pairBreakageMultiplier : 1;
+        const isJunior = tech.role === 'green_tech' && (getTechTier(tech) === '0' || getTechTier(tech) === 'I');
+        const diagFirstMult =
+          isJunior && isPolicyEffective(state, 'diagnosticFirst')
+            ? POLICY_TUNING.diagnosticFirstBreakMult
+            : 1;
         const breakChance =
           tech.role !== 'lead_tech' && tech.role !== 'bench_tech' && mastery < TECH_TUNING.maxMastery
             ? ((TECH_TUNING.maxMastery - mastery) / TECH_TUNING.maxMastery) *
               PARTS_TUNING.tuitionMaxBreakChance *
               tierMult *
-              pairMult
+              pairMult *
+              diagFirstMult
             : 0;
         if (breakChance > 0 && rng() < breakChance) {
           tech.carriedPart = null;

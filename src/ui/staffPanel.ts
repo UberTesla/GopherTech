@@ -1,7 +1,8 @@
 import './staffPanel.css';
 import { FAULT_CATALOG } from '../sim/faults';
+import { STAFF_SHIFT_OPTIONS } from '../sim/shiftConfig';
 import { TECH_TUNING } from '../sim/tech';
-import type { FaultId, StaffRole, TaskCategory, TechState } from '../sim/types';
+import type { FaultId, StaffRole, StaffShiftAssignment, TaskCategory, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
 import { FAULT_META } from './inspector';
 import { createPriorityList } from './priorityList';
@@ -23,6 +24,7 @@ export interface StaffPanelCallbacks {
   onClearDiscipline?: (techId: string) => void;
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
+  onSetStaffShift?: (techId: string, shift: StaffShiftAssignment) => void;
 }
 
 export interface StaffPanelController {
@@ -100,6 +102,7 @@ interface StaffRowRefs {
   suspendBtn: HTMLButtonElement;
   restBtn: HTMLButtonElement;
   fireBtn: HTMLButtonElement;
+  shiftSelect: HTMLSelectElement;
   fireArmed: boolean;
   fireTimer: number | undefined;
   currentState: TechState;
@@ -244,8 +247,31 @@ export function createStaffPanel(
     restBtn.type = suspendBtn.type = fireBtn.type = pairBtn.type = 'button';
     pairBtn.hidden = true;
 
+    const shiftWrap = createEl('div', 'hud-staff-shift-row');
+    shiftWrap.append(createEl('span', 'hud-staff-shift-lbl', 'Shift'));
+    const shiftSelect = document.createElement('select');
+    shiftSelect.className = 'hud-staff-shift-select';
+    shiftSelect.setAttribute('aria-label', `${member.fullName} assigned shift`);
+    const shiftLabels: Record<StaffShiftAssignment, string> = {
+      flex: 'Flex',
+      day: 'Day',
+      swing: 'Swing',
+      graveyard: 'Grave',
+    };
+    for (const optVal of STAFF_SHIFT_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = optVal;
+      opt.textContent = shiftLabels[optVal];
+      shiftSelect.append(opt);
+    }
+    shiftSelect.value = member.assignedShift;
+    shiftSelect.addEventListener('change', () => {
+      callbacks.onSetStaffShift?.(member.id, shiftSelect.value as StaffShiftAssignment);
+    });
+    shiftWrap.append(shiftSelect);
+
     const ref: StaffRowRefs = {
-      row, focusBtn, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
+      row, focusBtn, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
@@ -291,7 +317,7 @@ export function createStaffPanel(
     });
 
     actions.append(restBtn, suspendBtn, fireBtn, pairBtn);
-    row.append(head, statusLine, overrideRow, hrRow, promoRow, details, actions);
+    row.append(head, statusLine, shiftWrap, overrideRow, hrRow, promoRow, details, actions);
     return ref;
   }
 
@@ -389,8 +415,16 @@ export function createStaffPanel(
       if (boosted) {
         ref.tipRing.update(member.tipBoostTimer, TECH_TUNING.tipBoostDurationSec, 'gold');
       }
-      ref.stateEl.textContent = boosted ? 'TIP BOOST!' : STATE_LABELS[member.state];
-      ref.stateEl.dataset.boost = String(boosted);
+      ref.row.dataset.clockedOut = String(member.clockedOut);
+      if (document.activeElement !== ref.shiftSelect) {
+        ref.shiftSelect.value = member.assignedShift;
+      }
+      ref.stateEl.textContent = member.clockedOut
+        ? 'OFF-SHIFT'
+        : boosted
+          ? 'TIP BOOST!'
+          : STATE_LABELS[member.state];
+      ref.stateEl.dataset.boost = String(boosted && !member.clockedOut);
 
       ref.staminaBar.value = pct;
       ref.staminaBar.dataset.tone = pct < 25 ? 'low' : pct < 55 ? 'warn' : 'ok';

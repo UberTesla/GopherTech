@@ -12,6 +12,7 @@ import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath, isInBounds, isWalkableTile } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { recordShiftMetric } from './shiftConfig';
 import { grantTipBoost } from './techHelpers';
 
 export const CABINET_FACINGS: readonly CabinetFacing[] = ['N', 'E', 'S', 'W'];
@@ -379,6 +380,7 @@ export function completeHandPay(
   }
 
   state.cash -= payout;
+  recordShiftMetric(state, 'actualWin', -payout);
   const nextCoinIn = machine.totalCoinIn ?? 0;
   const nextPayouts = (machine.totalPayouts ?? 0) + payout;
   const nextActualWin = nextCoinIn - nextPayouts;

@@ -1,4 +1,4 @@
-import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, StaffShiftAssignment, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { CABINET_MODELS, PAR_HOLD_TUNING, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
@@ -20,17 +20,28 @@ import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
 import { runBenchAutoRestock, tickPartOrders } from './parts';
 import {
+  runAutoBatchGamingCheck,
   runGamingPriorityCheck,
   runPayForSkillsCheck,
   triggerSurpriseGamingAudit,
 } from './policies';
 import {
   GAMING_MOOD_TUNING,
+  POLICY_TUNING,
   countWaitingForGaming,
   getGamingMood,
   getGamingMoodTier,
   getPolicyBandwidthSnapshot,
+  isPolicyEffective,
 } from './policyConfig';
+import { countPendingCoinTests } from './policies';
+import {
+  getEffectiveShiftState,
+  getShiftModifier,
+  getStaffAssignedShift,
+  recordShiftMetric,
+} from './shiftConfig';
+import { tickShift } from './shifts';
 import { getEffectiveTaskPriorities } from './priorities';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
@@ -171,7 +182,10 @@ export type { CompDef, PatronTierDef, StaffContextAction, StaffContextResult } f
 export {
   DEBUG_CONFIG,
   debugAdjustCash,
+  debugAdvanceShift,
   debugDeliverPartOrders,
+  debugFlagMultipleCoinTests,
+  debugJumpToShift,
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
@@ -221,14 +235,40 @@ export {
   claimNextConvertPlayerJob,
   completeConvertPlayerJob,
   completeInternalAudit,
+  countPendingCoinTests,
   recordGamingSealCleared,
+  runAutoBatchGamingCheck,
   runGamingAuditChecks,
   runGamingPriorityCheck,
   runInternalAudit,
   runPayForSkillsCheck,
   setFloorPolicy,
+  sweepCoinTests,
   triggerSurpriseGamingAudit,
 } from './policies';
+export {
+  SHIFT_LABELS,
+  SHIFT_MODIFIERS,
+  SHIFT_ORDER,
+  SHIFT_TUNING,
+  STAFF_SHIFT_OPTIONS,
+  createDefaultShiftState,
+  createEmptyShiftAccum,
+  getEffectiveShiftState,
+  getNextShift,
+  getShiftModifier,
+  getStaffAssignedShift,
+  isTechOnDuty,
+  isTechScheduledForShift,
+  recordShiftMetric,
+} from './shiftConfig';
+export type { ShiftModifier } from './shiftConfig';
+export {
+  isTechBusyWithUrgentWork,
+  setStaffShift,
+  tickShift,
+  transitionToShift,
+} from './shifts';
 export type {
   DebugGamingMode,
   DebugPartsMode,
@@ -298,10 +338,15 @@ export function tickWorld(
   state.elapsedSec += dtSec;
   const counters = getCounters(state);
 
-  // Spawn patrons at the entrance doorway to walk toward open IDLE cabinets
+  // Advance 3-shift clock & handle handoffs
+  tickShift(state, dtSec);
+  const shiftMod = getShiftModifier(getEffectiveShiftState(state).current);
+
+  // Spawn patrons at the entrance doorway scaled by current shift traffic
+  const spawnInterval = WORLD_TUNING.patronSpawnIntervalSec / shiftMod.spawnRateMult;
   const spawnTicks =
-    Math.floor(state.elapsedSec / WORLD_TUNING.patronSpawnIntervalSec) -
-    Math.floor(prevElapsed / WORLD_TUNING.patronSpawnIntervalSec);
+    Math.floor(state.elapsedSec / spawnInterval) -
+    Math.floor(prevElapsed / spawnInterval);
   for (let s = 0; s < spawnTicks; s += 1) {
     const nextId = `patron-${counters.patron + 1}`;
     const spawned = spawnPatronToIdleMachine(state, nextId, rng);
@@ -317,9 +362,10 @@ export function tickWorld(
   tickPartOrders(state, dtSec);
   // Bench Tech automatic Standard replenishment when below par levels
   runBenchAutoRestock(state);
-  // Policy automation: Pay for Skills auto-promotion and Gaming escort priority
+  // Policy automation: Pay for Skills auto-promotion, Gaming escort, and Auto-Batch Gaming
   runPayForSkillsCheck(state);
   runGamingPriorityCheck(state);
+  runAutoBatchGamingCheck(state);
   // Periodic unannounced Gaming audit roll when inspector is IDLE
   const auditInterval = GAMING_MOOD_TUNING.surpriseAuditCheckIntervalSec;
   if (
@@ -349,19 +395,21 @@ export function tickWorld(
       preMachine,
       dtSec,
       rng,
-      betMult,
+      betMult * shiftMod.coinInMult,
       impMult,
       state.economyBalance ?? PAR_HOLD_TUNING.defaultEconomyBalance,
+      { faultRateMult: shiftMod.faultRateMult, jackpotChanceMult: shiftMod.jackpotChanceMult },
     );
     const ms = result.machine.state;
     if (seatedPatron) {
       if (result.coinInEarned && result.coinInEarned > 0) {
+        const parPct = getEffectiveParHoldPct(result.machine);
+        recordShiftMetric(state, 'theoWin', result.coinInEarned * (parPct / 100));
         if (seatedPatron.isTracked) {
           seatedPatron.trackedCoinIn = (seatedPatron.trackedCoinIn ?? 0) + result.coinInEarned;
           seatedPatron.trackedNetWin = (seatedPatron.trackedNetWin ?? 0) + (result.payoutDeducted ?? 0) - result.coinInEarned;
           checkPatronTierAdvancement(state, seatedPatron);
         }
-        const parPct = getEffectiveParHoldPct(result.machine);
         if (parPct <= GUEST_TUNING.looseParThreshold) {
           seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.parHappinessDriftPerSec * dtSec);
         } else if (parPct >= GUEST_TUNING.tightParThreshold) {
@@ -436,6 +484,7 @@ export function tickWorld(
     }
     if (result.revenueEarned !== 0) {
       state.cash += result.revenueEarned;
+      recordShiftMetric(state, 'actualWin', result.revenueEarned);
       if (result.revenueEarned > 0) {
         const acc = (counters.cashAccByMachine.get(result.machine.id) ?? 0) + result.revenueEarned;
         if (acc >= WORLD_TUNING.cashPopupThreshold) {
@@ -520,6 +569,7 @@ export function tickWorld(
     if (ticket.status === 'RESOLVED' && unresolvedBefore.has(ticket.id)) {
       state.cash += WORLD_TUNING.repairBonusCash;
       state.reputation = clampReputation(state.reputation + WORLD_TUNING.repairReputationBonus);
+      recordShiftMetric(state, 'faultsCleared', 1);
       const machine = state.machines.find((m) => m.id === ticket.machineId);
       if (machine) {
         pushEvent(state, machine.pos.x, machine.pos.y, 'FIXED', 'repair');
@@ -533,10 +583,11 @@ export function tickWorld(
     Math.floor(prevElapsed / WORLD_TUNING.wageIntervalSec);
   if (wageTicks > 0) {
     const totalWages = state.techs.reduce(
-      (sum, tech) => (tech.suspended ? sum : sum + tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll * wageTicks),
+      (sum, tech) => (tech.suspended || tech.clockedOut ? sum : sum + tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll * wageTicks),
       0,
     );
     state.cash -= totalWages;
+    recordShiftMetric(state, 'payrollPaid', totalWages);
   }
 }
 
@@ -718,6 +769,8 @@ export interface StaffSnapshot {
   readonly disciplineLabel: string;
   readonly suspended: boolean;
   readonly suspendedReason?: string;
+  readonly assignedShift: StaffShiftAssignment;
+  readonly clockedOut: boolean;
   readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
   readonly state: TechState;
   readonly stamina: number;
@@ -780,6 +833,8 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       disciplineLabel: DISCIPLINE_LABELS[discLevel],
       suspended: Boolean(tech.suspended),
       ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
+      assignedShift: getStaffAssignedShift(tech),
+      clockedOut: Boolean(tech.clockedOut),
       taskPriorities: getEffectiveTaskPriorities(tech),
       state: tech.state,
       stamina: tech.stamina,
@@ -837,5 +892,13 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
     policyCapacity: getPolicyBandwidthSnapshot(state).capacity,
     policyOverBandwidth: getPolicyBandwidthSnapshot(state).overBandwidth,
     internalAuditActive: state.techs.some((t) => t.floorJob?.kind === 'internal_audit'),
+    shiftName: getEffectiveShiftState(state).current,
+    shiftDay: getEffectiveShiftState(state).day,
+    shiftElapsedSec: getEffectiveShiftState(state).shiftElapsedSec,
+    shiftDurationSec: getEffectiveShiftState(state).shiftDurationSec,
+    pendingCoinTests: countPendingCoinTests(state),
+    suppressGamingAlert:
+      isPolicyEffective(state, 'autoBatchGaming') &&
+      countWaitingForGaming(state) < POLICY_TUNING.autoBatchGamingAlertThreshold,
   };
 }

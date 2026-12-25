@@ -62,6 +62,38 @@
   background: var(--hud-surface-strong);
 }
 
+.hud-staff-row[data-clocked-out='true'] {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.hud-staff-shift-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-staff-shift-lbl {
+  font-size: 0.64rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-staff-shift-select {
+  min-inline-size: 4.8rem;
+  padding: 2px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 .hud-staff-head {
   display: flex;
   align-items: center;

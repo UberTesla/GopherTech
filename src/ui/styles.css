@@ -206,6 +206,32 @@ body {
   color: #fef08a;
 }
 
+.hud-shift-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--hud-accent);
+  border-radius: 999px;
+  background: var(--hud-surface-strong);
+  color: #e0f2fe;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-shift-chip[data-shift='swing'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-shift-chip[data-shift='graveyard'] {
+  border-color: #a78bfa;
+  color: #ddd6fe;
+}
+
 .hud-version-pill {
   display: inline-flex;
   align-items: center;

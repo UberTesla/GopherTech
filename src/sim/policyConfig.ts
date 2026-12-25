@@ -6,6 +6,7 @@ import type {
   PolicyKey,
   SimState,
 } from './types';
+import { isTechOnDuty } from './shiftConfig';
 
 export const POLICY_KEYS: readonly PolicyKey[] = [
   'gamingPriority',
@@ -15,6 +16,11 @@ export const POLICY_KEYS: readonly PolicyKey[] = [
   'autoCompOnKick',
   'autoPitchPlayersClub',
   'autoRestockMode',
+  'batchCoinTest',
+  'autoBatchGaming',
+  'autoInternalAudit',
+  'diagnosticFirst',
+  'highLimitPriority',
 ];
 
 export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
@@ -25,6 +31,11 @@ export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
   autoCompOnKick: 'off',
   autoPitchPlayersClub: false,
   autoRestockMode: 'off',
+  batchCoinTest: false,
+  autoBatchGaming: false,
+  autoInternalAudit: false,
+  diagnosticFirst: false,
+  highLimitPriority: false,
 };
 
 export const POLICY_TUNING = {
@@ -35,6 +46,9 @@ export const POLICY_TUNING = {
   autoPitchMinHappiness: 65,
   autoPitchCooldownSec: 90,
   recentPositiveEventWindowSec: 45,
+  diagnosticFirstDiagMult: 1.2,
+  diagnosticFirstBreakMult: 0.45,
+  autoBatchGamingAlertThreshold: 2,
   costs: {
     gamingPriority: 1,
     strictCoinTest: 1,
@@ -43,6 +57,11 @@ export const POLICY_TUNING = {
     autoCompOnKick: { off: 0, vip: 1, all: 2 } as Readonly<Record<AutoCompOnKickMode, number>>,
     autoPitchPlayersClub: 1,
     autoRestockMode: { off: 0, standard: 1, rush_critical: 2 } as Readonly<Record<AutoRestockMode, number>>,
+    batchCoinTest: 1,
+    autoBatchGaming: 1,
+    autoInternalAudit: 2,
+    diagnosticFirst: 1,
+    highLimitPriority: 1,
   },
 } as const;
 
@@ -110,6 +129,11 @@ export function getConfiguredPolicies(
       stored?.autoPitchPlayersClub ?? DEFAULT_FLOOR_POLICIES.autoPitchPlayersClub,
     ),
     autoRestockMode: stored?.autoRestockMode ?? DEFAULT_FLOOR_POLICIES.autoRestockMode,
+    batchCoinTest: Boolean(stored?.batchCoinTest ?? DEFAULT_FLOOR_POLICIES.batchCoinTest),
+    autoBatchGaming: Boolean(stored?.autoBatchGaming ?? DEFAULT_FLOOR_POLICIES.autoBatchGaming),
+    autoInternalAudit: Boolean(stored?.autoInternalAudit ?? DEFAULT_FLOOR_POLICIES.autoInternalAudit),
+    diagnosticFirst: Boolean(stored?.diagnosticFirst ?? DEFAULT_FLOOR_POLICIES.diagnosticFirst),
+    highLimitPriority: Boolean(stored?.highLimitPriority ?? DEFAULT_FLOOR_POLICIES.highLimitPriority),
   };
 }
 
@@ -129,13 +153,23 @@ export function getSinglePolicyCost(policies: FloorPolicies, key: PolicyKey): nu
       return policies.autoPitchPlayersClub ? POLICY_TUNING.costs.autoPitchPlayersClub : 0;
     case 'autoRestockMode':
       return POLICY_TUNING.costs.autoRestockMode[policies.autoRestockMode];
+    case 'batchCoinTest':
+      return policies.batchCoinTest ? POLICY_TUNING.costs.batchCoinTest : 0;
+    case 'autoBatchGaming':
+      return policies.autoBatchGaming ? POLICY_TUNING.costs.autoBatchGaming : 0;
+    case 'autoInternalAudit':
+      return policies.autoInternalAudit ? POLICY_TUNING.costs.autoInternalAudit : 0;
+    case 'diagnosticFirst':
+      return policies.diagnosticFirst ? POLICY_TUNING.costs.diagnosticFirst : 0;
+    case 'highLimitPriority':
+      return policies.highLimitPriority ? POLICY_TUNING.costs.highLimitPriority : 0;
   }
 }
 
-export function getPolicyCapacity(state: Pick<SimState, 'techs'>): number {
+export function getPolicyCapacity(state: Pick<SimState, 'techs' | 'shiftState'>): number {
   let capacity = 0;
   for (const tech of state.techs) {
-    if (tech.suspended) continue;
+    if (!isTechOnDuty(state, tech)) continue;
     if (tech.role === 'lead_tech') {
       capacity += POLICY_TUNING.leadCapacity;
     } else if (tech.role === 'bench_tech') {
@@ -158,7 +192,7 @@ function resetPolicyValue(policies: FloorPolicies, key: PolicyKey): void {
 }
 
 export function getPolicyBandwidthSnapshot(
-  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled'>,
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
 ): PolicyBandwidthSnapshot {
   const configured = getConfiguredPolicies(state);
   const effective: FloorPolicies = { ...configured };
@@ -193,20 +227,30 @@ export function getPolicyBandwidthSnapshot(
 }
 
 export function isPolicyEffective(
-  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled'>,
-  key: 'gamingPriority' | 'strictCoinTest' | 'zeroToleranceMeal' | 'payForSkills' | 'autoPitchPlayersClub',
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
+  key:
+    | 'gamingPriority'
+    | 'strictCoinTest'
+    | 'zeroToleranceMeal'
+    | 'payForSkills'
+    | 'autoPitchPlayersClub'
+    | 'batchCoinTest'
+    | 'autoBatchGaming'
+    | 'autoInternalAudit'
+    | 'diagnosticFirst'
+    | 'highLimitPriority',
 ): boolean {
   return getPolicyBandwidthSnapshot(state).effective[key];
 }
 
 export function getEffectiveAutoCompMode(
-  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled'>,
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
 ): AutoCompOnKickMode {
   return getPolicyBandwidthSnapshot(state).effective.autoCompOnKick;
 }
 
 export function getEffectiveAutoRestockMode(
-  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled'>,
+  state: Pick<SimState, 'techs' | 'policies' | 'autoRestockEnabled' | 'shiftState'>,
 ): AutoRestockMode {
   const snapshot = getPolicyBandwidthSnapshot(state);
   if (snapshot.configured.autoRestockMode !== 'off') {

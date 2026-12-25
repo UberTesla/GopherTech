@@ -18,6 +18,7 @@ import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
 import { countWaitingForGaming, getGamingMood, isPolicyEffective } from '../sim/policyConfig';
 import { getEffectiveTaskPriorities } from '../sim/priorities';
+import { getStaffAssignedShift } from '../sim/shiftConfig';
 import {
   getPromotionEligibility,
   getStaffFullName,
@@ -42,6 +43,7 @@ import type {
   SimState,
   StaffRole,
   StaffRoleBadge,
+  StaffShiftAssignment,
   TaskCategory,
   TechOverride,
   TechState,
@@ -170,6 +172,8 @@ export type EntityInspectionSnapshot =
       readonly disciplineLabel: string;
       readonly suspended: boolean;
       readonly suspendedReason?: string;
+      readonly assignedShift: StaffShiftAssignment;
+      readonly clockedOut: boolean;
       readonly eligibleMentors: readonly { id: string; fullName: string; roleBadge: StaffRoleBadge }[];
       readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
       readonly state: TechState;
@@ -1113,6 +1117,8 @@ export class GameScene extends Phaser.Scene {
         disciplineLabel: DISCIPLINE_LABELS[discLevel],
         suspended: Boolean(tech.suspended),
         ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
+        assignedShift: getStaffAssignedShift(tech),
+        clockedOut: Boolean(tech.clockedOut),
         eligibleMentors,
         taskPriorities: getEffectiveTaskPriorities(tech),
         state: tech.state,
