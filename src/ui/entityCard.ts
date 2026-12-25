@@ -168,13 +168,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techLogView = createActivityLogView({ emptyText: 'No staff activity recorded yet.' });
   techLogDetails.append(techLogSummary, techLogView.element);
 
-  const techContextHint = createEl(
-    'p',
-    'hud-entity-line',
-    'Click floor to move · break room to rest · tilted cab to assign · right-click to deselect',
-  );
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
-  techPane.append(techTaskEl, techContextHint, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions, techLogDetails);
+  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions, techLogDetails);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');
