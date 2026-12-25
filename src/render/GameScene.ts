@@ -1185,6 +1185,7 @@ export class GameScene extends Phaser.Scene {
       waitingForGaming: countWaitingForGaming(this.simState),
       canDismissGaming: dismissCheck.ok,
       ...(dismissCheck.reason ? { dismissGamingReason: dismissCheck.reason } : {}),
+      debugRevealHiddenCause: Boolean(this.simState.debugRevealHiddenCause),
     });
   }
 

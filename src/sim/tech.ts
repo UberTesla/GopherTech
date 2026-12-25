@@ -42,6 +42,7 @@ import {
   getEffectiveShiftState,
   isTechScheduledForShift,
 } from './shiftConfig';
+import { advanceTechDeepCaseStep } from './deepDiagnostics';
 import { setMachineOos } from './overrides';
 import { findPath, manhattanDistance } from './pathfinding';
 import {
@@ -567,6 +568,18 @@ export function tickTech(
         appendTechLog(state, tech, 'STUMPED', `Escalated ${ticket.faultId} on ${machine.id.toUpperCase()}`, 'warn', machine.id);
         emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STUMPED!', 'warn');
         return tech;
+      }
+      if (machine.diagnosticCase) {
+        advanceTechDeepCaseStep(state, tech, machine.id, rng);
+        if (machine.diagnosticCase.stumpedByTechId) {
+          ticket.needsEscalation = true;
+          ticket.escalated = true;
+          ticket.escalatedByTechId = tech.id;
+          if (techTier === '0') recordRookieShadowNeed(tech, 1);
+          appendTechLog(state, tech, 'STUMPED', `Stumped on deep case (${machine.diagnosticCase.symptomId}) on ${machine.id.toUpperCase()}`, 'warn', machine.id);
+          emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STUMPED!', 'warn');
+          return tech;
+        }
       }
       const identified = { ...machine, faultIdentified: true };
       if (fault.requiresGamingBoard && !identified.inspectorCleared) {

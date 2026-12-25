@@ -2,6 +2,7 @@ import type { EntityInspectionSnapshot } from '../render/GameScene';
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
+import type { DeepActionResult, DeepCompleteResult } from '../sim/deepDiagnostics';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
@@ -99,6 +100,8 @@ export interface HudCallbacks {
   onStartDiagnostic?: (machineId: string, techId?: string) => DiagnosticSession | null;
   onRunDiagnosticAction?: (machineId: string, actionId: string) => DiagnosticActionResult;
   onCompleteDiagnosticRepair?: (machineId: string) => DiagnosticRepairResult;
+  onRunDeepAction?: (machineId: string, actionId: string) => DeepActionResult;
+  onCompleteDeepCase?: (machineId: string) => DeepCompleteResult;
   onOrderPart?: (partType: PartType, qty: number, rush: boolean) => boolean;
   onCancelPartOrder?: (orderId: string) => boolean;
   onRecyclePart?: (partType: PartType, qty: number) => boolean;
@@ -164,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.38.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.39.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -258,6 +261,20 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       callbacks.onRunDiagnosticAction?.(machineId, actionId) ?? { ok: false, session: null },
     onCompleteRepair: (machineId) =>
       callbacks.onCompleteDiagnosticRepair?.(machineId) ?? { ok: false, rootCauseConfirmed: false, xpGranted: 0 },
+    onRunDeepAction: (machineId, actionId) =>
+      callbacks.onRunDeepAction?.(machineId, actionId) ?? {
+        ok: false,
+        status: 'ok',
+        message: 'Deep diagnostics unavailable',
+        diagnosticCase: null,
+      },
+    onCompleteDeepCase: (machineId) =>
+      callbacks.onCompleteDeepCase?.(machineId) ?? {
+        ok: false,
+        confirmed: false,
+        scheduledRepeat: false,
+        xpGranted: 0,
+      },
     onOrderPart: (partType, qty, rush) => callbacks.onOrderPart?.(partType, qty, rush) ?? false,
     onScheduleInspector: (type) => callbacks.onScheduleInspector?.(type) ?? false,
     onJumpToPartsCage: () => {

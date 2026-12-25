@@ -1,4 +1,8 @@
-import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, DenomValue, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
+import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
+import {
+  spawnDeepDiagnosticCase,
+  triggerPendingRepeatCallNow,
+} from './deepDiagnostics';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -832,4 +836,31 @@ export function debugSpawnTieredCrowd(
     }
   }
   return { spawned: targets.length, targets };
+}
+
+export function debugSpawnDeepCase(
+  state: SimState,
+  symptomId: DeepFaultId,
+  options?: {
+    machineId?: string;
+    rootCauseId?: string;
+    forceIntermittent?: boolean;
+    forceDisputedJackpot?: boolean;
+    forceStumped?: boolean;
+  },
+): string | null {
+  return spawnDeepDiagnosticCase(state, symptomId, options);
+}
+
+export function debugTriggerRepeatCallNow(
+  state: SimState,
+  machineId?: string,
+): number {
+  return triggerPendingRepeatCallNow(state, machineId);
+}
+
+export function debugToggleRevealHiddenCause(state: SimState): boolean {
+  const next = !state.debugRevealHiddenCause;
+  state.debugRevealHiddenCause = next;
+  return next;
 }

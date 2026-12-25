@@ -2,6 +2,7 @@ import './diagnosticModal.css';
 import { playEventSfx } from '../audio/sfx';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { DIAGNOSTIC_TUNING } from '../sim/diagnostics';
+import type { DeepActionResult, DeepCompleteResult } from '../sim/deepDiagnostics';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import { getPartOrderCost } from '../sim/parts';
 import {
@@ -12,6 +13,7 @@ import {
   getSymptomEntry,
 } from '../sim/symptomMatrix';
 import type { AmbiguousSymptomId, DiagnosticActionSeverity, DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
+import { createDiagnosticV2View } from './diagnosticV2View';
 import type { CabinetInspectorData } from './inspector';
 import { PART_LABELS } from './partsPanel';
 import { createTimerRing } from './timerRing';
@@ -20,6 +22,8 @@ export interface DiagnosticModalCallbacks {
   onStartSession: (machineId: string, techId?: string) => DiagnosticSession | null;
   onRunAction: (machineId: string, actionId: string) => DiagnosticActionResult;
   onCompleteRepair: (machineId: string) => DiagnosticRepairResult;
+  onRunDeepAction?: (machineId: string, actionId: string) => DeepActionResult;
+  onCompleteDeepCase?: (machineId: string) => DeepCompleteResult;
   onOrderPart: (partType: PartType, qty: number, rush: boolean) => boolean;
   onScheduleInspector: (type: InspectorVisitType) => boolean;
   onJumpToPartsCage: () => void;
@@ -182,7 +186,22 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   const logList = createEl('ul', 'hud-diag-log');
   logSection.append(logList);
 
-  body.append(meta, actionsSection, recoveryBox, logSection);
+  const v2View = createDiagnosticV2View({
+    onRunDeepAction: (machineId, actionId) =>
+      callbacks.onRunDeepAction?.(machineId, actionId) ?? {
+        ok: false,
+        status: 'ok',
+        message: 'Deep diagnostics unavailable',
+        diagnosticCase: null,
+      },
+    onAnnounce: callbacks.onAnnounce,
+    onAfterAction: () => {
+      if (lastData) render(lastData);
+    },
+  });
+  v2View.element.hidden = true;
+
+  body.append(v2View.element, meta, actionsSection, recoveryBox, logSection);
 
   // Footer
   const footer = createEl('div', 'hud-diag-footer');
@@ -195,6 +214,23 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   repairBtn.addEventListener('click', () => {
     if (activeMachineId === null) return;
     const idLabel = activeMachineId.toUpperCase();
+    if (lastData?.machine.diagnosticCase && callbacks.onCompleteDeepCase) {
+      const deepRes = callbacks.onCompleteDeepCase(activeMachineId);
+      if (!deepRes.ok) {
+        playEventSfx('error');
+        callbacks.onAnnounce(deepRes.reason ?? 'Cannot complete deep case right now');
+        if (lastData) render(lastData);
+        return;
+      }
+      playEventSfx(deepRes.scheduledRepeat ? 'warn' : 'repair');
+      dialog.close('repaired');
+      callbacks.onAnnounce(
+        deepRes.scheduledRepeat
+          ? `Reopened ${idLabel} unverified — repeat call risk (+${deepRes.xpGranted} XP)`
+          : `Solved ${idLabel} (+${deepRes.xpGranted} Bonus XP)`,
+      );
+      return;
+    }
     const result = callbacks.onCompleteRepair(activeMachineId);
     if (!result.ok) {
       playEventSfx('error');
@@ -362,6 +398,30 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
 
   function render(data: CabinetInspectorData): void {
     const { machine, fault, assignedTechName, assignedTechMasteryPct } = data;
+    const deepCase = machine.diagnosticCase;
+    if (deepCase) {
+      v2View.element.hidden = false;
+      meta.hidden = true;
+      actionsSection.hidden = true;
+      recoveryBox.hidden = true;
+      logSection.hidden = true;
+      titleEl.textContent = `Workbench v2 · ${machine.id.toUpperCase()}`;
+      techBadge.textContent = assignedTechName
+        ? `${assignedTechName} · ${assignedTechMasteryPct}% Mastery`
+        : `Operator · ${assignedTechMasteryPct}% Mastery`;
+      v2View.render(data, deepCase);
+      const ready = Boolean(deepCase.repairedCorrectly) && (!deepCase.intermittent || deepCase.soaked);
+      repairBtn.dataset.confirmed = String(ready);
+      repairBtn.textContent = ready
+        ? 'Complete & Reopen (+100 Bonus XP)'
+        : 'Reopen (Unverified — Repeat Risk)';
+      return;
+    }
+    v2View.element.hidden = true;
+    meta.hidden = false;
+    actionsSection.hidden = false;
+    logSection.hidden = false;
+
     const session = machine.diagnosticSession;
     if (!fault || !session) return;
 
@@ -509,6 +569,13 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   function open(data: CabinetInspectorData): void {
     const { machine, fault, assignedTechId } = data;
     if (!fault) return;
+    if (machine.diagnosticCase) {
+      activeMachineId = machine.id;
+      lastData = data;
+      render(lastData);
+      if (!dialog.open) dialog.showModal();
+      return;
+    }
     const session = callbacks.onStartSession(machine.id, assignedTechId ?? undefined);
     if (!session) return;
 
@@ -520,7 +587,11 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
 
   function refresh(data: CabinetInspectorData | null): void {
     if (!dialog.open || activeMachineId === null) return;
-    if (!data || data.machine.id !== activeMachineId || !data.fault || !data.machine.diagnosticSession) {
+    if (
+      !data ||
+      data.machine.id !== activeMachineId ||
+      (!data.machine.diagnosticCase && (!data.fault || !data.machine.diagnosticSession))
+    ) {
       dialog.close();
       return;
     }

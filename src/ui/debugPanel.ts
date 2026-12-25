@@ -2,9 +2,10 @@ import './debugPanel.css';
 import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
+import { DEEP_FAULT_CATALOG, DEEP_FAULT_IDS } from '../sim/faultCatalog';
 import { FAULT_CATALOG } from '../sim/faults';
 import { AMBIGUOUS_SYMPTOM_IDS, SYMPTOM_MATRIX } from '../sim/symptomMatrix';
-import type { AmbiguousSymptomId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import type { AmbiguousSymptomId, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -53,6 +54,18 @@ export interface DebugPanelCallbacks {
   onVerifyRoomPathing?: () => void;
   onSetMachineDenom?: (denom: DenomValue, machineId?: string) => void;
   onSpawnTieredCrowd?: () => void;
+  onSpawnDeepCase?: (
+    symptomId: DeepFaultId,
+    options: {
+      machineId?: string;
+      rootCauseId?: string;
+      forceIntermittent?: boolean;
+      forceDisputedJackpot?: boolean;
+      forceStumped?: boolean;
+    },
+  ) => void;
+  onTriggerRepeatCallNow?: (machineId?: string) => void;
+  onToggleRevealHiddenCause?: () => void;
 }
 
 export interface DebugPanelController {
@@ -384,6 +397,73 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Spawn Crowd', () => callbacks.onSpawnTieredCrowd?.(), 'ok'),
   );
 
+  // 16. Task 39: Deep Diagnostics v2
+  const task39Section = makeSection('Task 39: Deep Diagnostics v2');
+  const deepClusterSelect = document.createElement('select');
+  deepClusterSelect.className = 'hud-debug-select';
+  deepClusterSelect.setAttribute('aria-label', 'Select deep fault cluster');
+  for (const dId of DEEP_FAULT_IDS) {
+    const opt = document.createElement('option');
+    opt.value = dId;
+    opt.textContent = DEEP_FAULT_CATALOG[dId].displayTitle;
+    deepClusterSelect.append(opt);
+  }
+  const deepCauseSelect = document.createElement('select');
+  deepCauseSelect.className = 'hud-debug-select';
+  deepCauseSelect.setAttribute('aria-label', 'Select hidden root cause');
+  const syncDeepCauses = (): void => {
+    deepCauseSelect.replaceChildren();
+    const randOpt = document.createElement('option');
+    randOpt.value = '';
+    randOpt.textContent = 'Random root cause';
+    deepCauseSelect.append(randOpt);
+    const cluster = DEEP_FAULT_CATALOG[deepClusterSelect.value as DeepFaultId];
+    for (const rc of cluster.rootCauses) {
+      const opt = document.createElement('option');
+      opt.value = rc.id;
+      opt.textContent = rc.label;
+      deepCauseSelect.append(opt);
+    }
+  };
+  syncDeepCauses();
+  deepClusterSelect.addEventListener('change', syncDeepCauses);
+
+  const deepFlagsRow = createEl('div', 'hud-debug-grid-3');
+  const makeCheck = (lbl: string): { wrap: HTMLLabelElement; input: HTMLInputElement } => {
+    const wrap = document.createElement('label');
+    wrap.style.cssText = 'display:flex;align-items:center;gap:4px;font-size:0.65rem;color:#cbd5e1;';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    wrap.append(input, document.createTextNode(lbl));
+    return { wrap, input };
+  };
+  const chkIntermittent = makeCheck('Intermit.');
+  const chkDisputed = makeCheck('Disputed');
+  const chkStumped = makeCheck('Stumped');
+  deepFlagsRow.append(chkIntermittent.wrap, chkDisputed.wrap, chkStumped.wrap);
+
+  task39Section.root.insertBefore(deepClusterSelect, task39Section.body);
+  task39Section.root.insertBefore(deepCauseSelect, task39Section.body);
+  task39Section.root.insertBefore(deepFlagsRow, task39Section.body);
+  task39Section.body.classList.add('hud-debug-grid-3');
+  task39Section.body.append(
+    makeDebugBtn('Spawn Deep Case', () => {
+      callbacks.onSpawnDeepCase?.(deepClusterSelect.value as DeepFaultId, {
+        machineId: cabSelect.value || undefined,
+        rootCauseId: deepCauseSelect.value || undefined,
+        forceIntermittent: chkIntermittent.input.checked || undefined,
+        forceDisputedJackpot: chkDisputed.input.checked || undefined,
+        forceStumped: chkStumped.input.checked || undefined,
+      });
+    }, 'warn'),
+    makeDebugBtn('Trigger Repeat', () => {
+      callbacks.onTriggerRepeatCallNow?.(cabSelect.value || undefined);
+    }, 'danger'),
+    makeDebugBtn('Reveal Cause', () => {
+      callbacks.onToggleRevealHiddenCause?.();
+    }, 'accent'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -396,6 +476,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task36Section.root,
     task37Section.root,
     task38Section.root,
+    task39Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

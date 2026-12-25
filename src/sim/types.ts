@@ -172,6 +172,57 @@ export type AmbiguousSymptomId =
   | 'DOOR_OPEN_ERROR'
   | 'HANDPAY_LOCKUP_STUCK';
 
+export type DeepFaultId =
+  | 'TOUCH_FAULT'
+  | 'BV_FAULT'
+  | 'PRINTER_FAULT'
+  | 'VIDEO_BLANK'
+  | 'BUS_LINK_DOWN'
+  | 'PHANTOM_DOOR_OPEN'
+  | 'BOOT_NVRAM_FAULT'
+  | 'REEL_TILT_DEEP'
+  | 'DECK_OR_HOST_DISABLED';
+
+export type DiagnosticStage = 'triage' | 'isolate' | 'repair' | 'verify';
+
+export interface DiagnosticClue {
+  tag: string;
+  text: string;
+  stage: DiagnosticStage;
+  timestampSec: number;
+  isFalseNegative?: boolean;
+}
+
+export interface DiagnosticCase {
+  symptomId: DeepFaultId;
+  hiddenRootCauseId: string;
+  stage: DiagnosticStage;
+  remainingSuspectIds: string[];
+  clues: DiagnosticClue[];
+  stepsTaken: string[];
+  intermittent: boolean;
+  disputedJackpot: boolean;
+  gamingClearedDispute?: boolean;
+  repairedCorrectly?: boolean;
+  soaked: boolean;
+  isRepeatCall: boolean;
+  repeatCount: number;
+  stumpedByTechId?: string;
+  techId?: string;
+  blockedReason?: DiagnosticBlockedReason;
+  missingPart?: PartType;
+  startedAtSec: number;
+}
+
+export interface PendingRepeatCall {
+  dueAtSec: number;
+  symptomId: DeepFaultId;
+  hiddenRootCauseId: string;
+  intermittent: boolean;
+  repeatCount: number;
+  lastTechId?: string;
+}
+
 export type DiagnosticActionSeverity = 'low' | 'medium' | 'high';
 
 export type DiagnosticActionStatus =
@@ -240,6 +291,8 @@ export interface Machine {
   oosReason?: OosReason;
   oosDetail?: string;
   diagnosticSession?: DiagnosticSession;
+  diagnosticCase?: DiagnosticCase;
+  pendingRepeatCall?: PendingRepeatCall;
   symptomId?: AmbiguousSymptomId;
   hiddenRootCauseId?: string;
   faultIdentified?: boolean;
@@ -639,5 +692,6 @@ export interface SimState {
   lastMetricsSampleSec?: number;
   rooms?: CasinoRoom[];
   debugFreeRoomEdits?: boolean;
+  debugRevealHiddenCause?: boolean;
   inspector: InspectorState;
 }

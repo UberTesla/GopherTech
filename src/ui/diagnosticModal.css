@@ -476,6 +476,104 @@ dialog.hud-diag-modal::backdrop {
   color: #fde68a;
 }
 
+.hud-diag-v2 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hud-diag-stages {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.hud-diag-stage-pill {
+  text-align: center;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 4px 3px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-border);
+  background: rgba(15, 23, 42, 0.7);
+  color: var(--hud-muted);
+}
+
+.hud-diag-stage-pill[data-state='active'] {
+  border-color: #c084fc;
+  background: rgba(107, 33, 168, 0.42);
+  color: #f3e8ff;
+}
+
+.hud-diag-stage-pill[data-state='done'] {
+  border-color: #22c55e;
+  background: rgba(20, 83, 45, 0.36);
+  color: #bbf7d0;
+}
+
+.hud-diag-v2-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hud-diag-v2-badge {
+  font-size: 0.64rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-border);
+}
+
+.hud-v2-repeat,
+.hud-v2-disputed {
+  border-color: #ef4444;
+  background: rgba(127, 29, 29, 0.4);
+  color: #fecaca;
+}
+
+.hud-v2-stumped {
+  border-color: #c084fc;
+  background: rgba(88, 28, 135, 0.4);
+  color: #e9d5ff;
+}
+
+.hud-v2-intermittent {
+  border-color: #f59e0b;
+  background: rgba(120, 53, 15, 0.4);
+  color: #fde68a;
+}
+
+.hud-diag-v2-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-diag-meta-tag {
+  font-size: 0.58rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--hud-muted);
+  white-space: nowrap;
+}
+
+.hud-diag-meta-tag[data-tone='bad'] {
+  color: #fca5a5;
+}
+
+.hud-diag-meta-tag[data-tone='ok'] {
+  color: #86efac;
+}
+
+.hud-diag-suspect-pill[data-revealed='true'] {
+  border-color: #fbbf24;
+  background: rgba(120, 53, 15, 0.45);
+  color: #fef08a;
+}
+
 @media (forced-colors: active) {
   dialog.hud-diag-modal,
   .hud-diag-meta,

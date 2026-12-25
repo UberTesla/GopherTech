@@ -13,6 +13,7 @@ import {
   clearDisciplineStep,
   clearMachineOos,
   commandStaffContextually,
+  completeDeepDiagnosticCase,
   completeDiagnosticRepair,
   completeManualDiagnosis,
   computeOpsKpis,
@@ -48,6 +49,7 @@ import {
   debugSetReputation,
   debugSimulateVariance,
   debugSpawnAmbiguousTilt,
+  debugSpawnDeepCase,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
@@ -57,11 +59,13 @@ import {
   debugToggleCoinTest,
   debugToggleFreeRoomEdits,
   debugToggleLeadSuspend,
+  debugToggleRevealHiddenCause,
   debugTriggerFault,
   debugTriggerFloorEvent,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
+  debugTriggerRepeatCallNow,
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
   debugUnlockAllRooms,
@@ -100,6 +104,7 @@ import {
   rotateCabinet,
   rotateRoomDoor,
   runCoinTest,
+  runDeepDiagnosticAction,
   runDiagnosticAction,
   runInternalAudit,
   scheduleInspector,
@@ -474,6 +479,16 @@ export const hud = initHud({
   },
   onCompleteDiagnosticRepair: (machineId) => {
     const result = completeDiagnosticRepair(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    return result;
+  },
+  onRunDeepAction: (machineId, actionId) => {
+    const result = runDeepDiagnosticAction(gameScene.getSimState(), machineId, actionId);
+    gameScene.notifyHud();
+    return result;
+  },
+  onCompleteDeepCase: (machineId) => {
+    const result = completeDeepDiagnosticCase(gameScene.getSimState(), machineId);
     gameScene.notifyHud();
     return result;
   },
@@ -875,6 +890,21 @@ export const hud = initHud({
       const res = debugSpawnTieredCrowd(gameScene.getSimState());
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Spawned ${res.spawned} tiered guests (${res.targets.join(', ')})`);
+    },
+    onSpawnDeepCase: (symptomId, options) => {
+      const id = debugSpawnDeepCase(gameScene.getSimState(), symptomId, options);
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Spawned ${symptomId} on ${id.toUpperCase()}` : '[DEBUG] Could not spawn deep case');
+    },
+    onTriggerRepeatCallNow: (machineId) => {
+      const count = debugTriggerRepeatCallNow(gameScene.getSimState(), machineId);
+      gameScene.notifyHud();
+      hud.announce(count > 0 ? `[DEBUG] Fired ${count} REPEAT CALL(s)` : '[DEBUG] No pending repeat call on cabinet');
+    },
+    onToggleRevealHiddenCause: () => {
+      const shown = debugToggleRevealHiddenCause(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Reveal Hidden Cause: ${shown ? 'ON' : 'OFF'}`);
     },
   },
 });

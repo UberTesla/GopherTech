@@ -42,6 +42,7 @@ export interface CabinetInspectorData {
   readonly waitingForGaming?: number;
   readonly canDismissGaming?: boolean;
   readonly dismissGamingReason?: string;
+  readonly debugRevealHiddenCause?: boolean;
 }
 
 export interface InspectorCallbacks {
@@ -606,9 +607,13 @@ export function createCabinetInspector(
       ? 'REMOVAL QUEUED'
       : machine.pendingInstall
         ? 'INSTALL QUEUED'
-        : machine.state === 'AWAITING_INSPECTOR'
-          ? 'AWAITING GAMING'
-          : machine.state.replaceAll('_', ' ');
+        : machine.diagnosticCase?.isRepeatCall
+          ? `REPEAT CALL ×${Math.max(1, machine.diagnosticCase.repeatCount)}`
+          : machine.diagnosticCase?.stumpedByTechId
+            ? 'STUMPED'
+            : machine.state === 'AWAITING_INSPECTOR'
+              ? 'AWAITING GAMING'
+              : machine.state.replaceAll('_', ' ');
     stateBadge.dataset.state = machine.pendingRemoval
       ? 'REPAIRING'
       : machine.pendingInstall
@@ -672,14 +677,22 @@ export function createCabinetInspector(
       }
     }
 
-    const canOpenWorkbench = showFault && fault !== null && machine.state !== 'REPAIRING';
+    const canOpenWorkbench =
+      (showFault && fault !== null && machine.state !== 'REPAIRING') ||
+      Boolean(machine.diagnosticCase);
     diagnoseBtn.hidden = !canOpenWorkbench;
     if (canOpenWorkbench) {
-      diagnoseBtn.textContent = machine.diagnosticSession
-        ? 'Resume Workbench'
-        : ticket?.needsEscalation
-          ? 'Diagnostic Workbench (Stumped)'
-          : 'Diagnostic Workbench';
+      diagnoseBtn.textContent = machine.diagnosticCase
+        ? machine.diagnosticCase.isRepeatCall
+          ? 'Workbench v2 (Repeat Call)'
+          : machine.diagnosticCase.stumpedByTechId
+            ? 'Workbench v2 (Stumped)'
+            : 'Diagnostic Workbench v2'
+        : machine.diagnosticSession
+          ? 'Resume Workbench'
+          : ticket?.needsEscalation
+            ? 'Diagnostic Workbench (Stumped)'
+            : 'Diagnostic Workbench';
     }
 
     // Swaptronics donor picker

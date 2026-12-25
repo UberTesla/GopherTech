@@ -355,6 +355,27 @@ export function tickInspector(state: SimState, dtSec: number): void {
         machineId: m.id,
       });
     }
+    if (m.diagnosticCase?.disputedJackpot && !m.diagnosticCase.gamingClearedDispute) {
+      m.diagnosticCase.gamingClearedDispute = true;
+      m.diagnosticCase.blockedReason = undefined;
+      adjustGamingMood(state, 6, 'Held disputed jackpot reel tilt for Gaming');
+      appendMealEntry(m, {
+        timestampSec: state.elapsedSec,
+        initials: 'GB',
+        role: 'inspector',
+        authorRole: 'inspector',
+        reason: 'DISPUTED_CLEARED',
+        note: 'Verified disputed jackpot stop — cleared safely',
+      });
+      inspector.sealedClearedThisVisit = (inspector.sealedClearedThisVisit ?? 0) + 1;
+      appendFloorLog(state, {
+        category: 'gaming',
+        tone: 'ok',
+        action: 'GAMING SEAL',
+        detail: `${m.id.toUpperCase()} disputed jackpot verified (+6 Gaming Rep)`,
+        machineId: m.id,
+      });
+    }
   }
 
   if (hasMachineAwaitingGaming(state) && !isAnyTechEscortingGaming(state) && !inspector.graceViolationIssued) {

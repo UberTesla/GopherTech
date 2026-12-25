@@ -21,6 +21,7 @@ import {
   kickGuestFromMachine,
 } from './guests';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
+import { tickRepeatCalls } from './deepDiagnostics';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
@@ -181,6 +182,35 @@ export {
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
 export {
+  DEEP_FAULT_CATALOG,
+  DEEP_FAULT_IDS,
+  getCompatibleDeepFaultIds,
+  getDeepFaultCluster,
+  getDeepRootCause,
+  getRelevantDeepActionIdsForSuspect,
+  isRoutineSimpleFault,
+  pickDeepRootCause,
+} from './faultCatalog';
+export type {
+  DeepActionResolveContext,
+  DeepActionResolution,
+  DeepDiagnosticActionDef,
+  DeepFaultClusterDef,
+  DeepRootCauseDef,
+  DeepSecondaryDamageRisk,
+} from './faultCatalog';
+export {
+  DEEP_DIAG_TUNING,
+  advanceTechDeepCaseStep,
+  completeDeepDiagnosticCase,
+  ensureDeepDiagnosticCase,
+  runDeepDiagnosticAction,
+  spawnDeepDiagnosticCase,
+  tickRepeatCalls,
+  triggerPendingRepeatCallNow,
+} from './deepDiagnostics';
+export type { DeepActionResult, DeepActionStatus, DeepCompleteResult, SpawnDeepCaseOptions } from './deepDiagnostics';
+export {
   AMBIGUOUS_SYMPTOM_IDS,
   SEVERITY_RISK_TUNING,
   SYMPTOM_MATRIX,
@@ -302,16 +332,19 @@ export {
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
   debugSpawnTieredCrowd,
+  debugSpawnDeepCase,
   debugSpawnUnpairedTech0,
   debugStaffAction,
   debugToggleCoinTest,
   debugToggleFreeRoomEdits,
   debugToggleLeadSuspend,
+  debugToggleRevealHiddenCause,
   debugTriggerFault,
   debugTriggerFloorEvent,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
+  debugTriggerRepeatCallNow,
   debugTriggerStumped,
   debugTriggerSurpriseAudit,
   debugUnlockAllRooms,
@@ -556,6 +589,8 @@ export function tickWorld(
   tickRoomEffects(state, dtSec, rng);
   // Advance Gaming Board inspector scheduling and on-site visit window
   tickInspector(state, dtSec);
+  // Fire pending REPEAT CALL re-tilts for unresolved/unsoaked deep diagnostic cases
+  tickRepeatCalls(state, rng);
   // Advance pending Parts Cage replenishment orders
   tickPartOrders(state, dtSec);
   // Bench Tech automatic Standard replenishment when below par levels
