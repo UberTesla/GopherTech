@@ -77,7 +77,7 @@ import {
 } from './iso';
 import type { IsoLayout, IsoRotation, IsoWorldBounds, ProjectionMode } from './iso';
 import { PROJECTION_STORAGE_KEY, RENDER_CONFIG, VIEW_MODE_STORAGE_KEY } from './isoDraw';
-import type { ViewMode } from './isoDraw';
+import type { PlacementPreview, ViewMode } from './isoDraw';
 import { WorldRenderer } from './worldRenderer';
 
 export { RENDER_CONFIG } from './isoDraw';
@@ -247,6 +247,7 @@ export class GameScene extends Phaser.Scene {
   private selectedEntity: SelectedEntityRef | null = null;
   private pendingDownEntity: SelectedEntityRef | null = null;
   private hoveredTile: GridPos | null = null;
+  private placementPreview: PlacementPreview | null = null;
   private focusedTechId: string | null = null;
   private focusedTechTimerMs = 0;
   private isPlacementActive = false;
@@ -440,7 +441,18 @@ export class GameScene extends Phaser.Scene {
   }
   public setPlacementActive(active: boolean): void {
     this.isPlacementActive = active;
+    if (!active) this.placementPreview = null;
     if (active && (this.selectedMachineId !== null || this.selectedEntity !== null)) this.clearSelection();
+    else this.renderFrame();
+  }
+  public setPlacementPreview(preview: PlacementPreview | null): void {
+    this.placementPreview = preview;
+    this.isPlacementActive = preview !== null;
+    if (preview !== null && (this.selectedMachineId !== null || this.selectedEntity !== null)) {
+      this.clearSelection();
+    } else {
+      this.renderFrame();
+    }
   }
   public clearSelection(): void {
     this.selectedMachineId = null;
@@ -673,6 +685,21 @@ export class GameScene extends Phaser.Scene {
     const validTile =
       rawTile.x >= 0 && rawTile.x < width && rawTile.y >= 0 && rawTile.y < height ? rawTile : null;
 
+    if (this.isPlacementActive) {
+      let snapTile = validTile;
+      if (this.placementPreview?.mode === 'move_machine' && this.placementPreview.sourceMachineId) {
+        const hitCab = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+        if (hitCab && hitCab.id === this.placementPreview.sourceMachineId) {
+          snapTile = { x: hitCab.pos.x, y: hitCab.pos.y };
+        }
+      }
+      this.hoveredTile = snapTile;
+      this.setCanvasCursor(snapTile !== null);
+      this.onHoverChange?.(null);
+      this.renderFrame();
+      return;
+    }
+
     // 1–3. Moving entities (Tech -> Gaming Inspector -> Guest)
     const movingHit = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, false);
     if (movingHit?.kind === 'tech') {
@@ -885,6 +912,13 @@ export class GameScene extends Phaser.Scene {
     this.pendingDownEntity = null;
     const worldPt = this.screenToWorld(screenX, screenY);
     if (this.isPlacementActive) {
+      if (this.placementPreview?.mode === 'move_machine' && this.placementPreview.sourceMachineId) {
+        const hitCab = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+        if (hitCab && hitCab.id === this.placementPreview.sourceMachineId) {
+          this.onTileClick?.({ x: hitCab.pos.x, y: hitCab.pos.y });
+          return;
+        }
+      }
       const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
       const { width, height } = this.simState.grid;
       if (gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height) this.onTileClick?.(gridPos);
@@ -995,6 +1029,7 @@ export class GameScene extends Phaser.Scene {
       selectedMachineId: this.selectedMachineId,
       selectedEntity: this.selectedEntity,
       hoveredTile: this.hoveredTile,
+      placementPreview: this.placementPreview,
       focusedTechId: this.focusedTechId,
       elapsedMs: this.flashElapsedMs,
     });

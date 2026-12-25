@@ -54,6 +54,18 @@ describe('Task 30: orientations, varieties, themes, par/hold & hand-pay jackpots
     expect(rotateCabinet(state, 'cab-1')).toBe('E');
   });
 
+  it('allows moving a cabinet to its current spot to rotate and queue re-install', () => {
+    const state = createDefaultWorld();
+    const cab1 = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(moveMachine(state, 'cab-1', cab1.pos.x, cab1.pos.y, 'E')).toBe(true);
+    const updated = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(updated.pos).toEqual(cab1.pos);
+    expect(updated.facing).toBe('E');
+    expect(updated.pendingInstall).toBe(true);
+    expect(updated.coinTestReason).toBe('MOVE');
+    expect(state.grid.tiles[cab1.pos.y][cab1.pos.x].entityId).toBe('cab-1');
+  });
+
   it('assigns themed names by modelId while keeping short bank IDs for logs', () => {
     const state = createDefaultWorld();
     state.cash = 10_000;

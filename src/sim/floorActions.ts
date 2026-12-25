@@ -52,8 +52,11 @@ export function moveMachine(
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return false;
   const machine = state.machines[idx];
-  if (machine.pos.x === targetX && machine.pos.y === targetY) return false;
-  if (machine.pendingRemoval || machine.pendingInstall || !isFloorTileFree(state, targetX, targetY)) {
+  const isSameSpot = machine.pos.x === targetX && machine.pos.y === targetY;
+  if (machine.pendingRemoval || machine.pendingInstall) {
+    return false;
+  }
+  if (!isSameSpot && !isFloorTileFree(state, targetX, targetY)) {
     return false;
   }
 

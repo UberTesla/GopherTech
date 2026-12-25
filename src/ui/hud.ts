@@ -123,7 +123,7 @@ export interface HudController {
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
-  setPlacementMode: (mode: PlacementMode, message?: string) => void;
+  setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
   setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
   destroy: () => void;
@@ -134,7 +134,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.3';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -578,8 +578,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, diagnosticModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
-  function setPlacementMode(mode: PlacementMode, message?: string): void {
+  function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
     currentPlacementMode = mode;
+    if (facing !== undefined) currentPlacementFacing = facing;
     pennyBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'penny'));
     cabinetBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'video'));
     highLimitBtn.setAttribute('aria-pressed', String(mode === 'cabinet' && currentPlacementModel === 'high_limit'));

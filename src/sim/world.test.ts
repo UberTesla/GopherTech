@@ -146,9 +146,9 @@ describe('world loop, economy, and actions', () => {
     const state = createDefaultWorld();
     const rng = createSeededRng(12);
 
-    // Move starter cabinet cab-1 from (4,5) to (0,0) -> queued for install
+    // Move starter cabinet cab-1 from (4,5) to (0,0) facing S -> queued for install
     expect(moveMachine(state, 'cab-1', 5, 5)).toBe(false); // occupied by cab-2
-    expect(moveMachine(state, 'cab-1', 0, 0)).toBe(true);
+    expect(moveMachine(state, 'cab-1', 0, 0, 'S')).toBe(true);
     expect(state.grid.tiles[5][4].type).toBe('floor');
     expect(state.grid.tiles[0][0].type).toBe('cabinet');
     expect(state.grid.tiles[0][0].entityId).toBe('cab-1');
@@ -188,9 +188,9 @@ describe('world loop, economy, and actions', () => {
     expect(getStatsSnapshot(state).storedMachines).toBe(1);
     expect(state.machines.find((m) => m.id === 'cab-1')).toBeUndefined();
 
-    // Redeploy cab-1 for free at (2,0) -> queued for install, tech commissions it
+    // Redeploy cab-1 for free at (2,0) facing S -> queued for install, tech commissions it
     const cashBeforeDeploy = state.cash;
-    expect(deployStoredMachine(state, 'cab-1', 2, 0)).toBe(true);
+    expect(deployStoredMachine(state, 'cab-1', 2, 0, 'S')).toBe(true);
     expect(state.cash).toBe(cashBeforeDeploy);
     expect(getStatsSnapshot(state).storedMachines).toBe(0);
     expect(state.grid.tiles[0][2].type).toBe('cabinet');

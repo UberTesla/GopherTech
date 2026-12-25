@@ -110,11 +110,35 @@ let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
 
+function syncPlacementPreview(): void {
+  if (placementMode === null) {
+    gameScene.setPlacementPreview(null);
+    return;
+  }
+  const movingMachine =
+    placementMode === 'move_machine' && movingMachineId !== null
+      ? gameScene.getSimState().machines.find((m) => m.id === movingMachineId)
+      : undefined;
+  gameScene.setPlacementPreview({
+    mode: placementMode,
+    facing: placementFacing,
+    modelId: placementModelId,
+    ...(placementMode === 'move_machine' && movingMachineId !== null
+      ? { sourceMachineId: movingMachineId }
+      : {}),
+    ...(movingMachine
+      ? { anchorPos: { x: movingMachine.pos.x, y: movingMachine.pos.y } }
+      : placementMode === 'move_cage' && movingCagePos !== null
+        ? { anchorPos: { x: movingCagePos.x, y: movingCagePos.y } }
+        : {}),
+  });
+}
+
 function clearActivePlacement(): void {
   placementMode = null;
   movingMachineId = null;
   movingCagePos = null;
-  gameScene.setPlacementActive(false);
+  gameScene.setPlacementPreview(null);
   hud.setPlacementMode(null);
 }
 
@@ -135,13 +159,15 @@ export const hud = initHud({
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
     if (mode !== 'move_cage') movingCagePos = null;
-    gameScene.setPlacementActive(mode !== null);
+    syncPlacementPreview();
   },
   onPlacementModelChange: (modelId) => {
     placementModelId = modelId;
+    syncPlacementPreview();
   },
   onPlacementFacingChange: (facing) => {
     placementFacing = facing;
+    syncPlacementPreview();
   },
   onRotateCabinet: (machineId) => {
     const next = rotateCabinet(gameScene.getSimState(), machineId);
@@ -282,10 +308,19 @@ export const hud = initHud({
     return ok;
   },
   onMoveMachine: (machineId) => {
+    const machine = gameScene.getSimState().machines.find((m) => m.id === machineId);
+    if (machine) {
+      placementFacing = machine.facing ?? 'S';
+      placementModelId = machine.modelId ?? 'video';
+    }
     movingMachineId = machineId;
     placementMode = 'move_machine';
-    gameScene.setPlacementActive(true);
-    hud.setPlacementMode('move_machine', `Tap an empty floor tile to move ${machineId.toUpperCase()}`);
+    syncPlacementPreview();
+    hud.setPlacementMode(
+      'move_machine',
+      `Click a tile or current spot to place ${machineId.toUpperCase()} (R to rotate, Facing ${placementFacing})`,
+      placementFacing,
+    );
   },
   onStoreMachine: (machineId) => {
     const stored = storeMachine(gameScene.getSimState(), machineId);
@@ -302,7 +337,7 @@ export const hud = initHud({
     }
     movingCagePos = source;
     placementMode = 'move_cage';
-    gameScene.setPlacementActive(true);
+    syncPlacementPreview();
     hud.setPlacementMode('move_cage', `Tap an empty floor tile to move Parts Cage (${source.x}, ${source.y})`);
   },
   onStoreCage: (pos) => {
@@ -632,10 +667,16 @@ gameScene.setTileClickHandler((pos) => {
 
   if (placementMode === 'move_machine' && movingMachineId !== null) {
     const id = movingMachineId;
+    const prev = state.machines.find((m) => m.id === id);
+    const sameSpot = prev !== undefined && prev.pos.x === pos.x && prev.pos.y === pos.y;
     if (moveMachine(state, id, pos.x, pos.y, placementFacing)) {
       clearActivePlacement();
       gameScene.notifyHud();
-      hud.announce(`Queued move & install for ${id.toUpperCase()}`);
+      hud.announce(
+        sameSpot
+          ? `Queued rotation & re-install for ${id.toUpperCase()} (Facing ${placementFacing})`
+          : `Queued move & install for ${id.toUpperCase()} (Facing ${placementFacing})`,
+      );
     } else {
       hud.announce('Cannot move there (occupied or blocked)');
     }

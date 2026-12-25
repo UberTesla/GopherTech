@@ -1,13 +1,15 @@
 import type Phaser from 'phaser';
+import { getCabinetFrontTile } from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getRebootTime } from '../sim/faults';
 import { getStaffInitials } from '../sim/meal';
+import { isInBounds, isWalkableTile } from '../sim/pathfinding';
 import { PARTS_TUNING } from '../sim/parts';
 import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
-import { RENDER_CONFIG, diamondPath, drawCabinet, drawFloorTile, drawPartsCage } from './isoDraw';
-import type { ViewMode } from './isoDraw';
+import { RENDER_CONFIG, diamondPath, drawCabinet, drawFloorTile, drawPartsCage, drawPlacementPreview } from './isoDraw';
+import type { PlacementPreview, ViewMode } from './isoDraw';
 import { drawComplianceInspector, drawPatronBody, drawTechBody } from './isoEntities';
 import { drawWorldTimerRing } from './timerRingDraw';
 
@@ -32,6 +34,7 @@ export interface WorldRenderOptions {
   readonly selectedMachineId: string | null;
   readonly selectedEntity?: SelectedEntityRef | null;
   readonly hoveredTile?: GridPos | null;
+  readonly placementPreview?: PlacementPreview | null;
   readonly focusedTechId: string | null;
   readonly elapsedMs: number;
 }
@@ -72,7 +75,7 @@ export class WorldRenderer {
   }
 
   public render(state: SimState, opts: WorldRenderOptions): void {
-    const { layout, viewMode, selectedMachineId, selectedEntity, hoveredTile, focusedTechId, elapsedMs } = opts;
+    const { layout, viewMode, selectedMachineId, selectedEntity, hoveredTile, placementPreview, focusedTechId, elapsedMs } = opts;
     const { halfW, halfH, scale } = layout;
 
     const gGrid = this.gridGraphics;
@@ -338,6 +341,41 @@ export class WorldRenderer {
     if (!sawInspector && this.inspectorLabel) {
       this.inspectorLabel.destroy();
       this.inspectorLabel = undefined;
+    }
+
+    if (placementPreview) {
+      const previewPos = hoveredTile ?? placementPreview.anchorPos ?? null;
+      if (previewPos && isInBounds(state.grid, previewPos)) {
+        const tile = state.grid.tiles[previewPos.y][previewPos.x];
+        const isMoveSelf =
+          placementPreview.mode === 'move_machine' &&
+          placementPreview.sourceMachineId !== undefined &&
+          tile.entityId === placementPreview.sourceMachineId;
+        const isMoveCageSelf =
+          placementPreview.mode === 'move_cage' &&
+          placementPreview.anchorPos !== undefined &&
+          previewPos.x === placementPreview.anchorPos.x &&
+          previewPos.y === placementPreview.anchorPos.y;
+        const techOrPatronHere =
+          (placementPreview.mode === 'cabinet' ||
+            placementPreview.mode === 'deploy_stored' ||
+            placementPreview.mode === 'move_machine' ||
+            placementPreview.mode === 'parts_cage' ||
+            placementPreview.mode === 'move_cage' ||
+            placementPreview.mode === 'place_stored_cage') &&
+          (state.techs.some((t) => Math.round(t.pos.x) === previewPos.x && Math.round(t.pos.y) === previewPos.y) ||
+            (placementPreview.mode !== 'parts_cage' &&
+              placementPreview.mode !== 'move_cage' &&
+              placementPreview.mode !== 'place_stored_cage' &&
+              state.patrons.some((p) => Math.round(p.x) === previewPos.x && Math.round(p.y) === previewPos.y)));
+        const validTile =
+          isMoveSelf ||
+          isMoveCageSelf ||
+          (tile.type === 'floor' && tile.entityId === null && !techOrPatronHere);
+        const front = getCabinetFrontTile(previewPos, placementPreview.facing);
+        const frontClear = isInBounds(state.grid, front) && isWalkableTile(state.grid, front);
+        drawPlacementPreview(g, previewPos, placementPreview, validTile, frontClear, layout);
+      }
     }
   }
 

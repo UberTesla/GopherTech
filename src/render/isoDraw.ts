@@ -1,8 +1,16 @@
 import type Phaser from 'phaser';
-import type { Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
+import type { CabinetFacing, CabinetModelId, GridPos, Machine, MachineState, PatronState, SimEventKind, StaffRole, TechState, TileType } from '../sim/types';
 import { getCabinetFrontTile, getCabinetModel } from '../sim/cabinets';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
+
+export interface PlacementPreview {
+  readonly mode: 'cabinet' | 'deploy_stored' | 'move_machine' | 'parts_cage' | 'move_cage' | 'place_stored_cage';
+  readonly facing: CabinetFacing;
+  readonly modelId: CabinetModelId;
+  readonly sourceMachineId?: string;
+  readonly anchorPos?: GridPos;
+}
 
 export type ViewMode = 'solid' | 'xray' | 'outline';
 
@@ -436,4 +444,114 @@ export function drawCabinet(
     badgeText = 'COIN TEST';
   }
   return { sx, badgeY, badgeText };
+}
+
+export function drawPlacementPreview(
+  g: Phaser.GameObjects.Graphics,
+  pos: GridPos,
+  preview: PlacementPreview,
+  validTile: boolean,
+  frontClear: boolean,
+  layout: IsoLayout,
+): void {
+  const { scale, halfW: hw, halfH: hh, verticalScale, projection } = layout;
+  const isTopDown = projection === 'topdown';
+  const { sx, sy } = gridToIso(pos.x, pos.y, layout);
+  const isCabinetMode =
+    preview.mode === 'cabinet' || preview.mode === 'deploy_stored' || preview.mode === 'move_machine';
+
+  if (!isCabinetMode) {
+    const cageColor = validTile ? 0xf59e0b : 0xef4444;
+    const h = TILE_W * scale * RENDER_CONFIG.partsCageHeightRatio * verticalScale;
+    const k = RENDER_CONFIG.partsCageInset;
+    g.fillStyle(cageColor, 0.22);
+    g.lineStyle(2, cageColor, 0.92);
+    tilePath(g, sx, sy, hw * 0.95, hh * 0.95, isTopDown);
+    g.fillPath();
+    g.strokePath();
+    if (isTopDown) {
+      g.fillStyle(cageColor, 0.35);
+      tilePath(g, sx, sy, hw * k, hh * k, true);
+      g.fillPath();
+      g.strokePath();
+    } else {
+      drawIsoBox(g, sx, sy, hw * k, hh * k, h, cageColor, 0.36, 0.92, cageColor);
+    }
+    return;
+  }
+
+  const frontTile = getCabinetFrontTile(pos, preview.facing);
+  const frontPt = gridToIso(frontTile.x, frontTile.y, layout);
+  const fdx = frontPt.sx - sx;
+  const fdy = frontPt.sy - sy;
+  const fLen = Math.max(1e-4, Math.hypot(fdx, fdy));
+  const fux = fdx / fLen;
+  const fuy = fdy / fLen;
+  const baseColor = validTile ? 0x38bdf8 : 0xef4444;
+  const frontColor = frontClear ? 0x22c55e : 0xef4444;
+  const h = TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * verticalScale;
+  const k = RENDER_CONFIG.cabinetInset;
+
+  // Front interaction tile indicator (green if clear, red if blocked/OOB)
+  g.fillStyle(frontColor, frontClear ? 0.22 : 0.32);
+  g.lineStyle(2, frontColor, 0.95);
+  tilePath(g, frontPt.sx, frontPt.sy, hw * 0.9, hh * 0.9, isTopDown);
+  g.fillPath();
+  g.strokePath();
+
+  // Ghost footprint
+  g.fillStyle(baseColor, 0.2);
+  g.lineStyle(2, baseColor, 0.95);
+  tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown);
+  g.fillPath();
+  g.strokePath();
+
+  if (isTopDown) {
+    const bw = hw * k;
+    const bh = hh * k * 0.88;
+    g.fillStyle(baseColor, 0.36);
+    g.lineStyle(1.8, baseColor, 0.95);
+    tilePath(g, sx, sy, bw, bh, true);
+    g.fillPath();
+    g.strokePath();
+    const scrX = sx + fux * bw * 0.42;
+    const scrY = sy + fuy * bh * 0.42;
+    const isHoriz = Math.abs(fux) > Math.abs(fuy);
+    g.fillStyle(frontColor, 0.85);
+    tilePath(g, scrX, scrY, isHoriz ? bw * 0.26 : bw * 0.72, isHoriz ? bh * 0.72 : bh * 0.26, true);
+    g.fillPath();
+  } else {
+    drawIsoBox(g, sx, sy, hw * k, hh * k, h, baseColor, 0.34, 0.92, baseColor);
+    if (fdy >= 0) {
+      const faceSign = fdx >= 0 ? 1 : -1;
+      g.fillStyle(frontColor, 0.75);
+      g.beginPath();
+      g.moveTo(sx + faceSign * hw * k * 0.16, sy + hh * k * 0.84 - h * 0.72);
+      g.lineTo(sx + faceSign * hw * k * 0.84, sy + hh * k * 0.16 - h * 0.72);
+      g.lineTo(sx + faceSign * hw * k * 0.84, sy + hh * k * 0.16 - h * 0.34);
+      g.lineTo(sx + faceSign * hw * k * 0.16, sy + hh * k * 0.84 - h * 0.34);
+      g.closePath();
+      g.fillPath();
+    }
+  }
+
+  // Prominent directional arrow from cabinet center into its front tile
+  const arrowStartX = sx + fux * hw * 0.18;
+  const arrowStartY = sy + fuy * hh * 0.18;
+  const arrowTipX = frontPt.sx - fux * hw * 0.12;
+  const arrowTipY = frontPt.sy - fuy * hh * 0.12;
+  const px = -fuy * 6 * scale;
+  const py = fux * 6 * scale;
+  g.lineStyle(Math.max(2.4, 3.2 * scale), frontColor, 0.98);
+  g.beginPath();
+  g.moveTo(arrowStartX, arrowStartY);
+  g.lineTo(arrowTipX, arrowTipY);
+  g.strokePath();
+  g.fillStyle(frontColor, 0.98);
+  g.beginPath();
+  g.moveTo(arrowTipX + fux * 4 * scale, arrowTipY + fuy * 4 * scale);
+  g.lineTo(arrowTipX - fux * 6 * scale + px, arrowTipY - fuy * 6 * scale + py);
+  g.lineTo(arrowTipX - fux * 6 * scale - px, arrowTipY - fuy * 6 * scale - py);
+  g.closePath();
+  g.fillPath();
 }
