@@ -127,6 +127,7 @@ export {
   applyJackpotHappinessAura,
   canIssueComp,
   clampHappiness,
+  commandStaffContextually,
   enrollGuestOnHandPay,
   ensurePatronTask31Fields,
   generateGuestName,
@@ -142,7 +143,7 @@ export {
   offerPlayersClub,
   pickWalkInTier,
 } from './guests';
-export type { CompDef, PatronTierDef } from './guests';
+export type { CompDef, PatronTierDef, StaffContextAction, StaffContextResult } from './guests';
 export {
   DEBUG_CONFIG,
   debugAdjustCash,

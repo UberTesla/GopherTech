@@ -5,6 +5,7 @@ import {
   COMP_CONFIG,
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
+  commandStaffContextually,
   completeHandPay,
   createDefaultWorld,
   debugPlayersClubAction,
@@ -169,5 +170,54 @@ describe('Task 31: guest tiers, happiness, comps, Players Club, kick & move staf
 
     expect(debugTriggerHardTilt(state, state.machines[cabIdx].id)).toBe(state.machines[cabIdx].id);
     expect(state.machines[cabIdx].patronId).toBeNull();
+  });
+
+  it('dispatches contextual staff commands for floor, break room, tilt, coin test, jackpot, and healthy cabinet', () => {
+    const state = createDefaultWorld();
+    const attendant = state.techs.find((t) => t.role === 'attendant')!;
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+
+    // Healthy cabinet -> not_applicable (lets click inspect cabinet normally)
+    const cab1 = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(commandStaffContextually(state, lead.id, cab1.pos)).toEqual({
+      ok: false,
+      reason: 'not_applicable',
+    });
+
+    // Walkable floor tile -> move
+    const moveRes = commandStaffContextually(state, lead.id, { x: 10, y: 10 });
+    expect(moveRes.ok && moveRes.action).toBe('move');
+    expect(lead.override?.kind).toBe('MOVE_TO_TILE');
+
+    // Break room tile -> send on break
+    const restRes = commandStaffContextually(state, lead.id, { x: 2, y: 2 });
+    expect(restRes.ok && restRes.action).toBe('rest');
+    expect(lead.state).toBe('RESTING');
+
+    // Tilted cabinet -> assign tech
+    const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
+    state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'BUTTON_STUCK');
+    const assignRes = commandStaffContextually(state, lead.id, state.machines[cab2Idx].pos);
+    expect(assignRes.ok && assignRes.action).toBe('assign_machine');
+
+    // Coin test cabinet -> dispatch tech
+    const cab3Idx = state.machines.findIndex((m) => m.id === 'cab-3');
+    state.machines[cab3Idx] = {
+      ...state.machines[cab3Idx],
+      needsCoinTest: true,
+      coinTestQueued: false,
+      coinTestReason: 'SECURE_SETTING',
+    };
+    const ctRes = commandStaffContextually(state, lead.id, state.machines[cab3Idx].pos);
+    expect(ctRes.ok && ctRes.action).toBe('coin_test');
+    expect(state.machines[cab3Idx].coinTestQueued).toBe(true);
+
+    // Jackpot lockup -> dispatch attendant for hand-pay
+    state.cash = 5000;
+    expect(triggerJackpotLockup(state, 'cab-4', 1200)).toBe(true);
+    const cab4 = state.machines.find((m) => m.id === 'cab-4')!;
+    const jpRes = commandStaffContextually(state, attendant.id, cab4.pos);
+    expect(jpRes.ok && jpRes.action).toBe('hand_pay');
+    expect(attendant.floorJob?.kind).toBe('hand_pay');
   });
 });

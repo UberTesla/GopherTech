@@ -12,6 +12,7 @@ import {
   getPatronHappiness,
   getPatronTier,
 } from '../sim/guests';
+import type { StaffContextResult } from '../sim/guests';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
@@ -133,6 +134,7 @@ export type StatsUpdateHandler = (
   analytics: MachineAnalyticsSnapshot,
 ) => void;
 export type TileClickHandler = (pos: GridPos) => void;
+export type StaffContextCommandHandler = (techId: string, pos: GridPos) => StaffContextResult;
 export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
 export type HoverChangeHandler = (hover: CanvasHoverSnapshot | null) => void;
 
@@ -225,6 +227,7 @@ export class GameScene extends Phaser.Scene {
   private simState: SimState;
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
+  private onStaffContextCommand?: StaffContextCommandHandler;
   private onSelectMachine?: SelectMachineHandler;
   private onSelectEntity?: SelectEntityHandler;
   private onHoverChange?: HoverChangeHandler;
@@ -273,6 +276,7 @@ export class GameScene extends Phaser.Scene {
     return this.selectedEntity?.kind === 'patron' ? this.selectedEntity.id : null;
   }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
+  public setStaffContextCommandHandler(handler?: StaffContextCommandHandler): void { this.onStaffContextCommand = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
   public manualSave(): boolean {
@@ -515,9 +519,17 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput = new IsoCameraInput(this, {
       onTapStart: (sx, sy, isTouch) => this.handleTapStart(sx, sy, isTouch),
       onTap: (sx, sy, isTouch) => this.handleTap(sx, sy, isTouch),
-      onRightClick: () => {
+      onRightClick: (sx, sy) => {
         if (this.isPlacementActive) {
           this.onTileClick?.({ x: -1, y: -1 });
+          return;
+        }
+        if (this.selectedEntity?.kind === 'tech' && this.onStaffContextCommand) {
+          const targetPos = this.resolveContextPos(sx, sy);
+          if (targetPos) {
+            this.onStaffContextCommand(this.selectedEntity.id, targetPos);
+            this.renderFrame();
+          }
         }
       },
       onEscape: () => {
@@ -700,6 +712,65 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // Contextual hint when a staff member is selected
+    const selTechId = !this.isPlacementActive && this.selectedEntity?.kind === 'tech'
+      ? this.selectedEntity.id
+      : null;
+    const selectedTech = selTechId !== null
+      ? this.simState.techs.find((t) => t.id === selTechId && !t.suspended)
+      : undefined;
+    if (selectedTech && validTile) {
+      const tile = this.simState.grid.tiles[validTile.y]?.[validTile.x];
+      const cabAtHover = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+      if (cabAtHover) {
+        const isActionable =
+          (cabAtHover.state === 'JACKPOT_LOCKUP' && !cabAtHover.needsPayout && selectedTech.role !== 'bench_tech') ||
+          (Boolean(cabAtHover.needsCoinTest) && selectedTech.role !== 'attendant') ||
+          ((cabAtHover.activeFaultId !== null || cabAtHover.state === 'PARTS_DONOR') && cabAtHover.state !== 'REBOOTING');
+        if (isActionable) {
+          this.hoveredTile = { x: cabAtHover.pos.x, y: cabAtHover.pos.y };
+          this.setCanvasCursor(true);
+          this.onHoverChange?.({
+            title: `Click: Assign ${selectedTech.name} → ${getCabinetDisplayName(cabAtHover)}`,
+            detail: `${cabAtHover.id.toUpperCase()} · ${cabAtHover.state.replaceAll('_', ' ')}`,
+            clientX,
+            clientY,
+          });
+          return;
+        }
+      } else if (tile?.type === 'break_room') {
+        this.hoveredTile = validTile;
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: `Click: Send ${selectedTech.name} on break`,
+          detail: 'Break room',
+          clientX,
+          clientY,
+        });
+        return;
+      } else if (tile?.type === 'parts_cage' && selectedTech.role === 'bench_tech') {
+        this.hoveredTile = validTile;
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: `Click: Send ${selectedTech.name} to Parts Cage`,
+          detail: 'Core Bin refurbishment',
+          clientX,
+          clientY,
+        });
+        return;
+      } else if (tile?.type === 'floor' || tile?.type === 'entrance') {
+        this.hoveredTile = validTile;
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: `Click: Move ${selectedTech.name} here`,
+          detail: `Tile (${validTile.x}, ${validTile.y})`,
+          clientX,
+          clientY,
+        });
+        return;
+      }
+    }
+
     // 4. Cabinet (respects symptom-first tilt masking)
     const cab = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
     if (cab) {
@@ -794,6 +865,17 @@ export class GameScene extends Phaser.Scene {
     return false;
   }
 
+  private resolveContextPos(screenX: number, screenY: number): GridPos | null {
+    const worldPt = this.screenToWorld(screenX, screenY);
+    const hitCabinet = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+    if (hitCabinet) return hitCabinet.pos;
+    const hitCage = this.pickPartsCageAtWorld(worldPt.x, worldPt.y);
+    if (hitCage) return hitCage;
+    const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
+    const { width, height } = this.simState.grid;
+    return gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height ? gridPos : null;
+  }
+
   private handleTap(screenX: number, screenY: number, isTouch = false): void {
     const downCandidate = this.pendingDownEntity;
     this.pendingDownEntity = null;
@@ -817,9 +899,24 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 4. Parts Cages & Slot Cabinets (prefer closer depth when overlapping)
+    // 4. Contextual command when a staff member is already selected
     const hitCage = this.pickPartsCageAtWorld(worldPt.x, worldPt.y);
     const hitCabinet = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
+    if (this.selectedEntity?.kind === 'tech' && this.onStaffContextCommand) {
+      const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
+      const { width, height } = this.simState.grid;
+      const inBounds = gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height;
+      const targetPos = hitCabinet ? hitCabinet.pos : hitCage ? hitCage : inBounds ? gridPos : null;
+      if (targetPos) {
+        const res = this.onStaffContextCommand(this.selectedEntity.id, targetPos);
+        if (res.ok || res.reason === 'failed') {
+          this.renderFrame();
+          return;
+        }
+      }
+    }
+
+    // 5. Parts Cages & Slot Cabinets (prefer closer depth when overlapping)
     if (hitCage && hitCabinet) {
       const cageDepth = getIsoDepth(hitCage.x, hitCage.y, this.layout).depth;
       const cabDepth = getIsoDepth(hitCabinet.pos.x, hitCabinet.pos.y, this.layout).depth;

@@ -10,6 +10,7 @@ import {
   cancelTechOverride,
   clearDisciplineStep,
   clearMachineOos,
+  commandStaffContextually,
   completeDiagnosticRepair,
   completeManualDiagnosis,
   countPartsCages,
@@ -42,7 +43,6 @@ import {
   kickGuestFromMachine,
   moveMachine,
   movePartsCage,
-  moveStaffToTile,
   moveTechTaskPriority,
   offerPlayersClub,
   orderPart,
@@ -99,13 +99,11 @@ let placementModelId: CabinetModelId = 'video';
 let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
-let movingStaffId: string | null = null;
 
 function clearActivePlacement(): void {
   placementMode = null;
   movingMachineId = null;
   movingCagePos = null;
-  movingStaffId = null;
   gameScene.setPlacementActive(false);
   hud.setPlacementMode(null);
 }
@@ -127,7 +125,6 @@ export const hud = initHud({
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
     if (mode !== 'move_cage') movingCagePos = null;
-    if (mode !== 'move_staff') movingStaffId = null;
     gameScene.setPlacementActive(mode !== null);
   },
   onPlacementModelChange: (modelId) => {
@@ -289,12 +286,6 @@ export const hud = initHud({
     const ok = storePartsCage(state, source.x, source.y);
     if (ok) gameScene.notifyHud();
     return ok;
-  },
-  onMoveStaff: (techId) => {
-    movingStaffId = techId;
-    placementMode = 'move_staff';
-    gameScene.setPlacementActive(true);
-    hud.setPlacementMode('move_staff', 'Tap any walkable floor tile to stage staff');
   },
   onOfferPlayersClub: (patronId) => {
     const res = offerPlayersClub(gameScene.getSimState(), patronId);
@@ -538,6 +529,17 @@ gameScene.setHoverHandler((hover) => {
   hud.setCanvasHover(hover);
 });
 
+gameScene.setStaffContextCommandHandler((techId, pos) => {
+  const res = commandStaffContextually(gameScene.getSimState(), techId, pos);
+  if (res.ok) {
+    gameScene.notifyHud();
+    hud.announce(res.message);
+  } else if (res.message) {
+    hud.announce(res.message);
+  }
+  return res;
+});
+
 gameScene.setTileClickHandler((pos) => {
   if (pos.x < 0 || pos.y < 0) {
     clearActivePlacement();
@@ -545,18 +547,6 @@ gameScene.setTileClickHandler((pos) => {
   }
   const state = gameScene.getSimState();
   if (placementMode === null) return;
-
-  if (placementMode === 'move_staff' && movingStaffId !== null) {
-    const id = movingStaffId;
-    if (moveStaffToTile(state, id, pos.x, pos.y)) {
-      clearActivePlacement();
-      gameScene.notifyHud();
-      hud.announce(`Staging staff at (${pos.x}, ${pos.y})`);
-    } else {
-      hud.announce('Cannot move staff there (blocked tile)');
-    }
-    return;
-  }
 
   if (placementMode === 'move_cage' && movingCagePos !== null) {
     const from = movingCagePos;

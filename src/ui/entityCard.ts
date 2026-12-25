@@ -19,7 +19,6 @@ export interface EntityCardCallbacks {
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onLocateTech?: (techId: string) => void;
-  onMoveStaff?: (techId: string) => void;
   onOfferPlayersClub?: (patronId: string) => void;
   onIssueComp?: (patronId: string, kind: CompKind) => void;
   onKickGuest?: (machineId: string) => void;
@@ -110,11 +109,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
   const techLocateBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Locate');
   techLocateBtn.dataset.tooltip = 'Pan camera to this staff member on the floor';
-  const techMoveBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Here');
-  techMoveBtn.dataset.tooltip = 'Click any walkable floor tile to stage this staff member';
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
-  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techMoveBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
   techPromoteBtn.hidden = true;
   techPromoteBenchBtn.hidden = true;
   techPairBtn.hidden = true;
@@ -153,9 +150,6 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techLocateBtn.addEventListener('click', () => {
     if (currentTechId) callbacks.onLocateTech?.(currentTechId);
   });
-  techMoveBtn.addEventListener('click', () => {
-    if (currentTechId) callbacks.onMoveStaff?.(currentTechId);
-  });
   techRosterBtn.addEventListener('click', () => callbacks.onOpenStaffRoster());
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
@@ -165,8 +159,13 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     onToggle: (cat) => { if (currentTechId) callbacks.onToggleTaskPriority?.(currentTechId, cat); },
   });
 
-  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techMoveBtn, techRosterBtn);
-  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions);
+  const techContextHint = createEl(
+    'p',
+    'hud-entity-line',
+    'Click floor to move · break room to rest · tilted cab to assign',
+  );
+  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
+  techPane.append(techTaskEl, techContextHint, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');

@@ -30,7 +30,6 @@ export type PlacementMode =
   | 'move_machine'
   | 'move_cage'
   | 'place_stored_cage'
-  | 'move_staff'
   | null;
 
 export interface HudCallbacks {
@@ -70,7 +69,6 @@ export interface HudCallbacks {
   onStoreMachine?: (machineId: string) => boolean;
   onMoveCage?: (pos?: GridPos) => void;
   onStoreCage?: (pos?: GridPos) => boolean;
-  onMoveStaff?: (techId: string) => void;
   onOfferPlayersClub?: (patronId: string) => { joined: boolean; reason?: string; playerName?: string };
   onIssueComp?: (patronId: string, kind: CompKind) => boolean;
   onKickGuest?: (machineId: string) => boolean;
@@ -127,7 +125,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -497,7 +495,6 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
     onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
     onLocateTech: (id) => callbacks.onFocusTech?.(id),
-    onMoveStaff: (id) => callbacks.onMoveStaff?.(id),
     onOfferPlayersClub: (id) => {
       const res = callbacks.onOfferPlayersClub?.(id);
       if (res) announce(res.joined ? `Players Club enrolled: ${res.playerName ?? 'Member'}!` : (res.reason ?? 'Guest declined'));
@@ -547,7 +544,6 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
     else if (mode === 'move_machine') announce(`Tap an empty tile to move cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
-    else if (mode === 'move_staff') announce('Tap any walkable floor tile to stage staff');
     else {
       if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }
       statusEl.hidden = true;

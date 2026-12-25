@@ -1,9 +1,11 @@
 import type { CabinetModelId, CompKind, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
-import { findCabinetInteractionTile } from './cabinets';
-import { releaseTechAssignments } from './overrides';
-import { findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
+import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
+import { runCoinTest } from './hrCompliance';
+import { assignTechToMachine, releaseTechAssignments } from './overrides';
+import { tryStartBenchRefurb } from './parts';
+import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
-import { roundPos } from './techHelpers';
+import { findNearestTilePath, roundPos } from './techHelpers';
 
 export const PATRON_TIER_ORDER: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
 
@@ -415,4 +417,121 @@ export function moveStaffToTile(state: SimState, techId: string, x: number, y: n
   tech.state = 'WALKING_TO_CABINET';
   emitGuestEvent(state, x, y, 'MOVING HERE', 'repair');
   return true;
+}
+
+export type StaffContextAction =
+  | 'move'
+  | 'rest'
+  | 'assign_machine'
+  | 'coin_test'
+  | 'hand_pay'
+  | 'bench_refurb';
+
+export type StaffContextResult =
+  | { readonly ok: true; readonly action: StaffContextAction; readonly message: string }
+  | { readonly ok: false; readonly reason: 'not_applicable' | 'failed'; readonly message?: string };
+
+export function commandStaffContextually(
+  state: SimState,
+  techId: string,
+  pos: GridPos,
+): StaffContextResult {
+  if (!Number.isInteger(pos.x) || !Number.isInteger(pos.y) || !isInBounds(state.grid, pos)) {
+    return { ok: false, reason: 'not_applicable' };
+  }
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech || tech.suspended) {
+    return { ok: false, reason: 'not_applicable' };
+  }
+  const tile = state.grid.tiles[pos.y]?.[pos.x];
+  if (!tile) return { ok: false, reason: 'not_applicable' };
+
+  if (tile.type === 'break_room') {
+    if (tech.state === 'RESTING') {
+      return { ok: false, reason: 'failed', message: `${tech.name} is already resting` };
+    }
+    const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
+    if (path === null) {
+      return { ok: false, reason: 'failed', message: 'Cannot reach break room' };
+    }
+    releaseTechAssignments(state, tech);
+    tech.override = { kind: 'FORCE_REST' };
+    tech.path = path;
+    tech.state = 'RESTING';
+    emitGuestEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
+    return { ok: true, action: 'rest', message: `Sent ${tech.name} to break room` };
+  }
+
+  if (tile.type === 'cabinet' && tile.entityId !== null) {
+    const machine = state.machines.find((m) => m.id === tile.entityId);
+    if (!machine) return { ok: false, reason: 'not_applicable' };
+    const cabLabel = getCabinetDisplayName(machine);
+
+    if (machine.state === 'JACKPOT_LOCKUP' && !machine.needsPayout && tech.role !== 'bench_tech') {
+      const techTile = roundPos(tech.pos);
+      const adj = findCabinetInteractionTile(state.grid, techTile, machine);
+      if (adj === null) {
+        return { ok: false, reason: 'failed', message: `Cannot reach ${cabLabel}` };
+      }
+      const path = findPath(state.grid, techTile, adj);
+      if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) {
+        return { ok: false, reason: 'failed', message: `Cannot reach ${cabLabel}` };
+      }
+      releaseTechAssignments(state, tech);
+      machine.assignedTechId = tech.id;
+      tech.floorJob = { machineId: machine.id, kind: 'hand_pay' };
+      tech.path = path;
+      tech.actionRemainingSec = 0;
+      tech.state = 'WALKING_TO_CABINET';
+      emitGuestEvent(state, machine.pos.x, machine.pos.y, 'HAND-PAY', 'repair');
+      return { ok: true, action: 'hand_pay', message: `Dispatched ${tech.name} for hand-pay on ${cabLabel}` };
+    }
+
+    if (
+      machine.needsCoinTest &&
+      !machine.pendingInstall &&
+      !machine.pendingRemoval &&
+      tech.role !== 'attendant' &&
+      (machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE')
+    ) {
+      if (runCoinTest(state, machine.id, tech.id)) {
+        return { ok: true, action: 'coin_test', message: `Dispatched ${tech.name} for coin test on ${cabLabel}` };
+      }
+      return { ok: false, reason: 'failed', message: `Could not start coin test on ${cabLabel}` };
+    }
+
+    if (
+      (machine.activeFaultId !== null || machine.state === 'PARTS_DONOR') &&
+      machine.state !== 'REBOOTING' &&
+      !machine.pendingInstall &&
+      !machine.pendingRemoval
+    ) {
+      if (assignTechToMachine(state, tech.id, machine.id)) {
+        return { ok: true, action: 'assign_machine', message: `Assigned ${tech.name} to ${cabLabel}` };
+      }
+      return { ok: false, reason: 'failed', message: `${tech.name} cannot be assigned to ${cabLabel}` };
+    }
+
+    return { ok: false, reason: 'not_applicable' };
+  }
+
+  if (tile.type === 'parts_cage' && tech.role === 'bench_tech') {
+    if (tryStartBenchRefurb(tech, state)) {
+      return { ok: true, action: 'bench_refurb', message: `Sent ${tech.name} to refurbish cores` };
+    }
+    const adj = findNearestWalkableAdjacent(state.grid, roundPos(tech.pos), pos);
+    if (adj && moveStaffToTile(state, tech.id, adj.x, adj.y)) {
+      return { ok: true, action: 'bench_refurb', message: `Sent ${tech.name} to Parts Cage` };
+    }
+    return { ok: false, reason: 'failed', message: 'Cannot reach Parts Cage' };
+  }
+
+  if (tile.type === 'floor' || tile.type === 'entrance') {
+    if (moveStaffToTile(state, tech.id, pos.x, pos.y)) {
+      return { ok: true, action: 'move', message: `Moving ${tech.name} to (${pos.x}, ${pos.y})` };
+    }
+    return { ok: false, reason: 'failed', message: 'Cannot reach that tile' };
+  }
+
+  return { ok: false, reason: 'not_applicable' };
 }
