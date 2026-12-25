@@ -12,7 +12,7 @@ export interface ActivityLogViewController {
   update: (entries: readonly ActivityLogEntry[]) => void;
 }
 
-type LogFilter = 'all' | 'staff' | 'guest' | 'cabinet' | 'parts' | 'gaming';
+type LogFilter = 'all' | 'staff' | 'guest' | 'cabinet' | 'parts' | 'gaming' | 'fines';
 
 const FILTER_DEFS: readonly { id: LogFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -21,6 +21,7 @@ const FILTER_DEFS: readonly { id: LogFilter; label: string }[] = [
   { id: 'cabinet', label: 'Cab' },
   { id: 'parts', label: 'Parts' },
   { id: 'gaming', label: 'Gaming' },
+  { id: 'fines', label: 'Fines' },
 ];
 
 const CATEGORY_LABELS: Readonly<Record<ActivityLogCategory, string>> = {
@@ -80,13 +81,20 @@ export function createActivityLogView(options: ActivityLogViewOptions = {}): Act
 
   function render(entries: readonly ActivityLogEntry[], force = false): void {
     lastEntries = entries;
+    const fineCount = entries.filter((e) => e.action.includes('FINE')).length;
+    const finesBtn = filterButtons.get('fines');
+    if (finesBtn) {
+      finesBtn.textContent = fineCount > 0 ? `Fines (${fineCount})` : 'Fines';
+    }
     const filtered = activeFilter === 'all'
       ? entries
-      : entries.filter((e) => e.category === activeFilter);
+      : activeFilter === 'fines'
+        ? entries.filter((e) => e.action.includes('FINE'))
+        : entries.filter((e) => e.category === activeFilter);
     const newest = filtered.length > 0 ? filtered[filtered.length - 1] : null;
     const sig = newest
-      ? `${activeFilter}|${filtered.length}|${newest.timestampSec}|${newest.action}|${newest.detail}`
-      : `${activeFilter}|0`;
+      ? `${activeFilter}|${fineCount}|${filtered.length}|${newest.timestampSec}|${newest.action}|${newest.detail}`
+      : `${activeFilter}|${fineCount}|0`;
     if (!force && sig === lastSignature) return;
     lastSignature = sig;
 

@@ -106,7 +106,7 @@ export function transitionToShift(state: SimState, targetShift?: ShiftName): Shi
     category: 'system',
     tone: 'info',
     action: 'SHIFT',
-    detail: `D${recap.day} ${SHIFT_LABELS[recap.shift]} ended (Act $${recap.actualWin} / Theo $${recap.theoWin}, ${recap.faultsCleared} fixed, Club +${recap.clubSignUps}) → D${nextDay} ${SHIFT_LABELS[nextShift]}`,
+    detail: `D${recap.day} ${SHIFT_LABELS[recap.shift]} ended (Act $${recap.actualWin} / Theo $${recap.theoWin}, ${recap.faultsCleared} fixed, Fines $${recap.gamingFines}, Club +${recap.clubSignUps}) → D${nextDay} ${SHIFT_LABELS[nextShift]}`,
   });
 
   const bw = getPolicyBandwidthSnapshot(state);

@@ -1,5 +1,5 @@
 import type { DisciplineLevel, SimState, SlotTech } from './types';
-import { appendFloorLog, appendTechLog } from './activityLog';
+import { appendFineLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
@@ -318,12 +318,14 @@ export function forceReopenWithoutCoinTest(
   if (techId !== undefined) {
     issueDiscipline(state, techId, 'Skipped mandatory Coin Test');
   }
-  appendFloorLog(state, {
-    category: 'gaming',
-    tone: 'error',
-    action: 'GAMING FINE',
-    detail: `${nextMachine.id.toUpperCase()} reopened without Coin Test (-$${cashFine}${fineMult > 1 ? `, ${fineMult}×` : ''})`,
+  appendFineLog(state, {
+    tier: 'MODERATE',
+    cashFine,
+    repHit: HR_COMPLIANCE_TUNING.coinTestSkipRepPenalty,
+    reason: 'Reopened without Coin Test',
+    multiplier: fineMult,
     machineId: nextMachine.id,
+    ...(techId !== undefined ? { techId } : {}),
   });
   emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'GAMING VIOLATION!', 'error');
   return true;

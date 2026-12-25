@@ -11,7 +11,16 @@ import { scheduleInspector } from './compliance';
 import { issueComp, offerPlayersClub } from './guests';
 import { orderPart } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
-import { createDefaultWorld, hireTech, sendTechToRest } from './world';
+import {
+  applyGamingFine,
+  createDefaultWorld,
+  forceReopenWithoutCoinTest,
+  getStaffInitials,
+  hireTech,
+  runGamingAuditChecks,
+  sendTechToRest,
+  transitionToShift,
+} from './world';
 
 describe('activityLog', () => {
   it('formats timestamps as MM:SS and clamps negatives', () => {
@@ -89,5 +98,65 @@ describe('activityLog', () => {
     expect(triggerJackpotLockup(state, cab.id, 1200)).toBe(true);
     expect(completeHandPay(state, cab.id, hired!)).toBe(true);
     expect(hired!.activityLog?.some((e) => e.action === 'HAND-PAY')).toBe(true);
+  });
+
+  it('logs Gaming fines across floor log, implicated tech log, MEAL audit findings, and shift handoff log', () => {
+    const state = createDefaultWorld();
+    state.cash = 25000;
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+
+    // Direct applyGamingFine with techId
+    const direct = applyGamingFine(state, 'moderate', 'Unsealed CPU access', 'cab-1', lead.id);
+    expect(
+      state.activityLog?.some(
+        (e) =>
+          e.action === 'GAMING FINE' &&
+          e.detail.includes(`-$${direct.cashFine}`) &&
+          e.detail.includes('CAB-1') &&
+          e.detail.includes('Unsealed CPU access'),
+      ),
+    ).toBe(true);
+    expect(lead.activityLog?.some((e) => e.action === 'GAMING FINE')).toBe(true);
+
+    // forceReopenWithoutCoinTest logs to floor & tech
+    state.machines[1].needsCoinTest = true;
+    expect(forceReopenWithoutCoinTest(state, 'cab-2', lead.id)).toBe(true);
+    expect(
+      state.activityLog?.some(
+        (e) => e.action === 'GAMING FINE' && e.detail.includes('Reopened without Coin Test'),
+      ),
+    ).toBe(true);
+    expect(
+      lead.activityLog?.some(
+        (e) => e.action === 'GAMING FINE' && e.detail.includes('Reopened without Coin Test'),
+      ),
+    ).toBe(true);
+
+    // Audit missed MEAL sign-off mirrors fine into signing tech's log without double discipline
+    const discBefore = green.disciplineLevel ?? 0;
+    state.machines[2].mealLog.push({
+      timestampSec: 12,
+      initials: getStaffInitials(green),
+      role: green.role,
+      reason: 'DIAG',
+      missedSignOff: true,
+    });
+    expect(runGamingAuditChecks(state)).toBe(1);
+    expect(green.disciplineLevel ?? 0).toBe(discBefore);
+    expect(
+      green.activityLog?.some(
+        (e) => e.action === 'GAMING FINE' && e.detail.includes('Missing MEAL sign-off'),
+      ),
+    ).toBe(true);
+
+    // Shift transition log includes accumulated fines
+    const recap = transitionToShift(state, 'swing');
+    expect(recap.gamingFines).toBeGreaterThan(0);
+    expect(
+      state.activityLog?.some(
+        (e) => e.action === 'SHIFT' && e.detail.includes(`Fines $${recap.gamingFines}`),
+      ),
+    ).toBe(true);
   });
 });

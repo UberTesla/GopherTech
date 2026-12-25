@@ -21,11 +21,65 @@ export interface FloorLogInput {
   machineId?: string;
 }
 
+export interface FineLogInput {
+  tier?: string;
+  cashFine: number;
+  repHit: number;
+  reason: string;
+  multiplier?: number;
+  machineId?: string;
+  techId?: string;
+}
+
 function pushBounded(list: ActivityLogEntry[], entry: ActivityLogEntry, cap: number): void {
   list.push(entry);
   if (list.length > cap) {
     list.splice(0, list.length - cap);
   }
+}
+
+export function appendFineLog(state: SimState, input: FineLogInput): ActivityLogEntry {
+  const parts: string[] = [];
+  if (input.tier) parts.push(input.tier);
+  parts.push(`-$${input.cashFine}`);
+  if (input.multiplier !== undefined && input.multiplier > 1) {
+    parts.push(`(${input.multiplier}×)`);
+  }
+  parts.push(`· Rep -${input.repHit}`);
+  if (input.machineId) parts.push(`· ${input.machineId.toUpperCase()}`);
+  const detail = `${parts.join(' ')} — ${input.reason}`;
+
+  const floorEntry = appendFloorLog(state, {
+    category: 'gaming',
+    tone: 'error',
+    action: 'GAMING FINE',
+    detail,
+    ...(input.techId !== undefined ? { subjectId: input.techId } : {}),
+    ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
+  });
+
+  if (input.techId !== undefined) {
+    const tech = state.techs.find((t) => t.id === input.techId);
+    if (tech) {
+      if (!Array.isArray(tech.activityLog)) {
+        tech.activityLog = [];
+      }
+      pushBounded(
+        tech.activityLog,
+        {
+          timestampSec: state.elapsedSec,
+          category: 'gaming',
+          tone: 'error',
+          action: 'GAMING FINE',
+          detail,
+          subjectId: tech.id,
+          ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
+        },
+        ACTIVITY_LOG_TUNING.maxEntityEntries,
+      );
+    }
+  }
+  return floorEntry;
 }
 
 export function appendFloorLog(state: SimState, input: FloorLogInput): ActivityLogEntry {

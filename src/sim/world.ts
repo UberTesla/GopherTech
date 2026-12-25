@@ -60,12 +60,13 @@ export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './wor
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export {
   ACTIVITY_LOG_TUNING,
+  appendFineLog,
   appendFloorLog,
   appendPatronLog,
   appendTechLog,
   formatLogTimestamp,
 } from './activityLog';
-export type { FloorLogInput } from './activityLog';
+export type { FineLogInput, FloorLogInput } from './activityLog';
 export { COMPLIANCE_TUNING, canDismissInspectorEarly, dismissInspectorEarly, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
 import {

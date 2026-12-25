@@ -5,7 +5,7 @@ import type {
   SimState,
   SlotTech,
 } from './types';
-import { appendFloorLog, appendTechLog } from './activityLog';
+import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -77,6 +77,7 @@ export function applyGamingFine(
   reason: string,
   machineId?: string,
   techId?: string,
+  options?: { logOnlyTechId?: string },
 ): { tier: GamingFineTier; cashFine: number; repHit: number } {
   const onSite = state.inspector.status === 'ON_SITE';
   const effectiveTier: GamingFineTier =
@@ -126,12 +127,14 @@ export function applyGamingFine(
     issueDiscipline(state, techId, reason);
   }
 
-  appendFloorLog(state, {
-    category: 'gaming',
-    tone: 'error',
-    action: 'GAMING FINE',
-    detail: `${effectiveTier.toUpperCase()} -$${cashFine} (${mult}×) · Rep -${repHit} — ${reason}`,
+  appendFineLog(state, {
+    tier: effectiveTier.toUpperCase(),
+    cashFine,
+    repHit,
+    reason,
+    multiplier: mult,
     ...(machineId ? { machineId } : {}),
+    ...((techId ?? options?.logOnlyTechId) ? { techId: techId ?? options?.logOnlyTechId } : {}),
   });
   emitFloorEvent(state, fx, fy, `FINE -$${cashFine}`, 'error');
   return { tier: effectiveTier, cashFine, repHit };
@@ -147,7 +150,16 @@ export function runGamingAuditChecks(state: SimState): number {
     for (const entry of mealLog) {
       if (entry.missedSignOff && !entry.auditResolved) {
         entry.auditResolved = true;
-        applyGamingFine(state, 'minor', 'Missing MEAL sign-off found during Gaming audit', m.id);
+        const primaryInitials = entry.initials.split('+')[0];
+        const offender = state.techs.find((t) => getStaffInitials(t) === primaryInitials);
+        applyGamingFine(
+          state,
+          'minor',
+          'Missing MEAL sign-off found during Gaming audit',
+          m.id,
+          undefined,
+          offender ? { logOnlyTechId: offender.id } : undefined,
+        );
         violations += 1;
         machineViolations += 1;
       }
