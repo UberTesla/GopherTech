@@ -15,6 +15,7 @@ import { manhattanDistance } from './pathfinding';
 import { isPolicyEffective } from './policyConfig';
 import { getTechTier } from './progression';
 import { getEffectiveShiftState, isTechOnDuty } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import { clampStat } from './techHelpers';
 
 export const COIN_TEST_TUNING = {
@@ -241,6 +242,14 @@ export function resolveCoinTest(
     });
 
     state.machines[idx] = nextMachine;
+    const originNote = machine.coinTestOrigin ? ` (${machine.coinTestOrigin})` : '';
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Coin test passed on ${nextMachine.id.toUpperCase()}${originNote}${canClearToIdle ? ' — returned to service' : ''}`,
+      machineId: nextMachine.id,
+      tags: ['action', 'coin_test', 'meal', 'clean'],
+    });
     appendTechLog(state, tech, 'COIN TEST OK', `${nextMachine.id.toUpperCase()} — ${mealNote}`, 'ok', nextMachine.id);
     emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
     return {
@@ -304,6 +313,14 @@ export function resolveCoinTest(
   });
 
   state.machines[idx] = nextMachine;
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: `Coin test failed (#${nextFailures}) on ${nextMachine.id.toUpperCase()}`,
+    detail: `${reason}${requiresSenior ? ' — Tech II / Lead required for retry' : ''}`,
+    machineId: nextMachine.id,
+    tags: ['action', 'coin_test', 'meal', 'error'],
+  });
   appendTechLog(
     state,
     tech,

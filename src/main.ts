@@ -7,6 +7,7 @@ import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomVal
 import {
   CABINET_TYPE_DEFS,
   CASINO_ROOM_DEFS,
+  addStaffNote,
   assignTechToMachine,
   canDismissInspectorEarly,
   cancelMachineAudit,
@@ -23,6 +24,7 @@ import {
   debugAdvanceShift,
   debugClearFloorEvent,
   debugClearMetricsHistory,
+  debugClearStaffLog,
   debugCompleteMachineAuditNow,
   debugDeliverPartOrders,
   debugDropStaffStamina,
@@ -39,6 +41,7 @@ import {
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSeedMetricsHistory,
+  debugSeedStaffLog,
   debugSetCoinTestOutcome,
   debugSetMachineDenom,
   debugSpawnTieredCrowd,
@@ -62,6 +65,7 @@ import {
   debugSpawnSupportStaff,
   debugSpawnUnpairedTech0,
   debugStaffAction,
+  debugTestStaffLogCap,
   debugTimeWarp,
   debugToggleCoinTest,
   debugToggleFreeRoomEdits,
@@ -130,6 +134,7 @@ import {
   swapPartFromDonor,
   sweepCoinTests,
   toggleMachinePower,
+  toggleStaffLogTag,
   toggleTechTaskPriority,
   unlockRoom,
   unpairTech,
@@ -333,6 +338,16 @@ export const hud = initHud({
   },
   onSetStaffShift: (techId, shift) => {
     if (setStaffShift(gameScene.getSimState(), techId, shift)) {
+      gameScene.notifyHud();
+    }
+  },
+  onToggleStaffLogTag: (staffId, entryId, tag) => {
+    if (toggleStaffLogTag(gameScene.getSimState(), staffId, entryId, tag)) {
+      gameScene.notifyHud();
+    }
+  },
+  onAddStaffNote: (staffId, summary, tags) => {
+    if (addStaffNote(gameScene.getSimState(), staffId, summary, tags)) {
       gameScene.notifyHud();
     }
   },
@@ -975,6 +990,21 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(res ? `[DEBUG] Audit completed (${res.status}): ${res.findings.join(', ')}` : '[DEBUG] No pending machine audit');
     },
+    onSeedStaffLog: () => {
+      const res = debugSeedStaffLog(gameScene.getSimState(), gameScene.getSelectedTechId() ?? undefined);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Seeded ${res.added} log entries for ${res.staffName}` : '[DEBUG] No staff available');
+    },
+    onTestStaffLogCap: () => {
+      const res = debugTestStaffLogCap(gameScene.getSimState(), gameScene.getSelectedTechId() ?? undefined);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Appended 120 entries for ${res.staffName} (capped at ${res.count})` : '[DEBUG] No staff available');
+    },
+    onClearStaffLog: () => {
+      const res = debugClearStaffLog(gameScene.getSimState(), gameScene.getSelectedTechId() ?? undefined);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Cleared staff log for ${res.staffName}` : '[DEBUG] No staff available');
+    },
   },
 });
 
@@ -1026,6 +1056,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
         const tone: 'warn' | 'danger' | 'accent' = isFine || isSeal ? 'danger' : hasMeal ? 'warn' : 'accent';
         return { id: m.id, label: m.id.toUpperCase(), tag, tone };
       }),
+    state,
   );
 });
 

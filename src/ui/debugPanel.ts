@@ -75,6 +75,9 @@ export interface DebugPanelCallbacks {
   onFlagMachineMeal?: (machineId?: string) => void;
   onInjectUnflaggedSeal?: (machineId?: string) => void;
   onCompleteMachineAuditNow?: (machineId?: string) => void;
+  onSeedStaffLog?: () => void;
+  onTestStaffLogCap?: () => void;
+  onClearStaffLog?: () => void;
 }
 
 export interface DebugPanelController {
@@ -524,6 +527,15 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Complete Audit', () => callbacks.onCompleteMachineAuditNow?.(cabSelect.value || undefined), 'ok'),
   );
 
+  // 20. Task 43: Staff Logs
+  const task43Section = makeSection('Task 43: Staff Logs');
+  task43Section.body.classList.add('hud-debug-grid-3');
+  task43Section.body.append(
+    makeDebugBtn('Seed Staff Log', () => callbacks.onSeedStaffLog?.(), 'accent'),
+    makeDebugBtn('Test 100-Cap', () => callbacks.onTestStaffLogCap?.(), 'warn'),
+    makeDebugBtn('Clear Staff Log', () => callbacks.onClearStaffLog?.(), 'danger'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -540,6 +552,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task40Section.root,
     task41Section.root,
     task42Section.root,
+    task43Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

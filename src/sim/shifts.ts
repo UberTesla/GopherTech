@@ -14,6 +14,7 @@ import {
   getNextShift,
   isTechScheduledForShift,
 } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 
 export function isTechBusyWithUrgentWork(tech: SlotTech): boolean {
   return (
@@ -97,13 +98,30 @@ export function transitionToShift(
 
   // Clock on-shift staff in; gracefully clock off-shift staff out when idle
   for (const tech of state.techs) {
+    const wasOff = Boolean(tech.clockedOut);
     if (isTechScheduledForShift(tech, nextShift)) {
       tech.clockedOut = false;
+      if (wasOff) {
+        appendStaffLog(state, {
+          tech,
+          kind: 'action',
+          summary: `Clocked in for D${nextDay} ${SHIFT_LABELS[nextShift]}`,
+          tags: ['action', 'shift', 'shift_system'],
+        });
+      }
     } else if (!isTechBusyWithUrgentWork(tech)) {
       tech.clockedOut = true;
       tech.state = 'IDLE';
       tech.path = [];
       tech.override = undefined;
+      if (!wasOff) {
+        appendStaffLog(state, {
+          tech,
+          kind: 'action',
+          summary: `Clocked out at end of ${SHIFT_LABELS[current.current]}`,
+          tags: ['action', 'shift', 'shift_system'],
+        });
+      }
     }
   }
 

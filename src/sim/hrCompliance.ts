@@ -16,6 +16,7 @@ import {
 import { getStaffFullName, getTechTier } from './progression';
 import { isSupportRole } from './roomConfig';
 import { isTechOnDuty, recordShiftMetric } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
 
@@ -70,7 +71,12 @@ export function unpairTech(state: SimState, techId: string): void {
   }
 }
 
-export function pairTechs(state: SimState, traineeId: string, mentorId: string): boolean {
+export function pairTechs(
+  state: SimState,
+  traineeId: string,
+  mentorId: string,
+  viaPolicy = false,
+): boolean {
   if (traineeId === mentorId) return false;
   const trainee = state.techs.find((t) => t.id === traineeId);
   const mentor = state.techs.find((t) => t.id === mentorId);
@@ -81,8 +87,21 @@ export function pairTechs(state: SimState, traineeId: string, mentorId: string):
   unpairTech(state, mentorId);
   trainee.pairedWithTechId = mentorId;
   mentor.pairedWithTechId = traineeId;
+  const sourceTag = viaPolicy ? 'policy' : 'manual';
   appendTechLog(state, trainee, 'PAIRED', `Shadowing mentor ${mentor.name}`, 'ok');
   appendTechLog(state, mentor, 'PAIRED', `Mentoring trainee ${trainee.name}`, 'ok');
+  appendStaffLog(state, {
+    tech: trainee,
+    kind: 'action',
+    summary: `Paired to shadow ${getStaffFullName(mentor)}`,
+    tags: ['action', 'shadow', sourceTag],
+  });
+  appendStaffLog(state, {
+    tech: mentor,
+    kind: 'action',
+    summary: `Assigned to mentor ${getStaffFullName(trainee)}`,
+    tags: ['action', 'shadow', sourceTag],
+  });
   emitFloorEvent(state, trainee.pos.x, trainee.pos.y, 'PAIRED!', 'repair');
   return true;
 }
@@ -194,6 +213,12 @@ export function fireStaff(
   state.techs.splice(idx, 1);
   releaseTechAssignments(state, tech);
   appendTechLog(state, tech, 'DISMISSED', 'Removed from floor roster', 'warn');
+  appendStaffLog(state, {
+    tech,
+    kind: 'discipline',
+    summary: `Terminated from floor roster (L${levelAfter} on file)`,
+    tags: ['discipline', 'terminated', 'manual'],
+  });
 
   if (disputeInfo.risk > 0 && rng() < disputeInfo.risk) {
     const settlementCash = disputeInfo.settlementCash;
@@ -285,6 +310,7 @@ export function clearDisciplineStep(
     reason,
     issuedBy,
     levelAfter: next,
+    tags: ['cleared'],
   });
   appendTechLog(state, tech, 'COACHED', reason, 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'COACHED', 'repair');

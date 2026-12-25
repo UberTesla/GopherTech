@@ -33,6 +33,7 @@ import { assignTechToMachine, releaseTechAssignments, setMachineOos } from './ov
 import { findPath, manhattanDistance } from './pathfinding';
 import { findEntranceTile } from './patron';
 import { isTechOnDuty, recordShiftMetric } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import {
   AUDIT_TUNING,
   GAMING_MOOD_TUNING,
@@ -278,7 +279,7 @@ export function runPayForSkillsCheck(state: SimState): number {
     if (!isTechOnDuty(state, tech) || tech.role !== 'green_tech') continue;
     let tier = getTechTier(tech);
     while ((tier === '0' || tier === 'I') && getPromotionEligibility(tech).eligible) {
-      if (!promoteStaff(state, tech.id)) break;
+      if (!promoteStaff(state, tech.id, undefined, true)) break;
       promoted += 1;
       tier = getTechTier(tech);
     }
@@ -332,6 +333,13 @@ export function runGamingPriorityCheck(state: SimState): boolean {
   const best = candidates[0];
   if (!best) return false;
   if (!assignTechToMachine(state, best.id, sealedCab.id)) return false;
+  appendStaffLog(state, {
+    tech: best,
+    kind: 'action',
+    summary: `Escorting Gaming on ${sealedCab.id.toUpperCase()}`,
+    machineId: sealedCab.id,
+    tags: ['action', 'gaming', 'gaming_board', 'policy'],
+  });
   appendTechLog(state, best, 'GAMING ESCORT', `Pulled to escort Gaming on ${sealedCab.id.toUpperCase()}`, 'warn', sealedCab.id);
   return true;
 }
@@ -525,6 +533,17 @@ export function completeInternalAudit(
       findings.length > 0 ? findings : ['All cabinets passed internal compliance checks cleanly.'],
   });
   appendTechLog(state, tech, 'AUDIT DONE', summary, 'ok');
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: `Internal audit: ${summary}`,
+    tags: [
+      'action',
+      'audit',
+      'internal_audit',
+      ...(mealFixed === 0 && escalatedToCoinTest === 0 ? ['clean' as const] : []),
+    ],
+  });
   emitFloorEvent(
     state,
     tech.pos.x,
@@ -593,6 +612,15 @@ export function completeConvertPlayerJob(
 
   patron.clubPitchCooldownUntilSec = state.elapsedSec + POLICY_TUNING.autoPitchCooldownSec;
   const res = offerPlayersClub(state, patron.id, rng);
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: res.joined
+      ? `Enrolled ${res.playerName ?? patron.id} in Players Club`
+      : `Players Club pitch declined (${patron.id})`,
+    machineId: patron.targetMachineId ?? undefined,
+    tags: ['action', 'players_club', 'policy', ...(res.joined ? ['clean' as const] : [])],
+  });
   appendTechLog(
     state,
     tech,
@@ -687,7 +715,7 @@ export function tryAutoPairTrainee(state: SimState, trainee: SlotTech): SlotTech
     }
   }
   if (!bestMentor) return null;
-  if (!pairTechs(state, trainee.id, bestMentor.id)) return null;
+  if (!pairTechs(state, trainee.id, bestMentor.id, true)) return null;
   return bestMentor;
 }
 

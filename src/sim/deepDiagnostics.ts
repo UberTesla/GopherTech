@@ -18,6 +18,7 @@ import type { DeepDiagnosticActionDef } from './faultCatalog';
 import { FAULTS_BY_ID } from './faults';
 import { appendFloorLog } from './activityLog';
 import { emitFloorEvent } from './floorActions';
+import { appendStaffLog } from './staffLog';
 import { clampHappiness, getPatronHappiness } from './guests';
 import {
   HR_COMPLIANCE_TUNING,
@@ -298,6 +299,15 @@ export function runDeepDiagnosticAction(
     });
     applyGamingFine(state, 'major', `Reset disputed jackpot tilt on ${machine.id.toUpperCase()} before Gaming arrival`);
     state.reputation = clampReputation(state.reputation - 5);
+    if (tech) {
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Spoiled disputed jackpot evidence on ${machine.id.toUpperCase()}`,
+        machineId: machine.id,
+        tags: ['action', 'gaming', 'evidence_spoilage', 'error'],
+      });
+    }
     appendMealEntry(machine, {
       timestampSec: state.elapsedSec,
       initials: tech ? getMealInitialsForTech(state, tech) : 'OP',
@@ -477,6 +487,16 @@ export function runDeepDiagnosticAction(
         }
       }
       recordOpsMetric(state, 'misdiagnosisBreakages', 1);
+      if (tech) {
+        appendStaffLog(state, {
+          tech,
+          kind: 'action',
+          summary: `Blind parts-cannon breakage on ${machine.id.toUpperCase()}`,
+          detail: `Fried ${action.requiredPart.replaceAll('_', ' ')}`,
+          machineId: machine.id,
+          tags: ['action', 'diagnostic', 'blind_swap', 'breakage', 'error'],
+        });
+      }
       appendMealEntry(machine, {
         timestampSec: state.elapsedSec,
         initials: tech ? getMealInitialsForTech(state, tech) : 'OP',
@@ -559,6 +579,18 @@ export function completeDeepDiagnosticCase(
   if (tech) {
     grantFaultMastery(tech, machine.activeFaultId, finalXp);
     tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: !needsRepeat
+        ? `Confirmed deep repair on ${machine.id.toUpperCase()}`
+        : `Reopened ${machine.id.toUpperCase()} without full fix/soak`,
+      detail: rc?.label ?? dc.hiddenRootCauseId,
+      machineId: machine.id,
+      tags: !needsRepeat
+        ? ['action', 'diagnostic', 'clean']
+        : ['action', 'diagnostic', ...(dc.intermittent && !dc.soaked ? ['soak_skipped' as const] : []), 'repeat_call'],
+    });
   }
 
   appendMealEntry(machine, {
@@ -707,6 +739,13 @@ export function advanceTechDeepCaseStep(
   dc.techId = tech.id;
   if (dc.disputedJackpot && !dc.gamingClearedDispute) {
     dc.stumpedByTechId = tech.id;
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Stumped on ${dc.symptomId} (${machine.id.toUpperCase()})`,
+      machineId: machine.id,
+      tags: ['action', 'diagnostic', 'stumped'],
+    });
     return false;
   }
   const cluster = getDeepFaultCluster(dc.symptomId);
@@ -714,6 +753,13 @@ export function advanceTechDeepCaseStep(
   const paired = Boolean(getPairedMentor(state, tech));
   if (tech.role === 'green_tech' && tier === '0' && !paired && dc.stepsTaken.length >= 1) {
     dc.stumpedByTechId = tech.id;
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Stumped on ${dc.symptomId} (${machine.id.toUpperCase()})`,
+      machineId: machine.id,
+      tags: ['action', 'diagnostic', 'stumped'],
+    });
     return false;
   }
   const clueTags = dc.clues.map((c) => c.tag);

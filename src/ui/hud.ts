@@ -8,7 +8,7 @@ import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -28,6 +28,7 @@ import { createPartsPanel } from './partsPanel';
 import type { PartsRestockSnapshot } from './partsPanel';
 import { createPoliciesPanel } from './policiesPanel';
 import { createRoomsPanel } from './roomsPanel';
+import { createStaffLogView } from './staffLogView';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
@@ -71,6 +72,8 @@ export interface HudCallbacks {
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onSetStaffShift?: (techId: string, shift: StaffShiftAssignment) => void;
+  onToggleStaffLogTag?: (staffId: string, entryId: string, tag: SupervisorFlagTag) => void;
+  onAddStaffNote?: (staffId: string, summary: string, tags: readonly SupervisorFlagTag[]) => void;
   onToggleAutoRestock?: (enabled: boolean) => void;
   onSetPartParLevel?: (partType: PartType, par: number) => void;
   onSetFloorPolicy?: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
@@ -153,6 +156,7 @@ export interface HudController {
     auditLog?: readonly AuditReportEntry[],
     rooms?: readonly RoomSnapshot[],
     flaggedMachines?: readonly { id: string; label: string; tag: string; tone: 'warn' | 'danger' | 'accent' }[],
+    simState?: SimState,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -170,7 +174,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.42.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.43.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -401,6 +405,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       callbacks.onSetStaffShift?.(id, shift);
       announce(`Updated shift assignment to ${shift.toUpperCase()}`);
     },
+    onOpenStaffLog: (id) => {
+      staffLogView.selectStaff(id);
+      selectStaffTab('logs');
+    },
   }, { embedded: true });
 
   const focusMachineFromDrawer = (id: string): void => {
@@ -543,17 +551,29 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   buildDrawer.body.append(buildTabs, buildFloorWrap, roomsPanel.element);
   selectBuildTab('floor');
 
-  // Drawer 2: Staff (Roster | + Hire | Discipline)
+  // Drawer 2: Staff (Roster | + Hire | Discipline | Logs)
   const staffDrawer = drawers.createDrawer('hud-drawer-staff', 'Staff');
-  const staffTabs = createEl('div', 'hud-drawer-tabs');
+  const staffTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-4');
   const staffRosterTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Roster (0)');
   const staffHireTabBtn = createEl('button', 'hud-btn hud-drawer-tab', '+ Hire');
   const staffDiscTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Discipline (0)');
-  staffRosterTabBtn.type = staffHireTabBtn.type = staffDiscTabBtn.type = 'button';
+  const staffLogsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Logs');
+  staffRosterTabBtn.type = staffHireTabBtn.type = staffDiscTabBtn.type = staffLogsTabBtn.type = 'button';
   staffRosterTabBtn.dataset.tooltip = 'Active staff, shift assignments, priorities, and status filters';
   staffHireTabBtn.dataset.tooltip = 'Hire slot floor techs and casino support staff';
   staffDiscTabBtn.dataset.tooltip = 'View coaching, write-ups, suspensions, and disputes';
-  const disciplineLogView = createDisciplineLogView();
+  staffLogsTabBtn.dataset.tooltip = 'Per-staff tagged action & discipline logs (including former staff)';
+  const staffLogView = createStaffLogView({
+    onToggleTag: (staffId, entryId, tag) => callbacks.onToggleStaffLogTag?.(staffId, entryId, tag),
+    onAddNote: (staffId, summary, tags) => callbacks.onAddStaffNote?.(staffId, summary, tags),
+    onFocusMachine: focusMachineFromDrawer,
+  });
+  const disciplineLogView = createDisciplineLogView({
+    onOpenStaffLog: (staffId) => {
+      staffLogView.selectStaff(staffId);
+      selectStaffTab('logs');
+    },
+  });
   const hirePanel = createEl('div', 'hud-hire-panel');
   const hireGroups: readonly {
     title: string;
@@ -596,19 +616,22 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     groupEl.append(gridEl);
     hirePanel.append(groupEl);
   }
-  const selectStaffTab = (tab: 'roster' | 'hire' | 'discipline'): void => {
+  const selectStaffTab = (tab: 'roster' | 'hire' | 'discipline' | 'logs'): void => {
     staffRosterTabBtn.setAttribute('aria-pressed', String(tab === 'roster'));
     staffHireTabBtn.setAttribute('aria-pressed', String(tab === 'hire'));
     staffDiscTabBtn.setAttribute('aria-pressed', String(tab === 'discipline'));
+    staffLogsTabBtn.setAttribute('aria-pressed', String(tab === 'logs'));
     staffPanel.element.hidden = tab !== 'roster';
     hirePanel.hidden = tab !== 'hire';
     disciplineLogView.element.hidden = tab !== 'discipline';
+    staffLogView.element.hidden = tab !== 'logs';
   };
   staffRosterTabBtn.addEventListener('click', () => selectStaffTab('roster'));
   staffHireTabBtn.addEventListener('click', () => selectStaffTab('hire'));
   staffDiscTabBtn.addEventListener('click', () => selectStaffTab('discipline'));
-  staffTabs.append(staffRosterTabBtn, staffHireTabBtn, staffDiscTabBtn);
-  staffDrawer.body.append(staffTabs, staffPanel.element, hirePanel, disciplineLogView.element);
+  staffLogsTabBtn.addEventListener('click', () => selectStaffTab('logs'));
+  staffTabs.append(staffRosterTabBtn, staffHireTabBtn, staffDiscTabBtn, staffLogsTabBtn);
+  staffDrawer.body.append(staffTabs, staffPanel.element, hirePanel, disciplineLogView.element, staffLogView.element);
   selectStaffTab('roster');
 
   // Drawer 3: Ops (Tickets / Parts / Analytics / Log)
@@ -956,6 +979,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     auditLog?: readonly AuditReportEntry[],
     rooms?: readonly RoomSnapshot[],
     flaggedMachines?: readonly { id: string; label: string; tag: string; tone: 'warn' | 'danger' | 'accent' }[],
+    simState?: SimState,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -1061,6 +1085,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const sSummary = staff ? staffPanel.update(staff, snapshot.maxPrioritySlots) : { count: snapshot.techCount, tiredCount: 0 };
     const discEntries = disciplineLog ?? [];
     disciplineLogView.update(discEntries, staff ?? []);
+    if (simState) staffLogView.update(simState);
     staffRosterTabBtn.textContent = `Roster (${sSummary.count})`;
     staffDiscTabBtn.textContent = `Discipline (${discEntries.length})`;
     const aSummary = analytics

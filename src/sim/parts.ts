@@ -14,6 +14,7 @@ import { getEffectiveAutoRestockMode } from './policyConfig';
 import { getPartParLevel, isTaskCategoryActiveWithinCap } from './priorities';
 import { getBreakRoomRecoveryMultiplier } from './roomConfig';
 import { isTechOnDuty } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import {
   PART_COSTS,
   TECH_TUNING,
@@ -308,7 +309,18 @@ export function runBenchAutoRestock(state: SimState): PartOrder[] {
     const cost = getPartOrderCost(part, gap, false);
     if (state.cash < cost) continue;
     const order = orderPart(state, part, gap, false, 'AUTO-ORDER');
-    if (order) placed.push(order);
+    if (order) {
+      placed.push(order);
+      const bench = state.techs.find((t) => t.role === 'bench_tech' && isTechOnDuty(state, t));
+      if (bench) {
+        appendStaffLog(state, {
+          tech: bench,
+          kind: 'action',
+          summary: `Auto-ordered ${gap}× ${part.replaceAll('_', ' ')}`,
+          tags: ['action', 'restock', 'auto'],
+        });
+      }
+    }
   }
   return placed;
 }
@@ -374,6 +386,12 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
 
       state.partsInventory[part].good += 1;
       recordOpsMetric(state, 'partsRefurbed', 1);
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Refurbished 1× ${part.replaceAll('_', ' ')} core`,
+        tags: ['action', 'bench_refurb', 'clean'],
+      });
       appendTechLog(state, tech, 'REFURBISHED', `Refurbished 1× ${part.replaceAll('_', ' ')} core`, 'ok');
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REFURBISHED!', 'repair');
       autoClearOosForPart(state, part);

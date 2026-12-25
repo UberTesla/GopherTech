@@ -18,6 +18,7 @@ import {
   issueDiscipline,
   recordRookieShadowNeed,
 } from './hrCompliance';
+import { appendStaffLog } from './staffLog';
 import { startReboot, triggerFault } from './machine';
 import { MEAL_TUNING, appendMealEntry } from './meal';
 import { recordOpsMetric } from './metrics';
@@ -439,6 +440,16 @@ export function runDiagnosticAction(
     }
     recordOpsMetric(state, 'misdiagnosisBreakages', 1);
     session.breakagesTriggered = (session.breakagesTriggered ?? 0) + 1;
+    if (tech) {
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Blind-swap breakage on ${machine.id.toUpperCase()}`,
+        detail: brokenPart ? `Fried ${brokenPart.replaceAll('_', ' ')}` : undefined,
+        machineId: machine.id,
+        tags: ['action', 'diagnostic', 'blind_swap', 'breakage', 'error'],
+      });
+    }
     state.elapsedSec += 6;
     nextMachine.metrics = {
       ...nextMachine.metrics,

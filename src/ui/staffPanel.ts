@@ -1,6 +1,7 @@
 import './staffPanel.css';
 import { FAULT_CATALOG, getRelevantFaultsForRole } from '../sim/faults';
 import { getRelevantTaskCategories } from '../sim/priorities';
+import { STAFF_LOG_TAG_META } from '../sim/staffLog';
 import { STAFF_SHIFT_OPTIONS } from '../sim/shiftConfig';
 import {
   STAFF_DEPARTMENTS,
@@ -38,6 +39,7 @@ export interface StaffPanelCallbacks {
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onSetStaffShift?: (techId: string, shift: StaffShiftAssignment) => void;
+  onOpenStaffLog?: (techId: string) => void;
 }
 
 export interface StaffPanelController {
@@ -121,6 +123,8 @@ interface StaffRowRefs {
   suspendBtn: HTMLButtonElement;
   restBtn: HTMLButtonElement;
   fireBtn: HTMLButtonElement;
+  logBtn: HTMLButtonElement;
+  logHighlightsEl: HTMLDivElement;
   shiftSelect: HTMLSelectElement;
   fireArmed: boolean;
   fireTimer: number | undefined;
@@ -358,8 +362,13 @@ export function createStaffPanel(
     const suspendBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-suspend', 'Suspend');
     const fireBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-fire', 'Fire');
     const pairBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-pair', 'Pair');
-    restBtn.type = suspendBtn.type = fireBtn.type = pairBtn.type = 'button';
+    const logBtn = createEl('button', 'hud-btn hud-staff-btn hud-staff-log-btn', 'Log (0)');
+    restBtn.type = suspendBtn.type = fireBtn.type = pairBtn.type = logBtn.type = 'button';
+    logBtn.dataset.tooltip = 'Open tagged action & discipline log for this employee';
+    logBtn.addEventListener('click', () => callbacks.onOpenStaffLog?.(member.id));
     pairBtn.hidden = true;
+    const logHighlightsEl = createEl('div', 'hud-staff-log-highlights');
+    logHighlightsEl.hidden = true;
 
     const shiftWrap = createEl('div', 'hud-staff-shift-row');
     shiftWrap.append(createEl('span', 'hud-staff-shift-lbl', 'Shift'));
@@ -385,7 +394,7 @@ export function createStaffPanel(
     shiftWrap.append(shiftSelect);
 
     const ref: StaffRowRefs = {
-      row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, details, summaryEl, masteryGrid, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
+      row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, details, summaryEl, masteryGrid, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, logBtn, logHighlightsEl, shiftSelect,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       disputeRiskPct: 0, settlementCash: 0,
@@ -431,8 +440,8 @@ export function createStaffPanel(
       callbacks.onFireTech(member.id);
     });
 
-    actions.append(restBtn, suspendBtn, fireBtn, pairBtn);
-    row.append(head, statusLine, shiftWrap, overrideRow, hrRow, promoRow, details, actions);
+    actions.append(restBtn, suspendBtn, fireBtn, pairBtn, logBtn);
+    row.append(head, statusLine, shiftWrap, overrideRow, hrRow, logHighlightsEl, promoRow, details, actions);
     return ref;
   }
 
@@ -517,6 +526,19 @@ export function createStaffPanel(
         ref.warnBadgeEl.textContent = `⚠ L${member.disciplineLevel}`;
         ref.warnBadgeEl.dataset.severe = String(member.disciplineLevel >= 2);
         ref.warnBadgeEl.dataset.tooltip = `${member.disciplineLabel} (${member.disciplineCount} record${member.disciplineCount === 1 ? '' : 's'})`;
+      }
+      ref.logBtn.textContent = `Log (${member.logTotal})`;
+      ref.logBtn.dataset.attention = String(member.logHasAttention);
+      ref.logHighlightsEl.hidden = member.logHighlights.length === 0;
+      if (member.logHighlights.length > 0) {
+        ref.logHighlightsEl.replaceChildren(
+          ...member.logHighlights.map((h) => {
+            const meta = STAFF_LOG_TAG_META[h.tag];
+            const pill = createEl('span', 'hud-slog-pill', `${meta.label} ${h.count}`);
+            pill.dataset.tone = meta.tone;
+            return pill;
+          }),
+        );
       }
       ref.wageEl.textContent = `$${member.wage}/cyc`;
 

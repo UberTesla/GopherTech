@@ -1,5 +1,6 @@
 import type { CabinetModelId, CompKind, DenomValue, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
+import { appendStaffLog } from './staffLog';
 import { getEffectiveDenom } from './cabinetConfig';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
 import { getEffectiveDrinkCompBonus } from './floorEventConfig';
@@ -523,6 +524,12 @@ export function moveStaffToTile(state: SimState, techId: string, x: number, y: n
   tech.actionRemainingSec = 0;
   tech.state = 'WALKING_TO_CABINET';
   appendTechLog(state, tech, 'STAGED', `Moving to tile (${x}, ${y})`, 'info');
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: `Dispatched to tile (${x}, ${y})`,
+    tags: ['action', 'dispatch', 'manual'],
+  });
   emitGuestEvent(state, x, y, 'MOVING HERE', 'repair');
   return true;
 }

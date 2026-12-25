@@ -1,5 +1,6 @@
 import type { SimState, SlotTech, StaffRoleBadge, TechTier } from './types';
 import { appendTechLog } from './activityLog';
+import { appendStaffLog } from './staffLog';
 import { FAULT_CATALOG, FAULT_TIMING_CONFIG } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { getStaffInitials } from './meal';
@@ -319,11 +320,13 @@ export function promoteStaff(
   state: SimState,
   techId: string,
   targetRole?: 'lead' | 'bench',
+  viaPolicy = false,
 ): boolean {
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech) return false;
   const check = getPromotionEligibility(tech);
   if (!check.eligible) return false;
+  const sourceTag = viaPolicy ? 'policy' : 'manual';
 
   if (tech.role === 'attendant') {
     tech.role = 'green_tech';
@@ -332,6 +335,12 @@ export function promoteStaff(
     tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages['0'] * PROMOTION_TUNING.loyaltyWageDiscount);
     tech.promotedFromWithin = true;
     appendTechLog(state, tech, 'PROMOTED', `Promoted ATT → Tech 0 ($${tech.wagePerHour}/hr)`, 'ok');
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Promoted ATT → Tech 0 ($${tech.wagePerHour}/hr)`,
+      tags: ['action', 'promotion', sourceTag],
+    });
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
     return true;
   }
@@ -345,6 +354,12 @@ export function promoteStaff(
       tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages.I * PROMOTION_TUNING.loyaltyWageDiscount);
       tech.promotedFromWithin = true;
       appendTechLog(state, tech, 'PROMOTED', `Promoted Tech 0 → Tech I ($${tech.wagePerHour}/hr)`, 'ok');
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Promoted Tech 0 → Tech I ($${tech.wagePerHour}/hr)`,
+        tags: ['action', 'promotion', sourceTag],
+      });
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
       return true;
     }
@@ -356,6 +371,12 @@ export function promoteStaff(
       tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages.II * PROMOTION_TUNING.loyaltyWageDiscount);
       tech.promotedFromWithin = true;
       appendTechLog(state, tech, 'PROMOTED', `Promoted Tech I → Tech II ($${tech.wagePerHour}/hr)`, 'ok');
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Promoted Tech I → Tech II ($${tech.wagePerHour}/hr)`,
+        tags: ['action', 'promotion', sourceTag],
+      });
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
       return true;
     }
@@ -374,6 +395,12 @@ export function promoteStaff(
     tech.wagePerHour = Math.round(ROLE_DEFAULTS[nextRole].wagePerHour * PROMOTION_TUNING.loyaltyWageDiscount);
     tech.promotedFromWithin = true;
     appendTechLog(state, tech, 'PROMOTED', `Promoted Tech II → ${branch === 'lead' ? 'Lead Tech' : 'Bench Tech'} ($${tech.wagePerHour}/hr)`, 'ok');
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Promoted Tech II → ${branch === 'lead' ? 'Lead Tech' : 'Bench Tech'} ($${tech.wagePerHour}/hr)`,
+      tags: ['action', 'promotion', sourceTag],
+    });
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
     return true;
   }

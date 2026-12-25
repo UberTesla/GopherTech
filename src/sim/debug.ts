@@ -45,6 +45,7 @@ import { getRoom, getRoomDoorOutsideTile, getRoomDoorTile } from './roomConfig';
 import { moveRoom, placeRoom } from './roomLayout';
 import { unlockAllRooms } from './rooms';
 import { getEffectiveShiftState } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import { transitionToShift } from './shifts';
 import { TECH_TUNING, createTech } from './techHelpers';
 import { clampReputation, findWalkableSpawnTile, getCounters, pushEvent } from './worldSetup';
@@ -959,6 +960,88 @@ export function debugCompleteMachineAuditNow(
     if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
   }
   return res;
+}
+
+export function debugSeedStaffLog(
+  state: SimState,
+  staffId?: string,
+): { staffId: string; staffName: string; added: number } | null {
+  const tech =
+    (staffId !== undefined ? state.techs.find((t) => t.id === staffId) : undefined) ??
+    state.techs[0];
+  if (!tech) return null;
+  const cabId = state.machines[0]?.id ?? 'cab-1';
+  const samples: readonly {
+    kind: 'action' | 'discipline';
+    summary: string;
+    detail?: string;
+    machineId?: string;
+    tags: readonly import('./types').StaffLogTag[];
+  }[] = [
+    { kind: 'action', summary: `Clocked in for Day shift`, tags: ['action', 'shift', 'shift_system'] },
+    { kind: 'action', summary: `Repaired TITO_JAM on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['action', 'repair', 'clean'] },
+    { kind: 'action', summary: `Paired to shadow mentor`, tags: ['action', 'shadow', 'policy'] },
+    { kind: 'action', summary: `Diagnosed PSU_FAULT on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['action', 'diagnostic', 'clean'] },
+    { kind: 'action', summary: `Blind-swap breakage on ${cabId.toUpperCase()}`, detail: 'Fried power supply', machineId: cabId, tags: ['action', 'diagnostic', 'blind_swap', 'breakage', 'error'] },
+    { kind: 'action', summary: `Coin test passed on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['action', 'coin_test', 'meal', 'clean'] },
+    { kind: 'action', summary: `Coin test failed (#1) on ${cabId.toUpperCase()}`, detail: 'Meter delta miscount', machineId: cabId, tags: ['action', 'coin_test', 'meal', 'error'] },
+    { kind: 'action', summary: `Coin test failed (#2) on ${cabId.toUpperCase()}`, detail: 'Incomplete red-ink verification — Tech II / Lead required', machineId: cabId, tags: ['action', 'coin_test', 'meal', 'error', 'needs_review'] },
+    { kind: 'action', summary: `Spot-audited ${cabId.toUpperCase()}`, machineId: cabId, tags: ['action', 'audit', 'internal_audit', 'clean'] },
+    { kind: 'action', summary: `Remediated ${cabId.toUpperCase()} — escalated to coin test`, machineId: cabId, tags: ['action', 'audit', 'remediate', 'internal_audit'] },
+    { kind: 'action', summary: `Hand-pay cleared $1,250 on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['action', 'handpay', 'clean'] },
+    { kind: 'action', summary: `Reopened ${cabId.toUpperCase()} without soak`, machineId: cabId, tags: ['action', 'diagnostic', 'soak_skipped', 'repeat_call'] },
+    { kind: 'discipline', summary: `COACHING: Spot remediation reconciled MEAL ! on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['discipline', 'coaching', 'internal_audit'] },
+    { kind: 'discipline', summary: `VERBAL: Missed MEAL sign-off on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['discipline', 'verbal', 'policy', 'follow_up'] },
+    { kind: 'discipline', summary: `WRITTEN: Repeated coin test error on ${cabId.toUpperCase()}`, machineId: cabId, tags: ['discipline', 'written', 'policy'] },
+  ];
+  for (const s of samples) {
+    appendStaffLog(state, {
+      tech,
+      kind: s.kind,
+      summary: s.summary,
+      detail: s.detail,
+      machineId: s.machineId,
+      tags: s.tags,
+    });
+  }
+  return { staffId: tech.id, staffName: tech.name, added: samples.length };
+}
+
+export function debugTestStaffLogCap(
+  state: SimState,
+  staffId?: string,
+): { staffId: string; staffName: string; count: number } | null {
+  const tech =
+    (staffId !== undefined ? state.techs.find((t) => t.id === staffId) : undefined) ??
+    state.techs[0];
+  if (!tech) return null;
+  for (let i = 1; i <= 120; i += 1) {
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: `Cap test entry #${i}`,
+      tags: ['action', 'repair', i % 5 === 0 ? 'error' : 'clean'],
+    });
+  }
+  return {
+    staffId: tech.id,
+    staffName: tech.name,
+    count: state.staffLogs?.[tech.id]?.length ?? 0,
+  };
+}
+
+export function debugClearStaffLog(
+  state: SimState,
+  staffId?: string,
+): { staffId: string; staffName: string } | null {
+  const tech =
+    (staffId !== undefined ? state.techs.find((t) => t.id === staffId) : undefined) ??
+    state.techs[0];
+  if (!tech) return null;
+  if (state.staffLogs) {
+    delete state.staffLogs[tech.id];
+  }
+  return { staffId: tech.id, staffName: tech.name };
 }
 
 export function debugSpawnArtShowcase(state: SimState): { placed: number; message: string } {

@@ -43,6 +43,7 @@ import {
   getEffectiveShiftState,
   isTechScheduledForShift,
 } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import { advanceTechDeepCaseStep } from './deepDiagnostics';
 import { setMachineOos } from './overrides';
 import { findPath, manhattanDistance } from './pathfinding';
@@ -488,8 +489,17 @@ export function tickTech(
           role: tech.role, reason: 'DIAG', faultId: fault.id,
           ...(missedSignOff ? { missedSignOff: true, note: 'Rushed entry' } : {}),
         });
-        if (missedSignOff && isPolicyEffective(state, 'zeroToleranceMeal')) {
-          issueDiscipline(state, tech.id, 'Missed MEAL log sign-off');
+        if (missedSignOff) {
+          appendStaffLog(state, {
+            tech,
+            kind: 'action',
+            summary: `Missed MEAL sign-off on ${nextM.id.toUpperCase()}`,
+            machineId: nextM.id,
+            tags: ['action', 'meal', 'error'],
+          });
+          if (isPolicyEffective(state, 'zeroToleranceMeal')) {
+            issueDiscipline(state, tech.id, 'Missed MEAL log sign-off');
+          }
         }
         if (checkAndFlagRepeatIssue(nextM, tech, fault.id, state.elapsedSec, rng)) {
           emitFloorEvent(state, nextM.pos.x, nextM.pos.y, 'ROOT CAUSE!', 'repair');
@@ -803,6 +813,14 @@ export function tickTech(
             'error',
             ctx.machine.id,
           );
+          appendStaffLog(state, {
+            tech,
+            kind: 'action',
+            summary: `Broke ${part.replaceAll('_', ' ')} on ${ctx.machine.id.toUpperCase()}`,
+            detail: `Tuition tax breakage (-$${partCost})`,
+            machineId: ctx.machine.id,
+            tags: ['action', 'repair', 'breakage', 'error'],
+          });
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TUITION TAX!', 'error');
           state.machines[ctx.machineIndex] = { ...ctx.machine, state: 'AWAITING_PART' };
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
@@ -866,6 +884,17 @@ export function tickTech(
         'ok',
         ctx.machine.id,
       );
+      appendStaffLog(state, {
+        tech,
+        kind: 'action',
+        summary: `Repaired ${fault.id} on ${ctx.machine.id.toUpperCase()}`,
+        machineId: ctx.machine.id,
+        tags: [
+          'action',
+          'repair',
+          ctx.machine.metrics.rootCauseFlagged ? 'repeat_call' : 'clean',
+        ],
+      });
       if (ctx.ticket.escalatedByTechId && ctx.ticket.escalatedByTechId !== tech.id) {
         const trainee = state.techs.find((t) => t.id === ctx.ticket.escalatedByTechId);
         if (trainee) {

@@ -180,6 +180,28 @@ export {
   unpairTech,
 } from './hrCompliance';
 export type { FireStaffResult, TerminationDisputeRisk } from './hrCompliance';
+import { appendStaffLog, getStaffLogHighlightSummary } from './staffLog';
+import type { StaffLogTag } from './types';
+export {
+  STAFF_LOG_TAG_META,
+  STAFF_LOG_TUNING,
+  SUPERVISOR_FLAG_TAGS,
+  addStaffNote,
+  appendStaffLog,
+  deriveDisciplineTags,
+  getFormerStaffLogProfiles,
+  getStaffLog,
+  getStaffLogHighlightSummary,
+  getStaffTagCounts,
+  isSupervisorFlagTag,
+  toggleStaffLogTag,
+} from './staffLog';
+export type {
+  AppendStaffLogInput,
+  FormerStaffLogProfile,
+  StaffLogHighlightSummary,
+  StaffLogTagMeta,
+} from './staffLog';
 export {
   DISCIPLINE_LOG_TUNING,
   appendDisciplineEntry,
@@ -330,6 +352,7 @@ export {
   debugAdvanceShift,
   debugClearFloorEvent,
   debugClearMetricsHistory,
+  debugClearStaffLog,
   debugCompleteMachineAuditNow,
   debugDeliverPartOrders,
   debugDropStaffStamina,
@@ -346,6 +369,7 @@ export {
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSeedMetricsHistory,
+  debugSeedStaffLog,
   debugSetCoinTestOutcome,
   debugSetEconomyBalance,
   debugSetGamingInspector,
@@ -365,6 +389,7 @@ export {
   debugSpawnDeepCase,
   debugSpawnUnpairedTech0,
   debugStaffAction,
+  debugTestStaffLogCap,
   debugToggleCoinTest,
   debugToggleFreeRoomEdits,
   debugToggleLeadSuspend,
@@ -1096,6 +1121,9 @@ export interface StaffSnapshot {
   readonly tipBoostTimer: number;
   readonly currentTicketId: string | null;
   readonly override?: TechOverride;
+  readonly logTotal: number;
+  readonly logHasAttention: boolean;
+  readonly logHighlights: readonly { readonly tag: StaffLogTag; readonly count: number }[];
 }
 
 /** Dismisses a staff member and releases active jobs. Keeps at least 1 staff member on the floor. */
@@ -1119,6 +1147,12 @@ export function sendTechToRest(state: SimState, techId: string): boolean {
   tech.path = path;
   tech.state = 'RESTING';
   appendTechLog(state, tech, 'BREAK', 'Sent to break room', 'info');
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: 'Sent to break room',
+    tags: ['action', 'break', 'manual'],
+  });
   pushEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
   return true;
 }
@@ -1130,6 +1164,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       : undefined;
     const discLevel: DisciplineLevel = tech.disciplineLevel ?? 0;
     const dispute = getTerminationDisputeRisk(state, tech);
+    const logSummary = getStaffLogHighlightSummary(state, tech.id);
     return {
       id: tech.id,
       name: tech.name,
@@ -1159,6 +1194,9 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       tipBoostTimer: tech.tipBoostTimer ?? 0,
       currentTicketId: tech.assignedTicketId,
       ...(tech.override ? { override: { ...tech.override } } : {}),
+      logTotal: logSummary.total,
+      logHasAttention: logSummary.hasAttention,
+      logHighlights: logSummary.highlights,
     };
   });
 }

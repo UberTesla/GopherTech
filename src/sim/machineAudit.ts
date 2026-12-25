@@ -18,6 +18,7 @@ import { findPath, manhattanDistance } from './pathfinding';
 import { clampGamingMood, getGamingMood } from './policyConfig';
 import { getTechTier } from './progression';
 import { getEffectiveShiftState, isTechOnDuty } from './shiftConfig';
+import { appendStaffLog } from './staffLog';
 import { roundPos } from './techHelpers';
 
 export const MACHINE_AUDIT_TUNING = {
@@ -337,6 +338,13 @@ export function completeMachineAudit(
       status,
     };
     const msg = `${cabLabel} spot-audited by ${dotted} — ${hasAnyIssue ? findings.join(', ') : 'clean'}`;
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: msg,
+      machineId,
+      tags: ['action', 'audit', 'internal_audit', ...(status === 'verified' ? ['clean' as const] : [])],
+    });
     appendTechLog(state, tech, 'SPOT AUDIT', msg, hasAnyIssue ? 'warn' : 'ok', machineId);
     appendFloorLog(state, {
       category: 'gaming',
@@ -374,6 +382,13 @@ export function completeMachineAudit(
       status: 'verified',
     };
     const msg = `${cabLabel} audited by ${dotted} — clean`;
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: msg,
+      machineId,
+      tags: ['action', 'audit', 'remediate', 'internal_audit', 'clean'],
+    });
     appendTechLog(state, tech, 'AUDIT CLEAN', msg, 'ok', machineId);
     appendFloorLog(state, {
       category: 'gaming',
@@ -538,6 +553,19 @@ export function completeMachineAudit(
   }
 
   const msg = `${cabLabel} audited by ${dotted} — ${findings.join(', ')}`;
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: msg,
+    machineId,
+    tags: [
+      'action',
+      'audit',
+      'remediate',
+      'internal_audit',
+      ...(heldForGaming ? ['gaming' as const] : []),
+    ],
+  });
   appendTechLog(state, tech, 'AUDIT DONE', msg, heldForGaming ? 'warn' : 'info', machineId);
   appendFloorLog(state, {
     category: 'gaming',

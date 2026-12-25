@@ -14,6 +14,7 @@ import {
   mapLegacyModelToDenom,
 } from './cabinetConfig';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
+import { appendStaffLog } from './staffLog';
 import {
   GUEST_TUNING,
   applyJackpotHappinessAura,
@@ -544,6 +545,13 @@ export function completeHandPay(
     'ok',
     machine.id,
   );
+  appendStaffLog(state, {
+    tech,
+    kind: 'action',
+    summary: `Hand-pay cleared $${payout.toLocaleString()} on ${machine.id.toUpperCase()}`,
+    machineId: machine.id,
+    tags: ['action', 'handpay', 'clean'],
+  });
   const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
   if (cashier) {
     appendTechLog(
@@ -554,6 +562,13 @@ export function completeHandPay(
       'ok',
       updated.id,
     );
+    appendStaffLog(state, {
+      tech: cashier,
+      kind: 'action',
+      summary: `Verified $${payout.toLocaleString()} payout on ${updated.id.toUpperCase()}`,
+      machineId: updated.id,
+      tags: ['action', 'cage', 'handpay'],
+    });
   }
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,

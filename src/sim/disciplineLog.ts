@@ -5,8 +5,10 @@ import type {
   DisciplineLevel,
   SimState,
   SlotTech,
+  StaffLogTag,
 } from './types';
 import { getEffectiveShiftState } from './shiftConfig';
+import { appendStaffLog, deriveDisciplineTags } from './staffLog';
 
 export const DISCIPLINE_LOG_TUNING = {
   maxEntries: 80,
@@ -56,6 +58,8 @@ export interface AppendDisciplineInput {
   readonly reason: string;
   readonly issuedBy: DisciplineIssuer;
   readonly levelAfter?: DisciplineLevel;
+  readonly tags?: readonly StaffLogTag[];
+  readonly machineId?: string;
 }
 
 export function appendDisciplineEntry(
@@ -72,6 +76,13 @@ export function appendDisciplineEntry(
     id = `disc-${disciplineSeq}-${Math.round(state.elapsedSec * 10)}`;
   } while (state.disciplineLog.some((e) => e.id === id));
 
+  const tags = deriveDisciplineTags({
+    action: input.action,
+    issuedBy: input.issuedBy,
+    reason: input.reason,
+    tags: input.tags,
+  });
+
   const entry: DisciplineEntry = {
     id,
     t: state.elapsedSec,
@@ -84,10 +95,21 @@ export function appendDisciplineEntry(
     reason: input.reason,
     issuedBy: input.issuedBy,
     levelAfter: input.levelAfter ?? input.tech.disciplineLevel ?? 0,
+    tags,
   };
   state.disciplineLog.push(entry);
   if (state.disciplineLog.length > DISCIPLINE_LOG_TUNING.maxEntries) {
     state.disciplineLog.splice(0, state.disciplineLog.length - DISCIPLINE_LOG_TUNING.maxEntries);
   }
+  appendStaffLog(state, {
+    staffId: entry.staffId,
+    staffName: entry.staffName,
+    initials: entry.initials,
+    kind: 'discipline',
+    summary: `${entry.action.toUpperCase()}: ${entry.reason}`,
+    ...(input.machineId ? { machineId: input.machineId } : {}),
+    tags,
+    sourceDisciplineId: entry.id,
+  });
   return entry;
 }

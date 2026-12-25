@@ -1,5 +1,6 @@
 import type { CabinetFacing, CasinoRoom, CasinoRoomId, GridPos, Patron, SimState, SlotTech } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
+import { appendStaffLog } from './staffLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { emitFloorEvent } from './floorActions';
 import { clampHappiness, getPatronHappiness, getPatronTier, offerPlayersClub } from './guests';
@@ -154,6 +155,13 @@ function tryDeliverPassiveDrink(state: SimState, patron: Patron, server?: SlotTe
       'ok',
       patron.targetMachineId ?? undefined,
     );
+    appendStaffLog(state, {
+      tech: server,
+      kind: 'action',
+      summary: `Served drink comp (-$${ROOM_TUNING.serviceBarDrinkCost})`,
+      machineId: patron.targetMachineId ?? undefined,
+      tags: ['action', 'drink_service', 'comp'],
+    });
   }
   emitFloorEvent(state, patron.x, patron.y, 'DRINK!', 'cash');
   return true;
@@ -274,6 +282,15 @@ export function tickRoomEffects(state: SimState, dtSec: number, rng: () => numbe
             res.joined ? 'ok' : 'info',
             candidate.targetMachineId ?? undefined,
           );
+          if (res.joined) {
+            appendStaffLog(state, {
+              tech: hosts[0],
+              kind: 'action',
+              summary: `Enrolled ${res.playerName ?? candidate.id} at Club Desk`,
+              machineId: candidate.targetMachineId ?? undefined,
+              tags: ['action', 'players_club', 'clean'],
+            });
+          }
         }
       }
     }
@@ -309,6 +326,12 @@ function tickSupportRest(tech: SlotTech, dtSec: number, state: SimState): boolea
       tech.override = undefined;
     }
     appendTechLog(state, tech, 'RETURN', 'Rested and back on duty', 'info');
+    appendStaffLog(state, {
+      tech,
+      kind: 'action',
+      summary: 'Break complete — returned to duty',
+      tags: ['action', 'break'],
+    });
   }
   return true;
 }
@@ -407,6 +430,15 @@ export function tickSupportStaff(
             res.joined ? 'ok' : 'info',
             patron.targetMachineId ?? undefined,
           );
+          if (res.joined) {
+            appendStaffLog(state, {
+              tech,
+              kind: 'action',
+              summary: `Enrolled ${res.playerName ?? patron.id} in Players Club`,
+              machineId: patron.targetMachineId ?? undefined,
+              tags: ['action', 'players_club', 'clean'],
+            });
+          }
         }
       }
       return;
@@ -428,6 +460,14 @@ export function tickSupportStaff(
               : null;
       if (stationId && hasRoom(state, stationId)) {
         appendTechLog(state, tech, 'ON POST', `Stationed at ${CASINO_ROOM_DEFS[stationId].label}`, 'info');
+        if (stationId === 'main_cage') {
+          appendStaffLog(state, {
+            tech,
+            kind: 'action',
+            summary: `Stationed at ${CASINO_ROOM_DEFS[stationId].label}`,
+            tags: ['action', 'cage'],
+          });
+        }
       }
     }
     return;

@@ -1,6 +1,11 @@
 import { SHIFT_LABELS } from '../sim/shiftConfig';
+import { STAFF_LOG_TAG_META, deriveDisciplineTags } from '../sim/staffLog';
 import type { DisciplineActionKind, DisciplineEntry, DisciplineIssuer } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
+
+export interface DisciplineLogViewCallbacks {
+  readonly onOpenStaffLog?: (staffId: string) => void;
+}
 
 export interface DisciplineLogViewController {
   readonly element: HTMLElement;
@@ -36,7 +41,9 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function createDisciplineLogView(): DisciplineLogViewController {
+export function createDisciplineLogView(
+  callbacks: DisciplineLogViewCallbacks = {},
+): DisciplineLogViewController {
   let selectedStaffId = '';
   let lastEntries: readonly DisciplineEntry[] = [];
   let lastStaff: readonly StaffSnapshot[] = [];
@@ -119,8 +126,17 @@ export function createDisciplineLogView(): DisciplineLogViewController {
 
       const meta = createEl('div', 'hud-disc-meta');
       const timeBadge = createEl('span', 'hud-disc-time', `D${entry.day} · ${SHIFT_LABELS[entry.shift]}`);
-      const initialsEl = createEl('span', 'hud-disc-initials', entry.initials);
-      initialsEl.dataset.tooltip = entry.staffName;
+      let initialsEl: HTMLElement;
+      if (callbacks.onOpenStaffLog) {
+        const btn = createEl('button', 'hud-slog-cab-btn', entry.initials);
+        btn.type = 'button';
+        btn.dataset.tooltip = `Open ${entry.staffName}'s staff log`;
+        btn.addEventListener('click', () => callbacks.onOpenStaffLog?.(entry.staffId));
+        initialsEl = btn;
+      } else {
+        initialsEl = createEl('span', 'hud-disc-initials', entry.initials);
+        initialsEl.dataset.tooltip = entry.staffName;
+      }
       const actionBadge = createEl('span', 'hud-disc-action', ACTION_LABELS[entry.action]);
       actionBadge.dataset.action = entry.action;
       const sourceBadge = createEl('span', 'hud-disc-source', ISSUER_LABELS[entry.issuedBy]);
@@ -128,7 +144,14 @@ export function createDisciplineLogView(): DisciplineLogViewController {
       meta.append(timeBadge, initialsEl, actionBadge, sourceBadge);
 
       const reasonEl = createEl('div', 'hud-disc-reason', entry.reason);
-      row.append(meta, reasonEl);
+      const tagsRow = createEl('div', 'hud-slog-entry-tags');
+      for (const tag of deriveDisciplineTags(entry)) {
+        const tMeta = STAFF_LOG_TAG_META[tag];
+        const pill = createEl('span', 'hud-slog-pill', tMeta.label);
+        pill.dataset.tone = tMeta.tone;
+        tagsRow.append(pill);
+      }
+      row.append(meta, reasonEl, tagsRow);
       nodes.push(row);
     }
     list.replaceChildren(...nodes);

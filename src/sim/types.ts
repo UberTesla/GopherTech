@@ -425,6 +425,92 @@ export type DisciplineIssuer =
   | 'gaming'
   | 'hr_dispute';
 
+export type SupervisorFlagTag = 'follow_up' | 'needs_review' | 'commend' | 'resolved';
+
+export type StaffLogTagGroup =
+  | 'category'
+  | 'action'
+  | 'discipline'
+  | 'outcome'
+  | 'source'
+  | 'flag';
+
+export type StaffLogTagTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'purple';
+
+export type StaffLogTag =
+  | 'action'
+  | 'discipline'
+  | 'repair'
+  | 'diagnostic'
+  | 'coin_test'
+  | 'audit'
+  | 'remediate'
+  | 'meal'
+  | 'gaming'
+  | 'shadow'
+  | 'handpay'
+  | 'comp'
+  | 'players_club'
+  | 'drink_service'
+  | 'cage'
+  | 'break'
+  | 'dispatch'
+  | 'shift'
+  | 'restock'
+  | 'bench_refurb'
+  | 'promotion'
+  | 'coaching'
+  | 'verbal'
+  | 'written'
+  | 'pip'
+  | 'suspend'
+  | 'reinstate'
+  | 'dispute'
+  | 'terminated'
+  | 'cleared'
+  | 'clean'
+  | 'error'
+  | 'breakage'
+  | 'repeat_call'
+  | 'stumped'
+  | 'blind_swap'
+  | 'soak_skipped'
+  | 'evidence_spoilage'
+  | 'manual'
+  | 'auto'
+  | 'policy'
+  | 'internal_audit'
+  | 'gaming_board'
+  | 'hr_dispute'
+  | 'shift_system'
+  | SupervisorFlagTag;
+
+export type StaffLogKind = 'action' | 'discipline';
+
+export interface StaffLogEntry {
+  readonly id: string;
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly staffId: string;
+  readonly initials: string;
+  readonly staffName: string;
+  readonly kind: StaffLogKind;
+  readonly summary: string;
+  readonly detail?: string;
+  readonly machineId?: string;
+  tags: StaffLogTag[];
+  readonly sourceDisciplineId?: string;
+}
+
+export interface StaffLogFilter {
+  readonly kind?: 'all' | StaffLogKind;
+  readonly tags?: readonly StaffLogTag[];
+  readonly matchMode?: 'any' | 'all';
+  readonly machineId?: string;
+  readonly search?: string;
+}
+
 export interface DisciplineEntry {
   readonly id: string;
   readonly t: number;
@@ -437,6 +523,7 @@ export interface DisciplineEntry {
   readonly reason: string;
   readonly issuedBy: DisciplineIssuer;
   readonly levelAfter: DisciplineLevel;
+  readonly tags?: readonly StaffLogTag[];
 }
 
 export type AuditKind = 'internal' | 'gaming_surprise' | 'gaming_visit';
@@ -748,6 +835,7 @@ export interface SimState {
   shiftAccum?: ShiftAccumulators;
   activityLog?: ActivityLogEntry[];
   disciplineLog?: DisciplineEntry[];
+  staffLogs?: Record<string, StaffLogEntry[]>;
   auditLog?: AuditReportEntry[];
   coinTestStats?: CoinTestStats;
   debugCoinTestOutcome?: CoinTestDebugOutcome;
