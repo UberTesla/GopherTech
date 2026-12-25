@@ -6,11 +6,13 @@ import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diag
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
+import { createAuditLogView } from './auditLogView';
+import { createAuditReportModal } from './auditReportModal';
 import { createControlStrip } from './controlStrip';
 import { createDebugPanel } from './debugPanel';
 import type { DebugPanelCallbacks } from './debugPanel';
@@ -126,6 +128,7 @@ export interface HudController {
     disciplineLog?: readonly DisciplineEntry[],
     metricsHistory?: readonly MetricsSnapshot[],
     opsKpis?: OpsKpiSummary,
+    auditLog?: readonly AuditReportEntry[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -143,7 +146,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -178,6 +181,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let storedCageCount = 0;
   let hireCounter = 0;
   let statusTimer: number | undefined;
+  let auditInitialized = false;
+  let lastSeenAuditId: string | null = null;
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -253,6 +258,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     debugDrawer.body.append(debugPanel.element);
   }
 
+  const auditReportModal = createAuditReportModal();
+
   const controlStrip = createControlStrip({
     onSetSpeed: callbacks.onSetSpeed,
     onSetViewMode: callbacks.onSetViewMode,
@@ -262,7 +269,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onToggleAudio: callbacks.onToggleAudio,
     onSave: callbacks.onSave,
     onReset: callbacks.onReset,
-    onBeforeReset: () => { diagnosticModal.close(); drawers.closeAll(); },
+    onBeforeReset: () => {
+      diagnosticModal.close();
+      auditReportModal.close();
+      auditInitialized = false;
+      lastSeenAuditId = null;
+      drawers.closeAll();
+    },
     onToggleDebug: debugDrawer
       ? () => {
           if (debugDrawer.isOpen()) debugDrawer.close();
@@ -448,8 +461,15 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element, floorLogView.element);
   selectOpsTab('tickets');
 
-  // Drawer 4: Policies & Compliance
+  // Drawer 4: Policies & Compliance (Policies | Audits)
   const policiesDrawer = drawers.createDrawer('hud-drawer-policies', 'Policies');
+  const policiesTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const policiesMainTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Policies');
+  const auditsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Audits (0)');
+  policiesMainTabBtn.type = auditsTabBtn.type = 'button';
+  const auditLogView = createAuditLogView({
+    onOpenReport: (report) => auditReportModal.open(report),
+  });
   const policiesPanel = createPoliciesPanel({
     onSetPolicy: (key, value) => callbacks.onSetFloorPolicy?.(key, value),
     onRunInternalAudit: () => {
@@ -482,7 +502,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       );
     },
   });
-  policiesDrawer.body.append(policiesPanel.element);
+  const selectPoliciesTab = (tab: 'policies' | 'audits'): void => {
+    policiesMainTabBtn.setAttribute('aria-pressed', String(tab === 'policies'));
+    auditsTabBtn.setAttribute('aria-pressed', String(tab === 'audits'));
+    policiesPanel.element.hidden = tab !== 'policies';
+    auditLogView.element.hidden = tab !== 'audits';
+  };
+  policiesMainTabBtn.addEventListener('click', () => selectPoliciesTab('policies'));
+  auditsTabBtn.addEventListener('click', () => selectPoliciesTab('audits'));
+  policiesTabs.append(policiesMainTabBtn, auditsTabBtn);
+  policiesDrawer.body.append(policiesTabs, policiesPanel.element, auditLogView.element);
+  selectPoliciesTab('policies');
 
   // Cabinet Inspector & live status banner
   const statusEl = createEl('div', 'hud-status');
@@ -633,7 +663,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
-  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, diagnosticModal.element);
+  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, diagnosticModal.element, auditReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
@@ -690,6 +720,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     disciplineLog?: readonly DisciplineEntry[],
     metricsHistory?: readonly MetricsSnapshot[],
     opsKpis?: OpsKpiSummary,
+    auditLog?: readonly AuditReportEntry[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -769,6 +800,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       ? analyticsPanel.update(analytics, shiftRecaps, metricsHistory ?? [], opsKpis)
       : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
+    const auditEntries = auditLog ?? [];
+    auditLogView.update(auditEntries);
+    auditsTabBtn.textContent = `Audits (${auditEntries.length})`;
+    const latestAudit = auditEntries.length > 0 ? auditEntries[auditEntries.length - 1] : null;
+    if (!auditInitialized) {
+      auditInitialized = true;
+      lastSeenAuditId = latestAudit?.id ?? null;
+    } else if (latestAudit && latestAudit.id !== lastSeenAuditId) {
+      lastSeenAuditId = latestAudit.id;
+      auditReportModal.open(latestAudit);
+    }
     if (policies) {
       policiesPanel.update(
         policies,
@@ -806,6 +848,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     tooltip.destroy();
     diagnosticModal.close();
     diagnosticModal.element.remove();
+    auditReportModal.close();
+    auditReportModal.element.remove();
     overlay.remove();
   }
 

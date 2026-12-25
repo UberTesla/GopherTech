@@ -1,9 +1,11 @@
 import './entityCard.css';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
+import { FAULT_CATALOG } from '../sim/faults';
 import { COMP_CONFIG, COMP_KINDS } from '../sim/guests';
-import type { CompKind, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
+import type { CompKind, FaultId, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
 import { createActivityLogView } from './activityLogView';
+import { FAULT_META } from './inspector';
 import { createPriorityList } from './priorityList';
 import { createTimerRing } from './timerRing';
 
@@ -37,6 +39,19 @@ export interface EntityCardController {
   readonly element: HTMLElement;
   update: (entity: EntityInspectionSnapshot | null) => void;
 }
+
+const SHORT_FAULT_NAMES: Readonly<Record<FaultId, string>> = {
+  TITO_PAPER_OUT: 'Paper',
+  TITO_JAM: 'TITO Jam',
+  BILL_VAL_JAM: 'BV Jam',
+  BILL_VAL_FAIL: 'BV Fail',
+  DOOR_OPEN_TILT: 'Door Tilt',
+  BUTTON_STUCK: 'Button',
+  TOUCH_DRIFT: 'Touch Drift',
+  TOUCH_DEAD: 'Touch Dead',
+  PSU_FAULT: 'PSU',
+  RAM_CLEAR_TILT: 'RAM Clear',
+};
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -163,6 +178,18 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     onToggle: (cat) => { if (currentTechId) callbacks.onToggleTaskPriority?.(currentTechId, cat); },
   });
 
+  const techMasteryDetails = createEl('details', 'hud-staff-mastery');
+  techMasteryDetails.open = true;
+  const techMasterySummary = createEl('summary', undefined, 'Mastery (0/10)');
+  const techMasteryGrid = createEl('div', 'hud-staff-mastery-grid');
+  const techMasteryPills = new Map<FaultId, HTMLSpanElement>();
+  for (const f of FAULT_CATALOG) {
+    const pill = createEl('span', 'hud-mastery-pill', SHORT_FAULT_NAMES[f.id]);
+    techMasteryPills.set(f.id, pill);
+    techMasteryGrid.append(pill);
+  }
+  techMasteryDetails.append(techMasterySummary, techMasteryGrid);
+
   const techLogDetails = createEl('details', 'hud-entity-log-details');
   const techLogSummary = createEl('summary', 'hud-entity-log-summary', 'Log (0)');
   const techLogView = createActivityLogView({
@@ -172,7 +199,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techLogDetails.append(techLogSummary, techLogView.element);
 
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
-  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions, techLogDetails);
+  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techMasteryDetails, techPrioList.element, techActions, techLogDetails);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');
@@ -389,6 +416,32 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       techStaminaVal.textContent = `${pct}%`;
 
       techPrioList.update(entity.role, entity.taskPriorities, entity.maxPrioritySlots);
+
+      let masteredCount = 0;
+      for (const f of FAULT_CATALOG) {
+        const pill = techMasteryPills.get(f.id)!;
+        const val = entity.role === 'lead_tech' || entity.role === 'bench_tech'
+          ? 100
+          : Math.round(entity.knownFaults[f.id] ?? 0);
+        if (val >= 100) {
+          masteredCount += 1;
+          pill.dataset.level = 'mastered';
+          pill.textContent = `✓ ${SHORT_FAULT_NAMES[f.id]}`;
+        } else if (val > 0) {
+          pill.dataset.level = 'training';
+          pill.textContent = `${SHORT_FAULT_NAMES[f.id]} ${val}%`;
+        } else {
+          pill.dataset.level = 'unlearned';
+          pill.textContent = `${SHORT_FAULT_NAMES[f.id]} 0%`;
+        }
+        pill.dataset.tooltip = `${FAULT_META[f.id].label}: ${val}% mastery${val >= 100 ? ' (autonomous)' : ' (needs 100% for autonomous repair)'}`;
+      }
+      techMasterySummary.textContent =
+        entity.role === 'lead_tech'
+          ? 'Mastery (All)'
+          : entity.role === 'bench_tech'
+            ? 'Bench Mastery (All)'
+            : `Mastery (${masteredCount}/${FAULT_CATALOG.length})`;
 
       techOverrideEl.hidden = !entity.override;
       if (entity.override) {

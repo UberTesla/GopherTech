@@ -705,6 +705,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     state.disciplineLog ?? [],
     state.metricsHistory ?? [],
     computeOpsKpis(state),
+    state.auditLog ?? [],
   );
 });
 

@@ -283,6 +283,27 @@ export interface DisciplineEntry {
   readonly levelAfter: DisciplineLevel;
 }
 
+export type AuditKind = 'internal' | 'gaming_surprise' | 'gaming_visit';
+
+export interface AuditReportEntry {
+  readonly id: string;
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly kind: AuditKind;
+  readonly auditorName: string;
+  readonly auditorInitials: string;
+  readonly passed: boolean;
+  readonly mealFlagsFixed: number;
+  readonly coinTestsQueued: number;
+  readonly sealsStaged: number;
+  readonly violationsFound: number;
+  readonly finesTotal: number;
+  readonly gamingRepDelta: number;
+  readonly summary: string;
+  readonly findings: readonly string[];
+}
+
 export type ShiftName = 'day' | 'swing' | 'graveyard';
 
 export type StaffShiftAssignment = ShiftName | 'flex';
@@ -547,6 +568,7 @@ export interface SimState {
   shiftAccum?: ShiftAccumulators;
   activityLog?: ActivityLogEntry[];
   disciplineLog?: DisciplineEntry[];
+  auditLog?: AuditReportEntry[];
   activeEvent?: ActiveFloorEvent;
   lastEventDay?: number;
   metricsHistory?: MetricsSnapshot[];

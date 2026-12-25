@@ -4,10 +4,12 @@ import { getMealInkClass } from './meal';
 import { spawnPatronToIdleMachine } from './patron';
 import { tickTech } from './tech';
 import {
+  AUDIT_LOG_TUNING,
   AUDIT_TUNING,
   GAMING_MOOD_TUNING,
   POLICY_TUNING,
   PROMOTION_TUNING,
+  appendAuditReport,
   applyGamingFine,
   canDismissInspectorEarly,
   claimNextConvertPlayerJob,
@@ -360,5 +362,84 @@ describe('Task 32: floor policies, management bandwidth, Gaming mood, fines & in
     expect(dismissInspectorEarly(state)).toBe(true);
     expect(state.inspector.status).toBe('IDLE');
     expect(getGamingMood(state)).toBe(60 + GAMING_MOOD_TUNING.earlyDismissMoodBonus);
+  });
+
+  it('records structured audit reports for internal & surprise Gaming audits and ring-buffers at maxEntries', () => {
+    const state = createDefaultWorld();
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    const cab1 = state.machines[0];
+    cab1.mealLog.push({
+      timestampSec: 5,
+      initials: 'AL',
+      role: 'green_tech',
+      reason: 'DIAG',
+      missedSignOff: true,
+    });
+    const cab2Idx = 1;
+    state.machines[cab2Idx] = {
+      ...state.machines[cab2Idx],
+      needsCoinTest: true,
+      coinTestQueued: false,
+      state: 'IDLE',
+    };
+
+    const res = completeInternalAudit(state, lead);
+    expect(res.mealFixed).toBe(1);
+    expect(res.coinTestsQueued).toBe(1);
+    expect(state.auditLog).toHaveLength(1);
+    expect(state.auditLog![0]).toMatchObject({
+      kind: 'internal',
+      passed: false,
+      mealFlagsFixed: 1,
+      coinTestsQueued: 1,
+      finesTotal: 0,
+      gamingRepDelta: AUDIT_TUNING.cleanAuditMoodBonus,
+    });
+    expect(state.auditLog![0].findings.length).toBe(2);
+
+    // Surprise Gaming audit on clean floor records a PASS report
+    expect(triggerSurpriseGamingAudit(state)).toBe(true);
+    expect(state.auditLog).toHaveLength(2);
+    expect(state.auditLog![1]).toMatchObject({
+      kind: 'gaming_surprise',
+      passed: true,
+      violationsFound: 0,
+      finesTotal: 0,
+    });
+
+    // Surprise Gaming audit with active NEEDS_COIN_TEST in play records violations & fines
+    state.inspector.status = 'IDLE';
+    const cab3Idx = 2;
+    state.machines[cab3Idx] = {
+      ...state.machines[cab3Idx],
+      needsCoinTest: true,
+      state: 'IN_USE',
+    };
+    expect(triggerSurpriseGamingAudit(state)).toBe(true);
+    expect(state.auditLog![2]).toMatchObject({
+      kind: 'gaming_surprise',
+      passed: false,
+      violationsFound: 1,
+    });
+    expect(state.auditLog![2].finesTotal).toBeGreaterThan(0);
+
+    // Ring buffer caps at maxEntries
+    for (let i = 0; i < AUDIT_LOG_TUNING.maxEntries + 10; i += 1) {
+      appendAuditReport(state, {
+        kind: 'internal',
+        auditorName: 'Morgan Vance',
+        auditorInitials: 'MV',
+        passed: true,
+        mealFlagsFixed: 0,
+        coinTestsQueued: 0,
+        sealsStaged: 0,
+        violationsFound: 0,
+        finesTotal: 0,
+        gamingRepDelta: 0,
+        summary: `Entry ${i}`,
+        findings: ['Clean'],
+      });
+    }
+    expect(state.auditLog).toHaveLength(AUDIT_LOG_TUNING.maxEntries);
   });
 });

@@ -1,0 +1,272 @@
+.hud-audit-modal {
+  inline-size: min(440px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-block-size: min(82dvh, 560px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--hud-accent);
+  border-radius: 14px;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.72);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--hud-font-size, 14px);
+  overflow: hidden;
+}
+
+.hud-audit-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.hud-audit-modal::backdrop {
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(2px);
+}
+
+.hud-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.hud-audit-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-inline-size: 0;
+}
+
+.hud-audit-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+
+.hud-audit-status {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--hud-ok);
+  background: rgba(22, 101, 52, 0.42);
+  color: #dcfce7;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-audit-status[data-pass='false'] {
+  border-color: var(--hud-danger);
+  background: var(--hud-danger-bg);
+  color: #fee2e2;
+}
+
+.hud-audit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hud-audit-meta {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--hud-muted);
+}
+
+.hud-audit-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.hud-audit-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+  text-align: center;
+}
+
+.hud-audit-metric-lbl {
+  font-size: 0.56rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--hud-muted);
+}
+
+.hud-audit-metric-val {
+  font-size: 0.84rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-audit-summary-line {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--hud-text);
+}
+
+.hud-audit-findings-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-audit-findings-title {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-audit-findings {
+  margin: 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.74rem;
+  color: var(--hud-muted);
+}
+
+.hud-audit-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 9px 14px;
+  border-top: 1px solid var(--hud-border);
+}
+
+/* Audit Log Tab */
+.hud-audit-log-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-audit-log-view[hidden] {
+  display: none !important;
+}
+
+.hud-audit-filters {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.hud-audit-filter-btn {
+  min-inline-size: 0;
+  min-block-size: 1.75rem;
+  padding: 3px 6px;
+  font-size: 0.68rem;
+}
+
+.hud-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-block-size: min(46vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hud-audit-empty {
+  margin: 0;
+  padding: 12px 8px;
+  border: 1px dashed var(--hud-border);
+  border-radius: 8px;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--hud-muted);
+}
+
+.hud-audit-row {
+  appearance: none;
+  inline-size: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+  color: var(--hud-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.hud-audit-row[data-pass='false'] {
+  border-color: var(--hud-danger);
+}
+
+.hud-audit-row:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud-audit-row:hover {
+    border-color: var(--hud-accent);
+  }
+}
+
+.hud-audit-row-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hud-audit-row-time {
+  font-size: 0.62rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-muted);
+}
+
+.hud-audit-row-kind {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hud-accent);
+  color: #bae6fd;
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-audit-row-kind[data-kind='gaming_surprise'],
+.hud-audit-row-kind[data-kind='gaming_visit'] {
+  border-color: var(--hud-warn);
+  color: #fde68a;
+}
+
+.hud-audit-row-summary {
+  font-size: 0.7rem;
+  line-height: 1.25;
+  color: var(--hud-muted);
+}
+
+@media (forced-colors: active) {
+  .hud-audit-modal,
+  .hud-audit-metric,
+  .hud-audit-row,
+  .hud-audit-empty {
+    background: Canvas;
+    color: CanvasText;
+    border-color: ButtonText;
+  }
+}

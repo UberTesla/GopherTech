@@ -32,6 +32,7 @@ import type {
   CompKind,
   DisciplineLevel,
   FaultDef,
+  FaultId,
   GridPos,
   InspectorState,
   InspectorVisitType,
@@ -187,6 +188,7 @@ export type EntityInspectionSnapshot =
       readonly actionRemainingSec: number;
       readonly actionTotalSec: number;
       readonly tipBoostTimer: number;
+      readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
       readonly activityLog: readonly ActivityLogEntry[];
     }
   | {
@@ -1137,6 +1139,7 @@ export class GameScene extends Phaser.Scene {
         actionRemainingSec: tech.actionRemainingSec,
         actionTotalSec: tech.actionTotalSec ?? 0,
         tipBoostTimer: tech.tipBoostTimer ?? 0,
+        knownFaults: { ...tech.knownFaults },
         activityLog: tech.activityLog ?? [],
       });
       return;

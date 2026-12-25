@@ -6,6 +6,7 @@ import type {
   SlotTech,
 } from './types';
 import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
+import { appendAuditReport } from './auditLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
@@ -36,7 +37,7 @@ import {
 } from './policyConfig';
 import type { PolicyBandwidthSnapshot } from './policyConfig';
 import { getTaskPriority } from './priorities';
-import { getPromotionEligibility, getTechTier, promoteStaff } from './progression';
+import { getPromotionEligibility, getStaffFullName, getTechTier, promoteStaff } from './progression';
 import { clampReputation } from './worldSetup';
 
 export function setFloorPolicy<K extends PolicyKey>(
@@ -144,6 +145,9 @@ export function applyGamingFine(
 
 export function runGamingAuditChecks(state: SimState): number {
   let violations = 0;
+  let finesTotal = 0;
+  const findings: string[] = [];
+  const repBefore = getGamingMood(state);
   const isSurprise = Boolean(state.inspector.isSurpriseAudit);
 
   for (const m of state.machines) {
@@ -154,7 +158,7 @@ export function runGamingAuditChecks(state: SimState): number {
         entry.auditResolved = true;
         const primaryInitials = entry.initials.split('+')[0];
         const offender = state.techs.find((t) => getStaffInitials(t) === primaryInitials);
-        applyGamingFine(
+        const fine = applyGamingFine(
           state,
           'minor',
           'Missing MEAL sign-off found during Gaming audit',
@@ -162,12 +166,16 @@ export function runGamingAuditChecks(state: SimState): number {
           undefined,
           offender ? { logOnlyTechId: offender.id } : undefined,
         );
+        finesTotal += fine.cashFine;
+        findings.push(`${m.id.toUpperCase()}: Missing MEAL sign-off (-$${fine.cashFine})`);
         violations += 1;
         machineViolations += 1;
       }
     }
     if (m.needsCoinTest && m.state === 'IN_USE') {
-      applyGamingFine(state, 'moderate', 'Cabinet in play with uncleared NEEDS_COIN_TEST', m.id);
+      const fine = applyGamingFine(state, 'moderate', 'Cabinet in play with uncleared NEEDS_COIN_TEST', m.id);
+      finesTotal += fine.cashFine;
+      findings.push(`${m.id.toUpperCase()}: In play with uncleared Coin Test (-$${fine.cashFine})`);
       violations += 1;
       machineViolations += 1;
     }
@@ -181,6 +189,27 @@ export function runGamingAuditChecks(state: SimState): number {
         note: 'Surprise audit: CLEAN',
       });
     }
+  }
+
+  if (isSurprise || violations > 0) {
+    appendAuditReport(state, {
+      kind: isSurprise ? 'gaming_surprise' : 'gaming_visit',
+      auditorName: 'Gaming Inspector',
+      auditorInitials: 'GB',
+      passed: violations === 0,
+      mealFlagsFixed: 0,
+      coinTestsQueued: 0,
+      sealsStaged: 0,
+      violationsFound: violations,
+      finesTotal,
+      gamingRepDelta: Math.round(getGamingMood(state) - repBefore),
+      summary:
+        violations === 0
+          ? 'All cabinets passed Gaming inspection cleanly.'
+          : `${violations} violation(s) found · $${finesTotal.toLocaleString()} in fines.`,
+      findings:
+        findings.length > 0 ? findings : ['All cabinets passed Gaming inspection cleanly.'],
+    });
   }
   return violations;
 }
@@ -339,6 +368,7 @@ export function completeInternalAudit(
   let mealFixed = 0;
   let coinTestsQueued = 0;
   let sealsStaged = 0;
+  const findings: string[] = [];
   const initials = getStaffInitials(tech);
 
   for (const m of state.machines) {
@@ -362,6 +392,7 @@ export function completeInternalAudit(
       }
     }
     if (cabFixed > 0) {
+      findings.push(`Cleared ${cabFixed} MEAL flag(s) on ${m.id.toUpperCase()}`);
       appendMealEntry(m, {
         timestampSec: state.elapsedSec,
         initials,
@@ -380,23 +411,38 @@ export function completeInternalAudit(
     ) {
       m.coinTestQueued = true;
       coinTestsQueued += 1;
+      findings.push(`Queued Coin Test on ${m.id.toUpperCase()}`);
     }
     if (m.state === 'AWAITING_INSPECTOR' && state.inspector.status !== 'ON_SITE') {
       if (setMachineOos(state, m.id, 'AWAITING_BOARD', tech, 'Staged by internal audit for Gaming seal visit')) {
         sealsStaged += 1;
+        findings.push(`Staged ${m.id.toUpperCase()} OOS — AWAITING GAMING`);
       }
     }
   }
 
   tech.stamina = Math.max(0, tech.stamina - AUDIT_TUNING.staminaCost);
   adjustGamingMood(state, AUDIT_TUNING.cleanAuditMoodBonus, 'Clean internal audit buffer');
-  appendTechLog(
-    state,
-    tech,
-    'AUDIT DONE',
-    `Fixed ${mealFixed} MEAL, queued ${coinTestsQueued} coin test(s), staged ${sealsStaged} seal job(s)`,
-    'ok',
-  );
+  const summary =
+    mealFixed === 0 && coinTestsQueued === 0 && sealsStaged === 0
+      ? 'Clean internal pass — no compliance issues found.'
+      : `Fixed ${mealFixed} MEAL, queued ${coinTestsQueued} coin test(s), staged ${sealsStaged} seal job(s)`;
+  appendAuditReport(state, {
+    kind: 'internal',
+    auditorName: getStaffFullName(tech),
+    auditorInitials: initials,
+    passed: mealFixed === 0 && coinTestsQueued === 0,
+    mealFlagsFixed: mealFixed,
+    coinTestsQueued,
+    sealsStaged,
+    violationsFound: mealFixed + coinTestsQueued,
+    finesTotal: 0,
+    gamingRepDelta: AUDIT_TUNING.cleanAuditMoodBonus,
+    summary,
+    findings:
+      findings.length > 0 ? findings : ['All cabinets passed internal compliance checks cleanly.'],
+  });
+  appendTechLog(state, tech, 'AUDIT DONE', summary, 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'AUDIT CLEAN!', 'repair');
   return { mealFixed, coinTestsQueued, sealsStaged };
 }
