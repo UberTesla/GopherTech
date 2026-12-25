@@ -207,6 +207,13 @@ export interface TechFloorJob {
   kind: FloorJobKind;
 }
 
+export type TaskCategory =
+  | 'MALFUNCTIONS'
+  | 'INSTALLS'
+  | 'CUSTOMER_SERVICE'
+  | 'BENCH_REPAIR'
+  | 'ORDERS';
+
 export interface SlotTech {
   id: string;
   name: string;
@@ -239,6 +246,7 @@ export interface SlotTech {
   disciplineHistory?: DisciplineRecord[];
   suspended?: boolean;
   suspendedReason?: string;
+  taskPriorities?: Record<TaskCategory, number>;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 
@@ -312,5 +320,7 @@ export interface SimState {
   events: SimEvent[];
   partsInventory: Record<PartType, PartStock>;
   partOrders: PartOrder[];
+  partParLevels?: Partial<Record<PartType, number>>;
+  autoRestockEnabled?: boolean;
   inspector: InspectorState;
 }

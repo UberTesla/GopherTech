@@ -155,6 +155,12 @@
   gap: 5px;
 }
 
+.hud-entity-prio-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .hud-entity-btn {
   min-inline-size: 0;
   font-size: 0.74rem;

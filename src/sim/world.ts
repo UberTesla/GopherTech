@@ -1,4 +1,4 @@
-import type { DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TechOverride, TechState, TechTier, SlotTech } from './types';
+import type { DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
@@ -6,7 +6,8 @@ import { FAULTS_BY_ID } from './faults';
 import { createMachine, tickMachine, togglePower } from './machine';
 import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
-import { tickPartOrders } from './parts';
+import { runBenchAutoRestock, tickPartOrders } from './parts';
+import { getEffectiveTaskPriorities } from './priorities';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
 import { findNearestTilePath } from './techHelpers';
@@ -121,8 +122,30 @@ export {
   orderPart,
   recycleBrokenPart,
   restoreDonorMachine,
+  runBenchAutoRestock,
   swapPartFromDonor,
 } from './parts';
+export {
+  AUTO_RESTOCK_TUNING,
+  DEFAULT_PART_PAR_LEVELS,
+  DEFAULT_TASK_PRIORITIES,
+  PRIORITY_LABELS,
+  TASK_CATEGORIES,
+  TASK_CATEGORY_LABELS,
+  TASK_CATEGORY_SHORT,
+  clampPriorityLevel,
+  cycleTechTaskPriority,
+  getDefaultTaskPriorities,
+  getEffectivePartParLevels,
+  getEffectiveTaskPriorities,
+  getPartParLevel,
+  getRelevantTaskCategories,
+  getTaskPriority,
+  getTicketTaskCategory,
+  setAutoRestockEnabled,
+  setPartParLevel,
+  setTechTaskPriority,
+} from './priorities';
 
 export function tickWorld(
   state: SimState,
@@ -155,6 +178,8 @@ export function tickWorld(
   tickInspector(state, dtSec);
   // Advance pending Parts Cage replenishment orders
   tickPartOrders(state, dtSec);
+  // Bench Tech automatic Standard replenishment when below par levels
+  runBenchAutoRestock(state);
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
@@ -399,6 +424,7 @@ export interface StaffSnapshot {
   readonly disciplineLabel: string;
   readonly suspended: boolean;
   readonly suspendedReason?: string;
+  readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
   readonly state: TechState;
   readonly stamina: number;
   readonly wage: number;
@@ -458,6 +484,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       disciplineLabel: DISCIPLINE_LABELS[discLevel],
       suspended: Boolean(tech.suspended),
       ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
+      taskPriorities: getEffectiveTaskPriorities(tech),
       state: tech.state,
       stamina: tech.stamina,
       wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,

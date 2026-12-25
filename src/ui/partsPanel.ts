@@ -1,6 +1,13 @@
 import './partsPanel.css';
 import type { PartOrder, PartStock, PartType } from '../sim/types';
-import { PARTS_TUNING, PART_TYPES, getPartOrderCost, getPartSalvageValue } from '../sim/world';
+import {
+  AUTO_RESTOCK_TUNING,
+  DEFAULT_PART_PAR_LEVELS,
+  PARTS_TUNING,
+  PART_TYPES,
+  getPartOrderCost,
+  getPartSalvageValue,
+} from '../sim/world';
 import { createTimerRing } from './timerRing';
 import type { TimerRingController } from './timerRing';
 
@@ -12,12 +19,20 @@ export const PART_LABELS: Readonly<Record<PartType, string>> = {
   POWER_SUPPLY: 'Power Supply',
 };
 
+export interface PartsRestockSnapshot {
+  readonly enabled: boolean;
+  readonly parLevels: Readonly<Record<PartType, number>>;
+  readonly hasBenchTech: boolean;
+}
+
 export interface PartsPanelCallbacks {
   onOrderPart: (partType: PartType, qty: number, rush: boolean) => void;
   onRecyclePart: (partType: PartType, qty: number) => void;
   onCancelOrder?: (orderId: string) => void;
   onMoveCage?: () => void;
   onStoreCage?: () => void;
+  onToggleAutoRestock?: (enabled: boolean) => void;
+  onSetPartParLevel?: (partType: PartType, par: number) => void;
 }
 
 export interface PartsPanelController {
@@ -26,6 +41,7 @@ export interface PartsPanelController {
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
     cageCountOnFloor?: number,
+    restock?: PartsRestockSnapshot,
   ) => { outCount: number; orderCount: number; coreCount: number };
 }
 
@@ -90,11 +106,28 @@ export function createPartsPanel(
   const list = createEl('ul', 'hud-parts-list');
   list.setAttribute('role', 'list');
 
+  let restockEnabled = false;
+  const currentParLevels: Record<PartType, number> = { ...DEFAULT_PART_PAR_LEVELS };
+
+  const restockBar = createEl('div', 'hud-parts-restock-bar');
+  const restockLabel = createEl('span', 'hud-parts-qty-label', 'Auto-Restock');
+  const restockToggle = createEl('button', 'hud-btn hud-parts-restock-btn', 'OFF');
+  restockToggle.type = 'button';
+  restockToggle.setAttribute('aria-pressed', 'false');
+  restockToggle.dataset.tooltip = 'Bench Tech places Standard orders when stock drops below Par';
+  restockToggle.addEventListener('click', () => {
+    callbacks.onToggleAutoRestock?.(!restockEnabled);
+  });
+  restockBar.append(restockLabel, restockToggle);
+
   const rowRefs = new Map<
     PartType,
     {
       row: HTMLLIElement;
       counts: HTMLSpanElement;
+      parVal: HTMLSpanElement;
+      parDownBtn: HTMLButtonElement;
+      parUpBtn: HTMLButtonElement;
       orderBtn: HTMLButtonElement;
       rushBtn: HTMLButtonElement;
       recycleBtn: HTMLButtonElement;
@@ -135,6 +168,25 @@ export function createPartsPanel(
     const counts = createEl('span', 'hud-parts-counts', '0 good');
     head.append(name, counts);
 
+    const parWrap = createEl('div', 'hud-parts-par-row');
+    parWrap.append(createEl('span', 'hud-parts-par-label', 'Par'));
+    const parDownBtn = createEl('button', 'hud-btn hud-parts-par-btn', '−');
+    parDownBtn.type = 'button';
+    parDownBtn.setAttribute('aria-label', `Decrease ${PART_LABELS[part]} par level`);
+    const parVal = createEl('span', 'hud-parts-par-val', String(currentParLevels[part]));
+    const parUpBtn = createEl('button', 'hud-btn hud-parts-par-btn', '+');
+    parUpBtn.type = 'button';
+    parUpBtn.setAttribute('aria-label', `Increase ${PART_LABELS[part]} par level`);
+    parDownBtn.addEventListener('click', () => {
+      const next = Math.max(AUTO_RESTOCK_TUNING.minParLevel, currentParLevels[part] - 1);
+      callbacks.onSetPartParLevel?.(part, next);
+    });
+    parUpBtn.addEventListener('click', () => {
+      const next = Math.min(AUTO_RESTOCK_TUNING.maxParLevel, currentParLevels[part] + 1);
+      callbacks.onSetPartParLevel?.(part, next);
+    });
+    parWrap.append(parDownBtn, parVal, parUpBtn);
+
     const actions = createEl('div', 'hud-parts-actions');
     const salvage = getPartSalvageValue(part);
 
@@ -153,7 +205,7 @@ export function createPartsPanel(
     );
     recycleBtn.type = 'button';
     recycleBtn.setAttribute('aria-disabled', 'true');
-    const ref = { row, counts, orderBtn, rushBtn, recycleBtn, broken: 0 };
+    const ref = { row, counts, parVal, parDownBtn, parUpBtn, orderBtn, rushBtn, recycleBtn, broken: 0 };
     if (!isPaper) {
       recycleBtn.addEventListener('click', () => {
         if (ref.broken <= 0) return;
@@ -162,7 +214,7 @@ export function createPartsPanel(
     }
 
     actions.append(orderBtn, rushBtn, recycleBtn);
-    row.append(head, actions);
+    row.append(head, parWrap, actions);
     list.append(row);
     rowRefs.set(part, ref);
   }
@@ -192,14 +244,26 @@ export function createPartsPanel(
   });
   cageActions.append(moveCageBtn, storeCageBtn);
 
-  panel.append(qtyBar, list, ordersBox, cageActions);
+  panel.append(qtyBar, restockBar, list, ordersBox, cageActions);
   area.append(toggle, panel);
 
   function update(
     inventory: Readonly<Record<PartType, PartStock>>,
     orders: readonly PartOrder[],
     cageCountOnFloor = 1,
+    restock?: PartsRestockSnapshot,
   ): { outCount: number; orderCount: number; coreCount: number } {
+    if (restock) {
+      restockEnabled = restock.enabled;
+      restockToggle.textContent = restock.enabled ? 'ON' : 'OFF';
+      restockToggle.setAttribute('aria-pressed', String(restock.enabled));
+      restockToggle.dataset.tooltip = restock.hasBenchTech
+        ? 'Bench Tech places Standard orders when stock drops below Par'
+        : 'Requires an active Bench Tech with Auto-Orders enabled';
+      for (const part of PART_TYPES) {
+        currentParLevels[part] = restock.parLevels[part] ?? DEFAULT_PART_PAR_LEVELS[part];
+      }
+    }
     currentCageCount = cageCountOnFloor;
     const noCage = cageCountOnFloor <= 0;
     moveCageBtn.setAttribute('aria-disabled', String(noCage));
@@ -222,6 +286,9 @@ export function createPartsPanel(
       coreCount += stock.broken;
       ref.broken = stock.broken;
       ref.row.dataset.low = String(stock.good === 0);
+      ref.parVal.textContent = String(currentParLevels[part]);
+      ref.parDownBtn.setAttribute('aria-disabled', String(currentParLevels[part] <= AUTO_RESTOCK_TUNING.minParLevel));
+      ref.parUpBtn.setAttribute('aria-disabled', String(currentParLevels[part] >= AUTO_RESTOCK_TUNING.maxParLevel));
       ref.counts.textContent = isPaper
         ? `${stock.good} good`
         : `${stock.good} good · ${stock.broken} core`;

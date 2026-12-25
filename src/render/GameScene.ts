@@ -6,6 +6,7 @@ import { FAULTS_BY_ID } from '../sim/faults';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
+import { getEffectiveTaskPriorities } from '../sim/priorities';
 import {
   getPromotionEligibility,
   getStaffFullName,
@@ -27,6 +28,7 @@ import type {
   SimState,
   StaffRole,
   StaffRoleBadge,
+  TaskCategory,
   TechOverride,
   TechState,
   Ticket,
@@ -148,6 +150,7 @@ export type EntityInspectionSnapshot =
       readonly suspended: boolean;
       readonly suspendedReason?: string;
       readonly eligibleMentors: readonly { id: string; fullName: string; roleBadge: StaffRoleBadge }[];
+      readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
       readonly state: TechState;
       readonly stamina: number;
       readonly carriedPart: PartType | null;
@@ -947,6 +950,7 @@ export class GameScene extends Phaser.Scene {
         suspended: Boolean(tech.suspended),
         ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
         eligibleMentors,
+        taskPriorities: getEffectiveTaskPriorities(tech),
         state: tech.state,
         stamina: tech.stamina,
         carriedPart: tech.carriedPart,

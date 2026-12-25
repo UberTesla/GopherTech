@@ -1,7 +1,14 @@
 import './staffPanel.css';
 import { FAULT_CATALOG } from '../sim/faults';
+import {
+  PRIORITY_LABELS,
+  TASK_CATEGORIES,
+  TASK_CATEGORY_LABELS,
+  TASK_CATEGORY_SHORT,
+  getRelevantTaskCategories,
+} from '../sim/priorities';
 import { TECH_TUNING } from '../sim/tech';
-import type { FaultId, StaffRole, TechState } from '../sim/types';
+import type { FaultId, StaffRole, TaskCategory, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
 import { FAULT_META } from './inspector';
 import { createTimerRing } from './timerRing';
@@ -19,6 +26,7 @@ export interface StaffPanelCallbacks {
   onPairTechs?: (traineeId: string, mentorId: string) => void;
   onUnpairTech?: (techId: string) => void;
   onClearDiscipline?: (techId: string) => void;
+  onCycleTaskPriority?: (techId: string, category: TaskCategory) => void;
 }
 
 export interface StaffPanelController {
@@ -84,6 +92,7 @@ interface StaffRowRefs {
   wageEl: HTMLSpanElement;
   summaryEl: HTMLElement;
   pills: Map<FaultId, HTMLSpanElement>;
+  prioChips: Map<TaskCategory, HTMLButtonElement>;
   promoRow: HTMLDivElement;
   promoteBtn: HTMLButtonElement;
   promoteBenchBtn: HTMLButtonElement;
@@ -192,7 +201,21 @@ export function createStaffPanel(
     statusLine.append(stateWrap, staminaWrap);
 
     const details = createEl('details', 'hud-staff-mastery');
-    const summaryEl = createEl('summary', undefined, 'Mastery');
+    const summaryEl = createEl('summary', undefined, 'Mastery · Tasks');
+    const prioWrap = createEl('div', 'hud-staff-prio-wrap');
+    prioWrap.setAttribute('aria-label', 'Task priorities');
+    const prioChips = new Map<TaskCategory, HTMLButtonElement>();
+    for (const cat of TASK_CATEGORIES) {
+      const chip = createEl('button', 'hud-btn hud-prio-chip', `${TASK_CATEGORY_SHORT[cat]}: Off`);
+      chip.type = 'button';
+      chip.dataset.level = '0';
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callbacks.onCycleTaskPriority?.(member.id, cat);
+      });
+      prioChips.set(cat, chip);
+      prioWrap.append(chip);
+    }
     const grid = createEl('div', 'hud-staff-mastery-grid');
     const pills = new Map<FaultId, HTMLSpanElement>();
     for (const f of FAULT_CATALOG) {
@@ -200,7 +223,7 @@ export function createStaffPanel(
       pills.set(f.id, pill);
       grid.append(pill);
     }
-    details.append(summaryEl, grid);
+    details.append(summaryEl, prioWrap, grid);
 
     const overrideRow = createEl('div', 'hud-staff-override-row');
     overrideRow.hidden = true;
@@ -234,7 +257,7 @@ export function createStaffPanel(
     pairBtn.hidden = true;
 
     const ref: StaffRowRefs = {
-      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
+      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioChips, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
@@ -401,11 +424,22 @@ export function createStaffPanel(
         pill.dataset.tooltip = `${FAULT_META[f.id].label}: ${val}% mastery${val >= 100 ? ' (autonomous)' : ' (needs 100% for autonomous repair)'}`;
       }
 
+      const relevantCats = new Set(getRelevantTaskCategories(member.role));
+      for (const cat of TASK_CATEGORIES) {
+        const chip = ref.prioChips.get(cat)!;
+        chip.hidden = !relevantCats.has(cat);
+        if (chip.hidden) continue;
+        const lvl = Math.max(0, Math.min(3, Math.round(member.taskPriorities[cat] ?? 0))) as 0 | 1 | 2 | 3;
+        chip.textContent = `${TASK_CATEGORY_SHORT[cat]}: ${PRIORITY_LABELS[lvl]}`;
+        chip.dataset.level = String(lvl);
+        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${PRIORITY_LABELS[lvl]} (click to cycle)`;
+      }
+
       ref.summaryEl.textContent = member.role === 'lead_tech'
-        ? 'Mastery (All)'
+        ? 'Mastery (All) · Tasks'
         : member.role === 'bench_tech'
-          ? 'Bench Specialist'
-          : `Mastery (${masteredCount}/${FAULT_CATALOG.length})`;
+          ? 'Bench · Tasks'
+          : `Mastery (${masteredCount}/${FAULT_CATALOG.length}) · Tasks`;
 
       ref.overrideRow.hidden = !member.override;
       if (member.override) {

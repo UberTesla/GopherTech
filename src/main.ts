@@ -12,6 +12,7 @@ import {
   completeDiagnosticRepair,
   completeManualDiagnosis,
   countPartsCages,
+  cycleTechTaskPriority,
   debugAdjustCash,
   debugDeliverPartOrders,
   debugSetGamingInspector,
@@ -25,6 +26,8 @@ import {
   findFirstPartsCage,
   forceReopenWithoutCoinTest,
   getDebugSnapshot,
+  getEffectivePartParLevels,
+  getTaskPriority,
   hireTech,
   moveMachine,
   movePartsCage,
@@ -41,7 +44,9 @@ import {
   runCoinTest,
   runDiagnosticAction,
   scheduleInspector,
+  setAutoRestockEnabled,
   setMachineOos,
+  setPartParLevel,
   setSpeed,
   startDiagnosticSession,
   storeMachine,
@@ -148,6 +153,18 @@ export const hud = initHud({
     const next = clearDisciplineStep(gameScene.getSimState(), techId);
     gameScene.notifyHud();
     return next !== null;
+  },
+  onCycleTaskPriority: (techId, category) => {
+    const next = cycleTechTaskPriority(gameScene.getSimState(), techId, category);
+    if (next !== null) gameScene.notifyHud();
+  },
+  onToggleAutoRestock: (enabled) => {
+    setAutoRestockEnabled(gameScene.getSimState(), enabled);
+    gameScene.notifyHud();
+  },
+  onSetPartParLevel: (partType, par) => {
+    setPartParLevel(gameScene.getSimState(), partType, par);
+    gameScene.notifyHud();
   },
   onRunCoinTest: (machineId) => {
     const ok = runCoinTest(gameScene.getSimState(), machineId);
@@ -349,6 +366,13 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     analytics,
     getDebugSnapshot(state),
     countPartsCages(state.grid),
+    {
+      enabled: Boolean(state.autoRestockEnabled),
+      parLevels: getEffectivePartParLevels(state),
+      hasBenchTech: state.techs.some(
+        (t) => t.role === 'bench_tech' && !t.suspended && getTaskPriority(t, 'ORDERS') > 0,
+      ),
+    },
   );
 });
 

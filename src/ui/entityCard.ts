@@ -1,7 +1,14 @@
 import './entityCard.css';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import type { GridPos, InspectorVisitType } from '../sim/types';
+import {
+  PRIORITY_LABELS,
+  TASK_CATEGORIES,
+  TASK_CATEGORY_LABELS,
+  TASK_CATEGORY_SHORT,
+  getRelevantTaskCategories,
+} from '../sim/priorities';
+import type { GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
 import { createTimerRing } from './timerRing';
 
 export interface EntityCardCallbacks {
@@ -14,6 +21,7 @@ export interface EntityCardCallbacks {
   onPairTechs: (traineeId: string, mentorId: string) => void;
   onUnpairTech: (techId: string) => void;
   onClearDiscipline: (techId: string) => void;
+  onCycleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
@@ -139,8 +147,22 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
   });
+  const techPrioRow = createEl('div', 'hud-entity-prio-row');
+  techPrioRow.setAttribute('aria-label', 'Task priorities');
+  const techPrioChips = new Map<TaskCategory, HTMLButtonElement>();
+  for (const cat of TASK_CATEGORIES) {
+    const chip = createEl('button', 'hud-btn hud-prio-chip', `${TASK_CATEGORY_SHORT[cat]}: Off`);
+    chip.type = 'button';
+    chip.dataset.level = '0';
+    chip.addEventListener('click', () => {
+      if (currentTechId) callbacks.onCycleTaskPriority?.(currentTechId, cat);
+    });
+    techPrioChips.set(cat, chip);
+    techPrioRow.append(chip);
+  }
+
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techRosterBtn);
-  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techActions);
+  techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioRow, techActions);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');
@@ -295,6 +317,17 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       techStaminaBar.value = pct;
       techStaminaBar.dataset.tone = pct < 25 ? 'high' : pct < 55 ? 'warn' : 'ok';
       techStaminaVal.textContent = `${pct}%`;
+
+      const relevantCats = new Set(getRelevantTaskCategories(entity.role));
+      for (const cat of TASK_CATEGORIES) {
+        const chip = techPrioChips.get(cat)!;
+        chip.hidden = !relevantCats.has(cat);
+        if (chip.hidden) continue;
+        const lvl = Math.max(0, Math.min(3, Math.round(entity.taskPriorities[cat] ?? 0))) as 0 | 1 | 2 | 3;
+        chip.textContent = `${TASK_CATEGORY_SHORT[cat]}: ${PRIORITY_LABELS[lvl]}`;
+        chip.dataset.level = String(lvl);
+        chip.dataset.tooltip = `${TASK_CATEGORY_LABELS[cat]}: ${PRIORITY_LABELS[lvl]} (click to cycle)`;
+      }
 
       techOverrideEl.hidden = !entity.override;
       if (entity.override) {

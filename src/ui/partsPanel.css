@@ -85,6 +85,65 @@
   color: #ffffff;
 }
 
+.hud-parts-restock-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-parts-restock-btn {
+  min-inline-size: 3.4rem;
+  min-block-size: 1.65rem;
+  padding: 2px 10px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.hud-parts-restock-btn[aria-pressed='true'] {
+  border-color: var(--hud-ok);
+  background: rgba(22, 101, 52, 0.4);
+  color: #dcfce7;
+}
+
+.hud-parts-par-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.hud-parts-par-label {
+  margin-inline-end: auto;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+}
+
+.hud-parts-par-btn {
+  min-inline-size: 1.55rem;
+  min-block-size: 1.45rem;
+  padding: 0 4px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.hud-parts-par-val {
+  min-inline-size: 1.6rem;
+  text-align: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
 .hud-parts-list {
   list-style: none;
   margin: 0;

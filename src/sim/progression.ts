@@ -294,6 +294,7 @@ export function promoteStaff(
   if (tech.role === 'attendant') {
     tech.role = 'green_tech';
     tech.techTier = '0';
+    tech.taskPriorities = undefined;
     tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages['0'] * PROMOTION_TUNING.loyaltyWageDiscount);
     tech.promotedFromWithin = true;
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
@@ -330,6 +331,7 @@ export function promoteStaff(
     const nextRole = branch === 'lead' ? 'lead_tech' : 'bench_tech';
     tech.role = nextRole;
     tech.techTier = undefined;
+    tech.taskPriorities = undefined;
     tech.skill = clampStat(tech.skill + (branch === 'lead' ? PROMOTION_TUNING.tierSkillStep.lead : PROMOTION_TUNING.tierSkillStep.bench));
     tech.speed = clampStat(tech.speed + (branch === 'lead' ? PROMOTION_TUNING.tierSpeedStep.lead : PROMOTION_TUNING.tierSpeedStep.bench));
     tech.wagePerHour = Math.round(ROLE_DEFAULTS[nextRole].wagePerHour * PROMOTION_TUNING.loyaltyWageDiscount);

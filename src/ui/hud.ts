@@ -3,7 +3,7 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, Ticket } from '../sim/types';
+import type { DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -16,6 +16,7 @@ import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
+import type { PartsRestockSnapshot } from './partsPanel';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
@@ -45,6 +46,9 @@ export interface HudCallbacks {
   onPairTechs?: (traineeId: string, mentorId: string) => boolean;
   onUnpairTech?: (techId: string) => void;
   onClearDiscipline?: (techId: string) => boolean;
+  onCycleTaskPriority?: (techId: string, category: TaskCategory) => void;
+  onToggleAutoRestock?: (enabled: boolean) => void;
+  onSetPartParLevel?: (partType: PartType, par: number) => void;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
   onFocusTech?: (techId: string) => void;
@@ -93,6 +97,7 @@ export interface HudController {
     analytics?: MachineAnalyticsSnapshot,
     debug?: DebugSnapshot,
     cageCountOnFloor?: number,
+    restock?: PartsRestockSnapshot,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -110,7 +115,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.6.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -245,6 +250,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       if (callbacks.onStoreCage?.()) announce('Stashed Parts Cage in backroom');
       else announce('No Parts Cage on floor to stash');
     },
+    onToggleAutoRestock: (enabled) => {
+      callbacks.onToggleAutoRestock?.(enabled);
+      announce(enabled ? 'Auto-Restock enabled (Standard orders)' : 'Auto-Restock disabled');
+    },
+    onSetPartParLevel: (partType, par) => callbacks.onSetPartParLevel?.(partType, par),
   }, { embedded: true });
 
   const staffPanel = createStaffPanel({
@@ -262,6 +272,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
     onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
+    onCycleTaskPriority: (id, cat) => callbacks.onCycleTaskPriority?.(id, cat),
   }, { embedded: true });
 
   const ticketQueue = createTicketQueue({ embedded: true });
@@ -416,6 +427,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onPairTechs: (traineeId, mentorId) => announce(callbacks.onPairTechs?.(traineeId, mentorId) ? 'Techs paired for shadowing' : 'Cannot pair those techs'),
     onUnpairTech: (id) => { callbacks.onUnpairTech?.(id); announce('Tech unpaired'); },
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
+    onCycleTaskPriority: (id, cat) => callbacks.onCycleTaskPriority?.(id, cat),
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),
@@ -473,6 +485,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     analytics?: MachineAnalyticsSnapshot,
     debug?: DebugSnapshot,
     cageCountOnFloor?: number,
+    restock?: PartsRestockSnapshot,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -499,7 +512,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     }
 
     const tSummary = ticketQueue.update(tickets);
-    const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1) : { outCount: 0, orderCount: 0, coreCount: 0 };
+    const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
 

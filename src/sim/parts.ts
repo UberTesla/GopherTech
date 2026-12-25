@@ -6,6 +6,7 @@ import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
 import { autoClearOosForPart } from './overrides';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
+import { getPartParLevel, getTaskPriority } from './priorities';
 import {
   PART_COSTS,
   TECH_TUNING,
@@ -88,6 +89,7 @@ export function orderPart(
   partType: PartType,
   qty = 1,
   rush = false,
+  eventText?: string,
 ): PartOrder | null {
   if (!Number.isInteger(qty) || qty < 1) return null;
   const cost = getPartOrderCost(partType, qty, rush);
@@ -100,7 +102,7 @@ export function orderPart(
     existing.qty += qty;
     existing.cost = prevCost + cost;
     const cage = findPartsCageTile(state.grid);
-    emitFloorEvent(state, cage.x, cage.y, rush ? 'RUSH ORDER' : 'PART ORDERED', 'warn');
+    emitFloorEvent(state, cage.x, cage.y, eventText ?? (rush ? 'RUSH ORDER' : 'PART ORDERED'), 'warn');
     return existing;
   }
 
@@ -122,7 +124,7 @@ export function orderPart(
   state.partOrders.push(order);
 
   const cage = findPartsCageTile(state.grid);
-  emitFloorEvent(state, cage.x, cage.y, rush ? 'RUSH ORDER' : 'PART ORDERED', 'warn');
+  emitFloorEvent(state, cage.x, cage.y, eventText ?? (rush ? 'RUSH ORDER' : 'PART ORDERED'), 'warn');
   return order;
 }
 
@@ -193,6 +195,56 @@ function startBenchRefurb(tech: SlotTech, state: SimState, part: PartType): bool
   return true;
 }
 
+export function tryStartBenchRefurb(tech: SlotTech, state: SimState): boolean {
+  if (tech.role !== 'bench_tech' || tech.suspended || getTaskPriority(tech, 'BENCH_REPAIR') <= 0) {
+    return false;
+  }
+  const part = findNextRefurbCandidate(state);
+  if (part === null) return false;
+  if (isAdjacentToPartsCage(state.grid, tech.pos)) {
+    if (startBenchRefurb(tech, state, part)) {
+      if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
+      return true;
+    }
+    return false;
+  }
+  const path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true);
+  if (path === null) return false;
+  tech.refurbPart = part;
+  tech.path = path;
+  tech.state = 'WALKING_TO_PARTS';
+  if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
+  return true;
+}
+
+export function runBenchAutoRestock(state: SimState): PartOrder[] {
+  if (!state.autoRestockEnabled) return [];
+  const hasActiveBench = state.techs.some(
+    (t) =>
+      t.role === 'bench_tech' &&
+      !t.suspended &&
+      t.state !== 'RESTING' &&
+      getTaskPriority(t, 'ORDERS') > 0,
+  );
+  if (!hasActiveBench) return [];
+
+  const placed: PartOrder[] = [];
+  for (const part of PART_TYPES) {
+    const parLevel = getPartParLevel(state, part);
+    if (parLevel <= 0) continue;
+    const inFlightStandardQty = state.partOrders
+      .filter((o) => o.partType === part && !o.rush)
+      .reduce((sum, o) => sum + o.qty, 0);
+    const gap = parLevel - (state.partsInventory[part].good + inFlightStandardQty);
+    if (gap <= 0) continue;
+    const cost = getPartOrderCost(part, gap, false);
+    if (state.cash < cost) continue;
+    const order = orderPart(state, part, gap, false, 'AUTO-ORDER');
+    if (order) placed.push(order);
+  }
+  return placed;
+}
+
 export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): SlotTech {
   if (dtSec <= 0) return tech;
 
@@ -206,21 +258,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
         }
         return tech;
       }
-      const part = findNextRefurbCandidate(state);
-      if (part === null) return tech;
-      if (isAdjacentToPartsCage(state.grid, tech.pos)) {
-        if (startBenchRefurb(tech, state, part) && tech.override?.kind === 'RETURN_TO_FLOOR') {
-          tech.override = undefined;
-        }
-      } else {
-        const path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true);
-        if (path !== null) {
-          tech.refurbPart = part;
-          tech.path = path;
-          tech.state = 'WALKING_TO_PARTS';
-          if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
-        }
-      }
+      tryStartBenchRefurb(tech, state);
       return tech;
     }
 

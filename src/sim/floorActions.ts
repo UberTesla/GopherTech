@@ -2,6 +2,7 @@ import type { Machine, SimEventKind, SimState, SlotTech } from './types';
 import { releaseTechAssignments } from './overrides';
 import { findNearestWalkableAdjacent, findPath, isInBounds, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { getTaskPriority } from './priorities';
 
 const MAX_FLOOR_EVENTS = 40;
 
@@ -181,7 +182,7 @@ export function deployStoredMachine(
 }
 
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
-  if (tech.role === 'attendant' || tech.role === 'bench_tech') return false;
+  if (tech.role === 'attendant' || tech.suspended || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
   const candidates = state.machines
     .filter((m) => {

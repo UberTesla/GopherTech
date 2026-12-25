@@ -16,7 +16,12 @@ import {
   issueDiscipline,
   recordRookieShadowNeed,
 } from './hrCompliance';
-import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech } from './parts';
+import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech, tryStartBenchRefurb } from './parts';
+import {
+  AUTO_RESTOCK_TUNING,
+  getTaskPriority,
+  getTicketTaskCategory,
+} from './priorities';
 import { PROMOTION_TUNING, getTechTier } from './progression';
 import { setMachineOos } from './overrides';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
@@ -63,6 +68,27 @@ export {
   suspendStaff,
   unpairTech,
 } from './hrCompliance';
+export {
+  AUTO_RESTOCK_TUNING,
+  DEFAULT_PART_PAR_LEVELS,
+  DEFAULT_TASK_PRIORITIES,
+  PRIORITY_LABELS,
+  TASK_CATEGORIES,
+  TASK_CATEGORY_LABELS,
+  TASK_CATEGORY_SHORT,
+  clampPriorityLevel,
+  cycleTechTaskPriority,
+  getDefaultTaskPriorities,
+  getEffectivePartParLevels,
+  getEffectiveTaskPriorities,
+  getPartParLevel,
+  getRelevantTaskCategories,
+  getTaskPriority,
+  getTicketTaskCategory,
+  setAutoRestockEnabled,
+  setPartParLevel,
+  setTechTaskPriority,
+} from './priorities';
 
 function setTechActionTimer(tech: SlotTech, sec: number): void {
   tech.actionRemainingSec = sec;
@@ -86,18 +112,38 @@ function findTicketAndMachine(
   return { ticket, machine: state.machines[machineIndex], machineIndex };
 }
 
+function countUrgentMalfunctions(state: SimState): number {
+  let count = 0;
+  for (const t of state.tickets) {
+    if (t.status === 'RESOLVED') continue;
+    if (t.needsEscalation) {
+      count += 1;
+      continue;
+    }
+    if (t.status === 'OPEN' && t.severity === 1 && getTicketTaskCategory(t) === 'MALFUNCTIONS') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function claimNextTicket(
   tech: SlotTech,
   tickets: Ticket[],
   machines: Machine[],
   grid: Grid,
   inspectorOnSite = false,
+  exactPriority?: number,
 ): Ticket | null {
-  if (tech.role === 'bench_tech' || tech.suspended) return null;
+  if (tech.suspended) return null;
+  const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
   const machineById = new Map(machines.map((m) => [m.id, m]));
   const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
   const isRoleEligible = (t: Ticket): boolean => {
-    if (tech.role === 'lead_tech') return true;
+    const prio = getTaskPriority(tech, getTicketTaskCategory(t));
+    if (prio <= 0) return false;
+    if (exactPriority !== undefined && prio !== exactPriority) return false;
+    if (isLeadCapable) return true;
     const target = getTargetRole(t);
     if (tech.role === 'attendant') return !t.escalated && target === 'attendant';
     const tier = getTechTier(tech) ?? '0';
@@ -105,7 +151,7 @@ export function claimNextTicket(
     if (tier === 'I') {
       return !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
     }
-    return target === 'green_tech';
+    return target === 'green_tech' || (!t.escalated && target === 'attendant');
   };
   const candidates = tickets
     .filter((t) => {
@@ -113,7 +159,7 @@ export function claimNextTicket(
       const m = machineById.get(t.machineId);
       if (!m) return false;
       const isLeadTakeover =
-        tech.role === 'lead_tech' &&
+        isLeadCapable &&
         t.status === 'ASSIGNED' &&
         Boolean(t.needsEscalation) &&
         t.assignedTechId === t.escalatedByTechId &&
@@ -127,9 +173,13 @@ export function claimNextTicket(
       );
     })
     .sort((a, b) => {
+      const prioDiff =
+        getTaskPriority(tech, getTicketTaskCategory(b)) -
+        getTaskPriority(tech, getTicketTaskCategory(a));
+      if (prioDiff !== 0) return prioDiff;
       const boostDiff = (b.priorityBoost ? 1 : 0) - (a.priorityBoost ? 1 : 0);
       if (boostDiff !== 0) return boostDiff;
-      if (tech.role === 'lead_tech') {
+      if (isLeadCapable) {
         const needsEscDiff = (b.needsEscalation ? 1 : 0) - (a.needsEscalation ? 1 : 0);
         if (needsEscDiff !== 0) return needsEscDiff;
         const escDiff = (b.escalated ? 1 : 0) - (a.escalated ? 1 : 0);
@@ -171,7 +221,13 @@ export function tickTech(
   rng: () => number = Math.random,
 ): SlotTech {
   if (dtSec <= 0 || tech.suspended) return tech;
-  if (tech.role === 'bench_tech') return tickBenchTech(tech, dtSec, state);
+  if (
+    tech.role === 'bench_tech' &&
+    tech.refurbPart !== null &&
+    (tech.state === 'WALKING_TO_PARTS' || tech.state === 'REPAIRING')
+  ) {
+    return tickBenchTech(tech, dtSec, state);
+  }
   if ((tech.tipBoostTimer ?? 0) > 0) {
     tech.tipBoostTimer = Math.max(0, (tech.tipBoostTimer ?? 0) - dtSec);
   }
@@ -186,9 +242,41 @@ export function tickTech(
         }
         return tech;
       }
-      const claimedTicket = claimNextTicket(tech, state.tickets, state.machines, state.grid, state.inspector.status === 'ON_SITE');
-      const claimedJob = claimedTicket ? false : claimNextFloorJob(tech, state);
-      if ((claimedTicket || claimedJob) && tech.override?.kind === 'RETURN_TO_FLOOR') {
+      const inspectorOnSite = state.inspector.status === 'ON_SITE';
+      let claimed = false;
+      if (
+        tech.role === 'bench_tech' &&
+        getTaskPriority(tech, 'MALFUNCTIONS') > 0 &&
+        countUrgentMalfunctions(state) >= AUTO_RESTOCK_TUNING.urgentBackupThreshold
+      ) {
+        claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite) !== null;
+      }
+      if (!claimed) {
+        for (const level of [3, 2, 1] as const) {
+          if (tech.role === 'bench_tech' && getTaskPriority(tech, 'BENCH_REPAIR') === level) {
+            if (tryStartBenchRefurb(tech, state)) {
+              claimed = true;
+              break;
+            }
+          }
+          if (
+            getTaskPriority(tech, 'MALFUNCTIONS') === level ||
+            getTaskPriority(tech, 'CUSTOMER_SERVICE') === level
+          ) {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, level) !== null) {
+              claimed = true;
+              break;
+            }
+          }
+          if (getTaskPriority(tech, 'INSTALLS') === level) {
+            if (claimNextFloorJob(tech, state)) {
+              claimed = true;
+              break;
+            }
+          }
+        }
+      }
+      if (claimed && tech.override?.kind === 'RETURN_TO_FLOOR') {
         tech.override = undefined;
       }
       return tech;
@@ -453,7 +541,7 @@ export function tickTech(
           : 1;
         const pairMult = mentor ? HR_COMPLIANCE_TUNING.pairBreakageMultiplier : 1;
         const breakChance =
-          tech.role !== 'lead_tech' && mastery < TECH_TUNING.maxMastery
+          tech.role !== 'lead_tech' && tech.role !== 'bench_tech' && mastery < TECH_TUNING.maxMastery
             ? ((TECH_TUNING.maxMastery - mastery) / TECH_TUNING.maxMastery) *
               PARTS_TUNING.tuitionMaxBreakChance *
               tierMult *

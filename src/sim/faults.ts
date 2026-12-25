@@ -81,6 +81,6 @@ export function isFaultMastered(
   tech: Pick<SlotTech, 'role' | 'knownFaults'>,
   faultId: FaultId,
 ): boolean {
-  if (tech.role === 'lead_tech') return true;
+  if (tech.role === 'lead_tech' || tech.role === 'bench_tech') return true;
   return (tech.knownFaults[faultId] ?? 0) >= FAULT_TIMING_CONFIG.masteryThreshold;
 }

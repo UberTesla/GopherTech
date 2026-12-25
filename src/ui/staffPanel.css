@@ -239,6 +239,47 @@
   user-select: none;
 }
 
+.hud-staff-prio-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.hud-prio-chip {
+  min-inline-size: 0;
+  min-block-size: 1.55rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-surface);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--hud-muted);
+}
+
+.hud-prio-chip[data-level='0'] {
+  border-style: dashed;
+  opacity: 0.65;
+}
+
+.hud-prio-chip[data-level='1'] {
+  border-color: #64748b;
+  color: #cbd5e1;
+}
+
+.hud-prio-chip[data-level='2'] {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
+.hud-prio-chip[data-level='3'] {
+  border-color: var(--hud-ok);
+  background: rgba(22, 101, 52, 0.35);
+  color: #dcfce7;
+}
+
 .hud-staff-mastery-grid {
   display: flex;
   flex-wrap: wrap;
