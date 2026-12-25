@@ -1,4 +1,12 @@
 import type { CabinetFacing, CabinetModelId, Grid, GridPos, Machine, SimEventKind, SimState, SlotTech } from './types';
+import {
+  GUEST_TUNING,
+  applyJackpotHappinessAura,
+  clampHappiness,
+  enrollGuestOnHandPay,
+  getPatronHappiness,
+  kickGuestFromMachine,
+} from './guests';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile } from './pathfinding';
@@ -239,27 +247,28 @@ export function setCabinetParHold(
   if (Math.abs(nextPar - prevPar) < 1e-6) return false;
 
   if (machine.patronId !== null) {
-    const patron = state.patrons.find((p) => p.id === machine.patronId && p.state !== 'LEAVING');
-    if (patron) sendPatronLeaving(patron, state.grid);
-  }
-  for (const patron of state.patrons) {
-    if (patron.targetMachineId === machineId && patron.state === 'WALKING_TO_CABINET') {
-      sendPatronLeaving(patron, state.grid);
+    kickGuestFromMachine(state, machineId, 'hard_tilt');
+  } else {
+    for (const patron of state.patrons) {
+      if (patron.targetMachineId === machineId && patron.state === 'WALKING_TO_CABINET') {
+        sendPatronLeaving(patron, state.grid);
+      }
     }
   }
 
+  const latest = state.machines[idx];
   const note = `PAR ${prevPar}% -> ${nextPar}%`;
-  const nextState = machine.state === 'IN_USE' ? 'IDLE' : machine.state;
+  const nextState = latest.state === 'IN_USE' ? 'IDLE' : latest.state;
   const updated: Machine = {
-    ...machine,
+    ...latest,
     state: nextState,
-    patronId: machine.state === 'IN_USE' ? null : machine.patronId,
+    patronId: latest.state === 'IN_USE' ? null : latest.patronId,
     parHoldPct: nextPar,
     parChangeNote: note,
     needsCoinTest: true,
     coinTestQueued: false,
     coinTestReason: 'SECURE_SETTING',
-    mealLog: [...(machine.mealLog ?? [])],
+    mealLog: [...(latest.mealLog ?? [])],
   };
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
@@ -357,8 +366,15 @@ export function completeHandPay(
   };
 
   if (machine.patronId !== null) {
+    enrollGuestOnHandPay(state, machine.patronId);
     const patron = state.patrons.find((p) => p.id === machine.patronId && p.state !== 'LEAVING');
-    if (patron) sendPatronLeaving(patron, state.grid);
+    if (patron) {
+      patron.happiness = clampHappiness(getPatronHappiness(patron) + GUEST_TUNING.fastHandPayBonus);
+      applyJackpotHappinessAura(state, machine.pos, patron.id);
+      sendPatronLeaving(patron, state.grid);
+    }
+  } else {
+    applyJackpotHappinessAura(state, machine.pos);
   }
 
   appendMealEntry(updated, {

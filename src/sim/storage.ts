@@ -1,4 +1,5 @@
 import type { PartStock, SimState } from './types';
+import { ensurePatronTask31Fields } from './guests';
 import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
@@ -128,6 +129,7 @@ export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimS
       machines: parsed.state.machines.map(ensureMachineMealAndMetrics),
       storedMachines: parsed.state.storedMachines.map(ensureMachineMealAndMetrics),
       techs: parsed.state.techs.map(ensureTechHierarchyFields),
+      patrons: parsed.state.patrons.map(ensurePatronTask31Fields),
       events: [],
     };
   } catch {

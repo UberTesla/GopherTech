@@ -1,5 +1,6 @@
 import type { CabinetModelId, FaultId, Machine, MachineMetrics, MachineState, MealEntry, MealRole, SimState, SlotTech } from './types';
 import { ensureMachineTask30Fields, getCabinetDisplayName, getCabinetHoldMetrics } from './cabinets';
+import { getPatronHappiness } from './guests';
 
 export const MEAL_TUNING = {
   maxLogEntries: 25,
@@ -193,6 +194,7 @@ export interface MachineAnalyticsRow {
 
 export interface MachineAnalyticsSummary {
   readonly floorAvgUptimePct: number;
+  readonly floorAvgHappiness: number;
   readonly totalNetProfit: number;
   readonly flaggedCount: number;
   readonly donorCount: number;
@@ -256,8 +258,12 @@ export function getMachineAnalyticsSnapshot(state: SimState): MachineAnalyticsSn
   });
 
   const floorAvgUptimePct = rows.length > 0 ? Math.round(uptimeSum / rows.length) : 100;
+  const activePatrons = state.patrons.filter((p) => p.state !== 'LEAVING');
+  const floorAvgHappiness = activePatrons.length > 0
+    ? Math.round(activePatrons.reduce((sum, p) => sum + getPatronHappiness(p), 0) / activePatrons.length)
+    : 75;
   return {
     rows,
-    summary: { floorAvgUptimePct, totalNetProfit, flaggedCount, donorCount },
+    summary: { floorAvgUptimePct, floorAvgHappiness, totalNetProfit, flaggedCount, donorCount },
   };
 }

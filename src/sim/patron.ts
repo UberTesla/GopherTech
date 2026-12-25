@@ -1,5 +1,10 @@
-import type { Grid, GridPos, Patron, SimState } from './types';
+import type { Grid, GridPos, Patron, PatronTier, SimState } from './types';
 import { findCabinetInteractionTile } from './cabinets';
+import {
+  GUEST_TUNING,
+  PATRON_TIER_CONFIG,
+  pickWalkInTier,
+} from './guests';
 import { assignPatron } from './machine';
 import { findPath } from './pathfinding';
 
@@ -54,6 +59,7 @@ export function spawnPatronToIdleMachine(
   state: SimState,
   patronId: string,
   rng: () => number,
+  forcedTier?: PatronTier,
 ): Patron | null {
   const targetedIds = new Set(
     state.patrons
@@ -66,8 +72,15 @@ export function spawnPatronToIdleMachine(
   );
   if (openMachines.length === 0) return null;
 
-  const pick = Math.min(openMachines.length - 1, Math.floor(Math.max(0, rng()) * openMachines.length));
-  const targetMachine = openMachines[pick];
+  const tier = forcedTier ?? pickWalkInTier(state.reputation, rng);
+  const tierDef = PATRON_TIER_CONFIG[tier];
+  const preferred = openMachines.filter((m) =>
+    tierDef.preferredModels.includes(m.modelId ?? 'video'),
+  );
+  const pool = preferred.length > 0 ? preferred : openMachines;
+
+  const pick = Math.min(pool.length - 1, Math.floor(Math.max(0, rng()) * pool.length));
+  const targetMachine = pool[pick];
   const entrance = findEntranceTile(state.grid);
   const adjacent = findCabinetInteractionTile(state.grid, entrance, targetMachine);
   if (adjacent === null) return null;
@@ -84,8 +97,13 @@ export function spawnPatronToIdleMachine(
     state: 'WALKING_TO_CABINET',
     targetMachineId: targetMachine.id,
     path,
-    patience: PATRON_TUNING.defaultPatience,
+    patience: Math.max(25, Math.round(PATRON_TUNING.defaultPatience / tierDef.impatienceMultiplier)),
     sessionRemainingSec: PATRON_TUNING.minSessionSec + Math.max(0, Math.min(1, rng())) * sessionRange,
+    tier,
+    happiness: GUEST_TUNING.defaultHappiness,
+    isTracked: false,
+    trackedCoinIn: 0,
+    trackedNetWin: 0,
   };
   state.patrons.push(patron);
   return patron;

@@ -1,4 +1,4 @@
-import type { CabinetFacing, FaultId, InspectorStatus, SimSpeed, SimState } from './types';
+import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
   getCabinetModel,
@@ -9,10 +9,18 @@ import {
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import {
+  applyJackpotHappinessAura,
+  clampHappiness,
+  generateGuestName,
+  kickGuestFromMachine,
+  offerPlayersClub,
+} from './guests';
 import { startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { findNearestWalkableAdjacent } from './pathfinding';
+import { spawnPatronToIdleMachine } from './patron';
 import { TECH_TUNING } from './techHelpers';
 import { clampReputation, getCounters, pushEvent } from './worldSetup';
 
@@ -359,4 +367,64 @@ export function debugRotateCabinet(
   if (!target) return null;
   const facing = rotateCabinet(state, target.id);
   return facing !== null ? { id: target.id, facing } : null;
+}
+
+export function debugSpawnPatronByTier(state: SimState, tier: PatronTier): string | null {
+  const counters = getCounters(state);
+  const nextId = `patron-${counters.patron + 1}`;
+  const patron = spawnPatronToIdleMachine(state, nextId, () => 0.5, tier);
+  if (!patron) return null;
+  counters.patron += 1;
+  return patron.id;
+}
+
+export function debugSetPatronHappiness(
+  state: SimState,
+  value: number,
+  patronId?: string,
+): { id: string; happiness: number } | null {
+  const patron = patronId !== undefined
+    ? state.patrons.find((p) => p.id === patronId)
+    : state.patrons.find((p) => p.state !== 'LEAVING') ?? state.patrons[0];
+  if (!patron) return null;
+  patron.happiness = clampHappiness(value);
+  return { id: patron.id, happiness: patron.happiness };
+}
+
+export function debugPlayersClubAction(
+  state: SimState,
+  mode: 'force' | 'roll',
+  patronId?: string,
+): { id: string; joined: boolean; playerName?: string } | null {
+  const patron = patronId !== undefined
+    ? state.patrons.find((p) => p.id === patronId)
+    : state.patrons.find((p) => !p.isTracked && p.state !== 'LEAVING') ?? state.patrons[0];
+  if (!patron) return null;
+  if (mode === 'force') {
+    const name = patron.playerName ?? generateGuestName(state.patrons);
+    patron.isTracked = true;
+    patron.playerName = name;
+    emitFloorEvent(state, patron.x, patron.y, 'CLUB JOINED!', 'repair');
+    return { id: patron.id, joined: true, playerName: name };
+  }
+  const res = offerPlayersClub(state, patron.id);
+  return { id: patron.id, joined: res.joined, ...(res.playerName ? { playerName: res.playerName } : {}) };
+}
+
+export function debugTriggerHardTilt(state: SimState, machineId?: string): string | null {
+  const occupied = machineId !== undefined
+    ? state.machines.find((m) => m.id === machineId)
+    : state.machines.find((m) => m.patronId !== null && !m.pendingInstall && !m.pendingRemoval);
+  const targetId = debugTriggerFault(state, 'RAM_CLEAR_TILT', occupied?.id);
+  if (!targetId) return null;
+  kickGuestFromMachine(state, targetId, 'hard_tilt');
+  return targetId;
+}
+
+export function debugTriggerJackpotAura(state: SimState, machineId?: string): number {
+  const target = machineId !== undefined
+    ? state.machines.find((m) => m.id === machineId)
+    : state.machines.find((m) => m.state === 'IN_USE') ?? state.machines[0];
+  if (!target) return 0;
+  return applyJackpotHappinessAura(state, target.pos);
 }

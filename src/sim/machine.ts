@@ -265,6 +265,8 @@ export function tickMachine(
   machine: Machine,
   dtSec: number,
   rng: () => number = Math.random,
+  betMultiplier = 1,
+  impatienceMultiplier = 1,
 ): MachineTickResult {
   if (dtSec <= 0) {
     return {
@@ -280,7 +282,7 @@ export function tickMachine(
     case 'IN_USE': {
       const model = getCabinetModel(machine.modelId);
       const parHoldPct = getEffectiveParHoldPct(machine);
-      const coinInEarned = model.coinInPerSec * dtSec;
+      const coinInEarned = model.coinInPerSec * betMultiplier * dtSec;
       const basePayoutRatio = 1 - parHoldPct / 100;
       let payoutDeducted = coinInEarned * basePayoutRatio;
       let winPopupAmount = 0;
@@ -404,7 +406,7 @@ export function tickMachine(
         };
       }
 
-      const nextFrustration = machine.frustrationSec + dtSec;
+      const nextFrustration = machine.frustrationSec + dtSec * impatienceMultiplier;
       if (nextFrustration >= MACHINE_TUNING.maxFrustrationSec - MACHINE_TUNING.timerEpsilonSec) {
         return {
           machine: {

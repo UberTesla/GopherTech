@@ -1,5 +1,14 @@
 import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
-import { CABINET_MODELS, pickThemeName } from './cabinets';
+import { CABINET_MODELS, getEffectiveParHoldPct, pickThemeName } from './cabinets';
+import {
+  GUEST_TUNING,
+  applyJackpotHappinessAura,
+  clampHappiness,
+  getPatronBetMultiplier,
+  getPatronHappiness,
+  getPatronImpatienceMultiplier,
+  kickGuestFromMachine,
+} from './guests';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
@@ -110,18 +119,48 @@ export {
 } from './cabinets';
 export type { CabinetHoldMetrics, CabinetModelDef } from './cabinets';
 export {
+  COMP_CONFIG,
+  COMP_KINDS,
+  GUEST_TUNING,
+  PATRON_TIER_CONFIG,
+  PATRON_TIER_ORDER,
+  applyJackpotHappinessAura,
+  canIssueComp,
+  clampHappiness,
+  enrollGuestOnHandPay,
+  ensurePatronTask31Fields,
+  generateGuestName,
+  getPatronBetMultiplier,
+  getPatronDisplayName,
+  getPatronHappiness,
+  getPatronImpatienceMultiplier,
+  getPatronTier,
+  getPlayersClubJoinChance,
+  issueComp,
+  kickGuestFromMachine,
+  moveStaffToTile,
+  offerPlayersClub,
+  pickWalkInTier,
+} from './guests';
+export type { CompDef, PatronTierDef } from './guests';
+export {
   DEBUG_CONFIG,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugPlayersClubAction,
   debugRotateCabinet,
   debugSetGamingInspector,
   debugSetPartsStock,
+  debugSetPatronHappiness,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnPatronByTier,
   debugStaffAction,
   debugToggleCoinTest,
   debugTriggerFault,
+  debugTriggerHardTilt,
   debugTriggerJackpot,
+  debugTriggerJackpotAura,
   debugTriggerStumped,
   getDebugSnapshot,
 } from './debug';
@@ -216,8 +255,31 @@ export function tickWorld(
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
-    const result = tickMachine(state.machines[i], dtSec, rng);
+    const preMachine = state.machines[i];
+    const seatedPatron = preMachine.patronId !== null
+      ? state.patrons.find((p) => p.id === preMachine.patronId)
+      : undefined;
+    const betMult = getPatronBetMultiplier(seatedPatron);
+    const impMult = getPatronImpatienceMultiplier(seatedPatron);
+    const result = tickMachine(preMachine, dtSec, rng, betMult, impMult);
     const ms = result.machine.state;
+    if (seatedPatron) {
+      if (result.coinInEarned && result.coinInEarned > 0) {
+        seatedPatron.trackedCoinIn = (seatedPatron.trackedCoinIn ?? 0) + result.coinInEarned;
+        seatedPatron.trackedNetWin = (seatedPatron.trackedNetWin ?? 0) + (result.payoutDeducted ?? 0) - result.coinInEarned;
+        const parPct = getEffectiveParHoldPct(result.machine);
+        if (parPct <= GUEST_TUNING.looseParThreshold) {
+          seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.parHappinessDriftPerSec * dtSec);
+        } else if (parPct >= GUEST_TUNING.tightParThreshold) {
+          seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) - GUEST_TUNING.parHappinessDriftPerSec * dtSec);
+        }
+      }
+      if (ms === 'FAULTED' || ms === 'OUT_OF_SERVICE') {
+        seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) - GUEST_TUNING.faultWaitDrainPerSec * impMult * dtSec);
+      } else if (ms === 'JACKPOT_LOCKUP') {
+        seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) - GUEST_TUNING.lockupWaitDrainPerSec * impMult * dtSec);
+      }
+    }
     if (ms === 'IDLE' || ms === 'IN_USE') {
       result.machine.metrics = { ...result.machine.metrics, uptimeSec: result.machine.metrics.uptimeSec + dtSec };
     } else if (
@@ -232,11 +294,18 @@ export function tickWorld(
     }
     state.machines[i] = result.machine;
     if (result.winPopupAmount && result.winPopupAmount > 0) {
+      if (seatedPatron) {
+        seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.winHappinessGain);
+      }
       pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${result.winPopupAmount.toLocaleString()}!`, 'cash');
     }
     if (result.jackpotHitAmount && result.jackpotHitAmount > 0) {
       const lowCash = state.cash < result.jackpotHitAmount;
       result.machine.needsPayout = lowCash;
+      if (seatedPatron) {
+        seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.jackpotHappinessGain);
+      }
+      applyJackpotHappinessAura(state, result.machine.pos, seatedPatron?.id);
       pushEvent(
         state,
         result.machine.pos.x,
@@ -270,6 +339,9 @@ export function tickWorld(
     }
 
     if (result.machine.state === 'FAULTED' && result.machine.activeFaultId !== null) {
+      if (result.machine.activeFaultId === 'RAM_CLEAR_TILT' && result.machine.patronId !== null) {
+        kickGuestFromMachine(state, result.machine.id, 'hard_tilt');
+      }
       const hasActiveTicket = state.tickets.some(
         (t) => t.machineId === result.machine.id && t.status !== 'RESOLVED',
       );

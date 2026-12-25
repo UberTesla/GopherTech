@@ -5,7 +5,7 @@ import { defineConfig } from 'vite';
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version?: string;
 };
-const appVersion = pkg.version ?? '0.30.0';
+const appVersion = pkg.version ?? '0.31.0';
 
 function resolveCommitSha(): string {
   const envSha = process.env.GITHUB_SHA || process.env.VITE_GIT_SHA;

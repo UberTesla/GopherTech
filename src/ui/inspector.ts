@@ -46,6 +46,7 @@ export interface InspectorCallbacks {
   onForceReopen?: (machineId: string) => void;
   onRotate?: (machineId: string) => void;
   onSetParHold?: (machineId: string, pct: number) => void;
+  onKickGuest?: (machineId: string) => void;
   onClose: () => void;
 }
 
@@ -141,6 +142,7 @@ export function createCabinetInspector(
   let canTogglePower = false;
   let canRelocate = false;
   let canMove = false;
+  let canClearSeat = false;
   let canScheduleStandard = false;
   let canScheduleEmergency = false;
   let canRestoreDonor = false;
@@ -420,6 +422,14 @@ export function createCabinetInspector(
     callbacks.onRotate?.(currentMachineId);
   });
 
+  const clearSeatBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Clear Seat');
+  clearSeatBtn.type = 'button';
+  clearSeatBtn.setAttribute('aria-disabled', 'true');
+  clearSeatBtn.addEventListener('click', () => {
+    if (!canClearSeat || currentMachineId === null) return;
+    callbacks.onKickGuest?.(currentMachineId);
+  });
+
   const storeBtn = createEl('button', 'hud-btn hud-inspector-btn', 'To Storage');
   storeBtn.type = 'button';
   storeBtn.setAttribute('aria-disabled', 'true');
@@ -434,7 +444,7 @@ export function createCabinetInspector(
     onDispatchTech: callbacks.onDispatchTech,
   });
 
-  actions.append(priorityBtn, powerBtn, moveBtn, rotateBtn, storeBtn, inspectorOos.tagOosBtn);
+  actions.append(priorityBtn, powerBtn, moveBtn, rotateBtn, clearSeatBtn, storeBtn, inspectorOos.tagOosBtn);
   overviewPane.append(
     metricsStrip,
     holdBox,
@@ -769,6 +779,11 @@ export function createCabinetInspector(
     storeBtn.setAttribute('aria-disabled', String(!canRelocate));
     if (canRelocate) delete storeBtn.dataset.tooltip;
     else storeBtn.dataset.tooltip = 'Clear faults and tech assignments before storing';
+
+    canClearSeat = machine.patronId !== null;
+    clearSeatBtn.setAttribute('aria-disabled', String(!canClearSeat));
+    if (canClearSeat) clearSeatBtn.dataset.tooltip = 'Ask seated guest to vacate this cabinet';
+    else clearSeatBtn.dataset.tooltip = 'No guest currently seated';
   }
 
   return { element: panel, update };

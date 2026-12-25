@@ -2,7 +2,7 @@ import './debugPanel.css';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId } from '../sim/types';
+import type { FaultId, PatronTier } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -19,6 +19,11 @@ export interface DebugPanelCallbacks {
   onSimulateVariance?: (mode: DebugVarianceMode, machineId?: string) => string | null;
   onToggleCoinTest?: (machineId?: string) => void;
   onRotateCabinet?: (machineId?: string) => void;
+  onSpawnPatron?: (tier: PatronTier) => void;
+  onSetPatronHappiness?: (value: number) => void;
+  onPlayersClubDebug?: (mode: 'force' | 'roll') => void;
+  onTriggerHardTilt?: (machineId?: string) => void;
+  onTriggerJackpotAura?: (machineId?: string) => void;
 }
 
 export interface DebugPanelController {
@@ -189,10 +194,28 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }),
   );
 
+  // 8. Task 31: Guests & Mood
+  const task31Section = makeSection('Task 31: Guests & Mood');
+  task31Section.body.classList.add('hud-debug-grid-3');
+  task31Section.body.append(
+    makeDebugBtn('Spawn BRZ', () => callbacks.onSpawnPatron?.('bronze')),
+    makeDebugBtn('Spawn SLV', () => callbacks.onSpawnPatron?.('silver'), 'accent'),
+    makeDebugBtn('Spawn GLD', () => callbacks.onSpawnPatron?.('gold'), 'warn'),
+    makeDebugBtn('Spawn PLT', () => callbacks.onSpawnPatron?.('platinum'), 'ok'),
+    makeDebugBtn('Mood 15', () => callbacks.onSetPatronHappiness?.(15), 'danger'),
+    makeDebugBtn('Mood 50', () => callbacks.onSetPatronHappiness?.(50), 'warn'),
+    makeDebugBtn('Mood 95', () => callbacks.onSetPatronHappiness?.(95), 'ok'),
+    makeDebugBtn('Force Club', () => callbacks.onPlayersClubDebug?.('force'), 'ok'),
+    makeDebugBtn('Club Roll', () => callbacks.onPlayersClubDebug?.('roll'), 'accent'),
+    makeDebugBtn('Hard Tilt', () => callbacks.onTriggerHardTilt?.(cabSelect.value || undefined), 'danger'),
+    makeDebugBtn('JP Aura', () => callbacks.onTriggerJackpotAura?.(cabSelect.value || undefined), 'warn'),
+  );
+
   panel.append(
     telSection,
     faultSection,
     task30Section.root,
+    task31Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

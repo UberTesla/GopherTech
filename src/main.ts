@@ -15,16 +15,21 @@ import {
   countPartsCages,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugPlayersClubAction,
   debugRotateCabinet,
   debugSetGamingInspector,
   debugSetPartsStock,
+  debugSetPatronHappiness,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnPatronByTier,
   debugStaffAction,
   debugTimeWarp,
   debugToggleCoinTest,
   debugTriggerFault,
+  debugTriggerHardTilt,
   debugTriggerJackpot,
+  debugTriggerJackpotAura,
   debugTriggerStumped,
   deployStoredMachine,
   findFirstPartsCage,
@@ -33,9 +38,13 @@ import {
   getEffectivePartParLevels,
   getTaskPriority,
   hireTech,
+  issueComp,
+  kickGuestFromMachine,
   moveMachine,
   movePartsCage,
+  moveStaffToTile,
   moveTechTaskPriority,
+  offerPlayersClub,
   orderPart,
   pairTechs,
   placeStoredCage,
@@ -90,11 +99,13 @@ let placementModelId: CabinetModelId = 'video';
 let placementFacing: CabinetFacing = 'S';
 let movingMachineId: string | null = null;
 let movingCagePos: GridPos | null = null;
+let movingStaffId: string | null = null;
 
 function clearActivePlacement(): void {
   placementMode = null;
   movingMachineId = null;
   movingCagePos = null;
+  movingStaffId = null;
   gameScene.setPlacementActive(false);
   hud.setPlacementMode(null);
 }
@@ -116,6 +127,7 @@ export const hud = initHud({
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
     if (mode !== 'move_cage') movingCagePos = null;
+    if (mode !== 'move_staff') movingStaffId = null;
     gameScene.setPlacementActive(mode !== null);
   },
   onPlacementModelChange: (modelId) => {
@@ -278,6 +290,27 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
+  onMoveStaff: (techId) => {
+    movingStaffId = techId;
+    placementMode = 'move_staff';
+    gameScene.setPlacementActive(true);
+    hud.setPlacementMode('move_staff', 'Tap any walkable floor tile to stage staff');
+  },
+  onOfferPlayersClub: (patronId) => {
+    const res = offerPlayersClub(gameScene.getSimState(), patronId);
+    gameScene.notifyHud();
+    return res;
+  },
+  onIssueComp: (patronId, kind) => {
+    const ok = issueComp(gameScene.getSimState(), patronId, kind);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onKickGuest: (machineId) => {
+    const ok = kickGuestFromMachine(gameScene.getSimState(), machineId, 'manual');
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
   onCloseEntityCard: () => {
     gameScene.clearSelection();
   },
@@ -426,6 +459,45 @@ export const hud = initHud({
         hud.announce(`[DEBUG] Rotated ${res.id.toUpperCase()} -> ${res.facing}`);
       }
     },
+    onSpawnPatron: (tier) => {
+      const id = debugSpawnPatronByTier(gameScene.getSimState(), tier);
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Spawned ${tier} guest (${id})` : '[DEBUG] No open cabinets for guest');
+    },
+    onSetPatronHappiness: (value) => {
+      const res = debugSetPatronHappiness(
+        gameScene.getSimState(),
+        value,
+        gameScene.getSelectedPatronId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] ${res.id} mood -> ${res.happiness}%` : '[DEBUG] No guest to adjust');
+    },
+    onPlayersClubDebug: (mode) => {
+      const res = debugPlayersClubAction(
+        gameScene.getSimState(),
+        mode,
+        gameScene.getSelectedPatronId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      if (!res) hud.announce('[DEBUG] No eligible guest');
+      else hud.announce(res.joined ? `[DEBUG] Club joined: ${res.playerName}` : `[DEBUG] ${res.id} declined club`);
+    },
+    onTriggerHardTilt: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const id = debugTriggerHardTilt(gameScene.getSimState(), targetId);
+      if (id) {
+        gameScene.focusMachine(id);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Hard tilt eject on ${id.toUpperCase()}`);
+      }
+    },
+    onTriggerJackpotAura: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const count = debugTriggerJackpotAura(gameScene.getSimState(), targetId);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Jackpot aura boosted ${count} nearby guest(s)`);
+    },
   },
 });
 
@@ -473,6 +545,18 @@ gameScene.setTileClickHandler((pos) => {
   }
   const state = gameScene.getSimState();
   if (placementMode === null) return;
+
+  if (placementMode === 'move_staff' && movingStaffId !== null) {
+    const id = movingStaffId;
+    if (moveStaffToTile(state, id, pos.x, pos.y)) {
+      clearActivePlacement();
+      gameScene.notifyHud();
+      hud.announce(`Staging staff at (${pos.x}, ${pos.y})`);
+    } else {
+      hud.announce('Cannot move staff there (blocked tile)');
+    }
+    return;
+  }
 
   if (placementMode === 'move_cage' && movingCagePos !== null) {
     const from = movingCagePos;

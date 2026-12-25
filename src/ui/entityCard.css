@@ -59,6 +59,10 @@
 .hud-entity-badge[data-tone='green_tech'] { border-color: #84cc16; color: #bef264; }
 .hud-entity-badge[data-tone='lead_tech'] { border-color: #f59e0b; color: #fde68a; }
 .hud-entity-badge[data-tone='bench_tech'] { border-color: #06b6d4; color: #67e8f9; }
+.hud-entity-badge[data-tone='bronze'] { border-color: #b45309; color: #fdba74; }
+.hud-entity-badge[data-tone='silver'] { border-color: #cbd5e1; color: #f1f5f9; }
+.hud-entity-badge[data-tone='gold'] { border-color: #fbbf24; color: #fde68a; }
+.hud-entity-badge[data-tone='platinum'] { border-color: #e879f9; color: #f5d0fe; }
 
 .hud-entity-close {
   appearance: none;
@@ -163,6 +167,22 @@
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: 5px;
+}
+
+.hud-entity-comp-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.hud-comp-btn {
+  padding: 4px 4px;
+  font-size: 0.64rem;
+}
+
+.hud-entity-tracked {
+  color: #86efac;
+  font-weight: 600;
 }
 
 .hud-entity-btn {

@@ -1,7 +1,8 @@
 import './entityCard.css';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import type { GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
+import { COMP_CONFIG, COMP_KINDS } from '../sim/guests';
+import type { CompKind, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
 import { createPriorityList } from './priorityList';
 import { createTimerRing } from './timerRing';
 
@@ -18,6 +19,10 @@ export interface EntityCardCallbacks {
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onLocateTech?: (techId: string) => void;
+  onMoveStaff?: (techId: string) => void;
+  onOfferPlayersClub?: (patronId: string) => void;
+  onIssueComp?: (patronId: string, kind: CompKind) => void;
+  onKickGuest?: (machineId: string) => void;
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
@@ -53,6 +58,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   let currentTechSuspended = false;
   let currentTechPaired = false;
   let currentTechMentorId: string | null = null;
+  let currentPatronId: string | null = null;
   let currentPatronMachineId: string | null = null;
   let currentInspMachineId: string | null = null;
   let currentCagePos: GridPos | null = null;
@@ -104,9 +110,11 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
   const techLocateBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Locate');
   techLocateBtn.dataset.tooltip = 'Pan camera to this staff member on the floor';
+  const techMoveBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Move Here');
+  techMoveBtn.dataset.tooltip = 'Click any walkable floor tile to stage this staff member';
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
-  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techMoveBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
   techPromoteBtn.hidden = true;
   techPromoteBenchBtn.hidden = true;
   techPairBtn.hidden = true;
@@ -145,6 +153,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techLocateBtn.addEventListener('click', () => {
     if (currentTechId) callbacks.onLocateTech?.(currentTechId);
   });
+  techMoveBtn.addEventListener('click', () => {
+    if (currentTechId) callbacks.onMoveStaff?.(currentTechId);
+  });
   techRosterBtn.addEventListener('click', () => callbacks.onOpenStaffRoster());
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
@@ -154,7 +165,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     onToggle: (cat) => { if (currentTechId) callbacks.onToggleTaskPriority?.(currentTechId, cat); },
   });
 
-  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
+  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techMoveBtn, techRosterBtn);
   techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions);
 
   // --- Guest / Patron Pane ---
@@ -162,19 +173,51 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const patronMoodWrap = createEl('div', 'hud-entity-meter');
   const patronMoodHead = createEl('div', 'hud-entity-meter-head');
   const patronMoodVal = createEl('span', undefined, 'Happy');
-  patronMoodHead.append(createEl('span', undefined, 'Mood'), patronMoodVal);
+  patronMoodHead.append(createEl('span', undefined, 'Happiness'), patronMoodVal);
   const patronMoodBar = document.createElement('progress');
   patronMoodBar.className = 'hud-progress';
   patronMoodBar.max = 100;
   patronMoodWrap.append(patronMoodHead, patronMoodBar);
+  const patronTrackedEl = createEl('p', 'hud-entity-line hud-entity-tracked', '');
+  patronTrackedEl.hidden = true;
   const patronSeatEl = createEl('p', 'hud-entity-line', '');
+  const patronClubBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Offer Players Club');
+  patronClubBtn.type = 'button';
+  patronClubBtn.dataset.tooltip = 'Success scales with guest happiness';
+  patronClubBtn.addEventListener('click', () => {
+    if (currentPatronId) callbacks.onOfferPlayersClub?.(currentPatronId);
+  });
+
+  const patronCompRow = createEl('div', 'hud-entity-comp-row');
+  const compButtons = new Map<CompKind, HTMLButtonElement>();
+  for (const kind of COMP_KINDS) {
+    const def = COMP_CONFIG[kind];
+    const btn = createEl('button', 'hud-btn hud-entity-btn hud-comp-btn', `${def.label} $${def.cost}`);
+    btn.type = 'button';
+    btn.addEventListener('click', () => {
+      if (!currentPatronId || btn.getAttribute('aria-disabled') === 'true') return;
+      callbacks.onIssueComp?.(currentPatronId, kind);
+    });
+    compButtons.set(kind, btn);
+    patronCompRow.append(btn);
+  }
+
+  const patronActions = createEl('div', 'hud-entity-actions');
   const patronCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'Inspect Cabinet');
   patronCabBtn.type = 'button';
   patronCabBtn.hidden = true;
   patronCabBtn.addEventListener('click', () => {
     if (currentPatronMachineId) callbacks.onFocusMachine(currentPatronMachineId);
   });
-  patronPane.append(patronMoodWrap, patronSeatEl, patronCabBtn);
+  const patronKickBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-warn-btn', 'Clear Seat');
+  patronKickBtn.type = 'button';
+  patronKickBtn.hidden = true;
+  patronKickBtn.dataset.tooltip = 'Politely ask guest to move to another cabinet';
+  patronKickBtn.addEventListener('click', () => {
+    if (currentPatronMachineId) callbacks.onKickGuest?.(currentPatronMachineId);
+  });
+  patronActions.append(patronCabBtn, patronKickBtn);
+  patronPane.append(patronMoodWrap, patronTrackedEl, patronSeatEl, patronClubBtn, patronCompRow, patronActions);
 
   // --- Gaming Inspector Pane ---
   const inspectorPane = createEl('div', 'hud-entity-pane');
@@ -324,20 +367,38 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     }
 
     if (entity.kind === 'patron') {
+      currentPatronId = entity.id;
       currentPatronMachineId = entity.seatedMachineId;
-      titleEl.textContent = entity.id.replace('patron-', 'Guest #');
-      badgeEl.textContent = entity.state === 'WALKING_TO_CABINET' ? 'WAITING' : entity.state;
-      badgeEl.dataset.tone = entity.state === 'PLAYING' ? 'ok' : entity.state === 'LEAVING' ? 'high' : 'warn';
+      titleEl.textContent = entity.displayName;
+      badgeEl.textContent = `${entity.tierShort} · ${entity.state === 'WALKING_TO_CABINET' ? 'WAITING' : entity.state}`;
+      badgeEl.dataset.tone = entity.tier;
 
-      const moodPct = Math.max(0, Math.min(100, Math.round(entity.patience)));
-      const moodLabel = moodPct >= 60 ? 'Happy' : moodPct >= 30 ? 'Impatient' : 'Upset';
+      const moodPct = Math.max(0, Math.min(100, Math.round(entity.happiness)));
+      const moodLabel = moodPct >= 65 ? 'Happy' : moodPct >= 35 ? 'Neutral' : 'Angry';
       patronMoodBar.value = moodPct;
-      patronMoodBar.dataset.tone = moodPct >= 60 ? 'ok' : moodPct >= 30 ? 'warn' : 'high';
+      patronMoodBar.dataset.tone = moodPct >= 65 ? 'ok' : moodPct >= 35 ? 'warn' : 'high';
       patronMoodVal.textContent = `${moodLabel} (${moodPct}%)`;
+
+      patronTrackedEl.hidden = !entity.isTracked;
+      if (entity.isTracked) {
+        const net = Math.round(entity.trackedNetWin);
+        patronTrackedEl.textContent = `Players Club · Coin-In $${Math.round(entity.trackedCoinIn).toLocaleString()} · Net ${net < 0 ? `-$${Math.abs(net).toLocaleString()}` : `$${net.toLocaleString()}`}`;
+      }
+      patronClubBtn.hidden = entity.isTracked;
+
+      for (const kind of COMP_KINDS) {
+        const btn = compButtons.get(kind)!;
+        const chk = entity.compEligibility[kind];
+        btn.setAttribute('aria-disabled', String(!chk.ok));
+        if (!chk.ok && chk.reason) btn.dataset.tooltip = chk.reason;
+        else btn.dataset.tooltip = `Comp ${COMP_CONFIG[kind].label} (+${COMP_CONFIG[kind].happinessGain} mood)`;
+      }
+
       patronSeatEl.textContent = entity.seatedMachineId
         ? `Target cabinet: ${entity.seatedMachineId.toUpperCase()}`
         : 'Walking the floor';
       patronCabBtn.hidden = entity.seatedMachineId === null;
+      patronKickBtn.hidden = entity.seatedMachineId === null || entity.state !== 'PLAYING';
       return;
     }
 

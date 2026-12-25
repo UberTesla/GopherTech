@@ -4,6 +4,14 @@ import { getCabinetDisplayName, getCabinetModel } from '../sim/cabinets';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { FAULTS_BY_ID } from '../sim/faults';
+import {
+  COMP_CONFIG,
+  PATRON_TIER_CONFIG,
+  canIssueComp,
+  getPatronDisplayName,
+  getPatronHappiness,
+  getPatronTier,
+} from '../sim/guests';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
@@ -17,6 +25,7 @@ import {
 import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type {
+  CompKind,
   DisciplineLevel,
   FaultDef,
   GridPos,
@@ -26,6 +35,7 @@ import type {
   PartStock,
   PartType,
   PatronState,
+  PatronTier,
   SimState,
   StaffRole,
   StaffRoleBadge,
@@ -166,6 +176,15 @@ export type EntityInspectionSnapshot =
       readonly kind: 'patron';
       readonly id: string;
       readonly state: PatronState;
+      readonly tier: PatronTier;
+      readonly tierLabel: string;
+      readonly tierShort: string;
+      readonly happiness: number;
+      readonly isTracked: boolean;
+      readonly displayName: string;
+      readonly trackedCoinIn: number;
+      readonly trackedNetWin: number;
+      readonly compEligibility: Readonly<Record<CompKind, { ok: boolean; cost: number; reason?: string }>>;
       readonly patience: number;
       readonly seatedMachineId: string | null;
       readonly sessionRemainingSec: number;
@@ -250,6 +269,9 @@ export class GameScene extends Phaser.Scene {
 
   public getSimState(): SimState { return this.simState; }
   public getSelectedMachineId(): string | null { return this.selectedMachineId; }
+  public getSelectedPatronId(): string | null {
+    return this.selectedEntity?.kind === 'patron' ? this.selectedEntity.id : null;
+  }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
@@ -663,12 +685,14 @@ export class GameScene extends Phaser.Scene {
       if (hitPatron) {
         this.hoveredTile = { x: Math.round(hitPatron.x), y: Math.round(hitPatron.y) };
         const stateLabel = hitPatron.state.replaceAll('_', ' ');
+        const tierLabel = PATRON_TIER_CONFIG[getPatronTier(hitPatron)].label;
+        const mood = Math.round(getPatronHappiness(hitPatron));
         this.setCanvasCursor(true);
         this.onHoverChange?.({
-          title: 'Guest',
+          title: `${getPatronDisplayName(hitPatron)} (${tierLabel})`,
           detail: hitPatron.targetMachineId
-            ? `${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
-            : stateLabel,
+            ? `Mood ${mood}% · ${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
+            : `Mood ${mood}% · ${stateLabel}`,
           clientX,
           clientY,
         });
@@ -964,10 +988,28 @@ export class GameScene extends Phaser.Scene {
     if (ref.kind === 'patron') {
       const patron = this.simState.patrons.find((p) => p.id === ref.id);
       if (!patron) { this.selectedEntity = null; this.onSelectEntity(null); return; }
+      const tier = getPatronTier(patron);
+      const tierDef = PATRON_TIER_CONFIG[tier];
+      const drinkChk = canIssueComp(this.simState, patron, 'drink');
+      const freePlayChk = canIssueComp(this.simState, patron, 'free_play');
+      const mealChk = canIssueComp(this.simState, patron, 'meal');
       this.onSelectEntity({
         kind: 'patron',
         id: patron.id,
         state: patron.state,
+        tier,
+        tierLabel: tierDef.label,
+        tierShort: tierDef.shortLabel,
+        happiness: getPatronHappiness(patron),
+        isTracked: Boolean(patron.isTracked),
+        displayName: getPatronDisplayName(patron),
+        trackedCoinIn: patron.trackedCoinIn ?? 0,
+        trackedNetWin: patron.trackedNetWin ?? 0,
+        compEligibility: {
+          drink: { ok: drinkChk.ok, cost: COMP_CONFIG.drink.cost, ...(drinkChk.reason ? { reason: drinkChk.reason } : {}) },
+          free_play: { ok: freePlayChk.ok, cost: COMP_CONFIG.free_play.cost, ...(freePlayChk.reason ? { reason: freePlayChk.reason } : {}) },
+          meal: { ok: mealChk.ok, cost: COMP_CONFIG.meal.cost, ...(mealChk.reason ? { reason: mealChk.reason } : {}) },
+        },
         patience: patron.patience,
         seatedMachineId: patron.targetMachineId,
         sessionRemainingSec: patron.sessionRemainingSec,

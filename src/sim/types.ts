@@ -39,11 +39,13 @@ export type CabinetModelId = 'penny' | 'video' | 'high_limit';
 
 export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR';
 
-export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR';
+export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR' | 'MOVE_TO_TILE';
 
 export interface TechOverride {
   kind: TechOverrideKind;
   targetMachineId?: string;
+  targetPos?: GridPos;
+  holdRemainingSec?: number;
 }
 
 export type TechState =
@@ -274,6 +276,10 @@ export interface SlotTech {
 
 export type PatronState = 'WALKING_TO_CABINET' | 'PLAYING' | 'LEAVING';
 
+export type PatronTier = 'bronze' | 'silver' | 'gold' | 'platinum';
+
+export type CompKind = 'drink' | 'free_play' | 'meal';
+
 export interface Patron {
   id: string;
   x: number;
@@ -283,6 +289,12 @@ export interface Patron {
   path: GridPos[];
   patience: number;
   sessionRemainingSec: number;
+  tier?: PatronTier;
+  happiness?: number;
+  isTracked?: boolean;
+  playerName?: string;
+  trackedCoinIn?: number;
+  trackedNetWin?: number;
 }
 
 export type SimEventKind = 'cash' | 'repair' | 'warn' | 'error';

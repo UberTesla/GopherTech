@@ -1,6 +1,7 @@
 import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { PAR_HOLD_TUNING, completeHandPay, findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
+import { kickGuestFromMachine } from './guests';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
 import { claimNextCoinTestJob, claimNextFloorJob, claimNextHandPayJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
 import {
@@ -243,6 +244,14 @@ export function tickTech(
 
   switch (tech.state) {
     case 'IDLE': {
+      if (tech.override?.kind === 'MOVE_TO_TILE') {
+        const remaining = (tech.override.holdRemainingSec ?? 0) - dtSec;
+        if (remaining > TECH_TUNING.timerEpsilonSec) {
+          tech.override.holdRemainingSec = remaining;
+          return tech;
+        }
+        tech.override = undefined;
+      }
       if (tech.stamina < TECH_TUNING.lowStaminaThreshold && tech.override?.kind !== 'RETURN_TO_FLOOR') {
         const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
         if (path !== null) {
@@ -300,6 +309,11 @@ export function tickTech(
         advanceAlongPath(tech, dtSec);
       }
       if (tech.path.length > 0) return tech;
+
+      if (tech.override?.kind === 'MOVE_TO_TILE') {
+        tech.state = 'IDLE';
+        return tech;
+      }
 
       if (tech.floorJob) {
         const job = tech.floorJob;
@@ -468,6 +482,7 @@ export function tickTech(
           }
         } else {
           state.machines[machineIndex] = setAwaitingInspector(identified);
+          kickGuestFromMachine(state, machine.id, 'hard_tilt');
           ticket.status = 'OPEN';
           ticket.assignedTechId = null;
           emitFloorEvent(state, machine.pos.x, machine.pos.y, 'NEED BOARD', 'warn');
@@ -476,10 +491,12 @@ export function tickTech(
       } else if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         if (state.partsInventory[fault.requiredPart].good <= 0) {
           state.machines[machineIndex] = identified;
+          kickGuestFromMachine(state, machine.id, 'hard_tilt');
           setMachineOos(state, machine.id, 'NO_PARTS', tech);
           resetTechToIdle(tech);
         } else {
           state.machines[machineIndex] = setAwaitingPart(identified);
+          kickGuestFromMachine(state, machine.id, 'hard_tilt');
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
           tech.state = 'WALKING_TO_PARTS';
         }
@@ -714,6 +731,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
   const identifiedMachine = { ...machine, faultIdentified: true };
   if (fault.requiresGamingBoard && !identifiedMachine.inspectorCleared && state.inspector.status !== 'ON_SITE') {
     state.machines[machineIndex] = setAwaitingInspector(identifiedMachine);
+    kickGuestFromMachine(state, machine.id, 'hard_tilt');
     ticket.status = 'OPEN';
     ticket.assignedTechId = null;
     emitFloorEvent(state, machine.pos.x, machine.pos.y, 'NEED BOARD', 'warn');
@@ -723,6 +741,7 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
 
   if (fault.requiredPart !== null && activeTech?.carriedPart !== fault.requiredPart) {
     state.machines[machineIndex] = setAwaitingPart(identifiedMachine);
+    kickGuestFromMachine(state, machine.id, 'hard_tilt');
     if (activeTech) {
       activeTech.path = findNearestTilePath(state.grid, activeTech.pos, 'parts_cage', true) ?? [];
       activeTech.state = 'WALKING_TO_PARTS';

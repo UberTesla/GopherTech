@@ -3,7 +3,7 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { CabinetFacing, CabinetModelId, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
+import type { CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -30,6 +30,7 @@ export type PlacementMode =
   | 'move_machine'
   | 'move_cage'
   | 'place_stored_cage'
+  | 'move_staff'
   | null;
 
 export interface HudCallbacks {
@@ -69,6 +70,10 @@ export interface HudCallbacks {
   onStoreMachine?: (machineId: string) => boolean;
   onMoveCage?: (pos?: GridPos) => void;
   onStoreCage?: (pos?: GridPos) => boolean;
+  onMoveStaff?: (techId: string) => void;
+  onOfferPlayersClub?: (patronId: string) => { joined: boolean; reason?: string; playerName?: string };
+  onIssueComp?: (patronId: string, kind: CompKind) => boolean;
+  onKickGuest?: (machineId: string) => boolean;
   onCloseEntityCard?: () => void;
   onScheduleInspector?: (type: InspectorVisitType) => boolean;
   onCompleteManualDiagnosis?: (machineId: string) => boolean;
@@ -122,7 +127,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.30.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -451,6 +456,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         announce(`Updated Par/Hold on ${id.toUpperCase()} — Coin Test required`);
       }
     },
+    onKickGuest: (id) => {
+      if (callbacks.onKickGuest?.(id)) announce(`Cleared seat on ${id.toUpperCase()}`);
+    },
     onClose: () => callbacks.onCloseInspector?.(),
   });
 
@@ -489,6 +497,18 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
     onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
     onLocateTech: (id) => callbacks.onFocusTech?.(id),
+    onMoveStaff: (id) => callbacks.onMoveStaff?.(id),
+    onOfferPlayersClub: (id) => {
+      const res = callbacks.onOfferPlayersClub?.(id);
+      if (res) announce(res.joined ? `Players Club enrolled: ${res.playerName ?? 'Member'}!` : (res.reason ?? 'Guest declined'));
+    },
+    onIssueComp: (id, kind) => {
+      if (callbacks.onIssueComp?.(id, kind)) announce(`Issued ${kind.replace('_', ' ')} comp`);
+      else announce('Cannot issue comp (tier or cash)');
+    },
+    onKickGuest: (id) => {
+      if (callbacks.onKickGuest?.(id)) announce(`Cleared seat on ${id.toUpperCase()}`);
+    },
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),
@@ -527,6 +547,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     else if (mode === 'place_stored_cage') announce('Tap an empty floor tile to place a stored Parts Cage');
     else if (mode === 'move_machine') announce(`Tap an empty tile to move cabinet (Facing ${currentPlacementFacing})`);
     else if (mode === 'move_cage') announce('Tap an empty floor tile to move Parts Cage');
+    else if (mode === 'move_staff') announce('Tap any walkable floor tile to stage staff');
     else {
       if (statusTimer !== undefined) { window.clearTimeout(statusTimer); statusTimer = undefined; }
       statusEl.hidden = true;

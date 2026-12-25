@@ -1,0 +1,418 @@
+import type { CabinetModelId, CompKind, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
+import { findCabinetInteractionTile } from './cabinets';
+import { releaseTechAssignments } from './overrides';
+import { findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
+import { sendPatronLeaving } from './patron';
+import { roundPos } from './techHelpers';
+
+export const PATRON_TIER_ORDER: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
+
+export interface PatronTierDef {
+  readonly id: PatronTier;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly rank: number;
+  readonly betMultiplier: number;
+  readonly impatienceMultiplier: number;
+  readonly kickHappinessDrop: number;
+  readonly preferredModels: readonly CabinetModelId[];
+}
+
+export const PATRON_TIER_CONFIG: Readonly<Record<PatronTier, PatronTierDef>> = {
+  bronze: {
+    id: 'bronze',
+    label: 'Bronze',
+    shortLabel: 'BRZ',
+    rank: 0,
+    betMultiplier: 1.0,
+    impatienceMultiplier: 0.9,
+    kickHappinessDrop: 10,
+    preferredModels: ['penny', 'video'],
+  },
+  silver: {
+    id: 'silver',
+    label: 'Silver',
+    shortLabel: 'SLV',
+    rank: 1,
+    betMultiplier: 1.35,
+    impatienceMultiplier: 1.05,
+    kickHappinessDrop: 14,
+    preferredModels: ['video', 'penny'],
+  },
+  gold: {
+    id: 'gold',
+    label: 'Gold',
+    shortLabel: 'GLD',
+    rank: 2,
+    betMultiplier: 1.9,
+    impatienceMultiplier: 1.25,
+    kickHappinessDrop: 18,
+    preferredModels: ['high_limit', 'video'],
+  },
+  platinum: {
+    id: 'platinum',
+    label: 'Platinum',
+    shortLabel: 'PLT',
+    rank: 3,
+    betMultiplier: 2.75,
+    impatienceMultiplier: 1.5,
+    kickHappinessDrop: 24,
+    preferredModels: ['high_limit'],
+  },
+};
+
+export interface CompDef {
+  readonly id: CompKind;
+  readonly label: string;
+  readonly cost: number;
+  readonly minTier: PatronTier;
+  readonly happinessGain: number;
+  readonly extendSec: number;
+  readonly repGain: number;
+}
+
+export const COMP_CONFIG: Readonly<Record<CompKind, CompDef>> = {
+  drink: {
+    id: 'drink',
+    label: 'Drink',
+    cost: 10,
+    minTier: 'bronze',
+    happinessGain: 10,
+    extendSec: 20,
+    repGain: 0,
+  },
+  free_play: {
+    id: 'free_play',
+    label: 'Free Play',
+    cost: 35,
+    minTier: 'silver',
+    happinessGain: 20,
+    extendSec: 25,
+    repGain: 0,
+  },
+  meal: {
+    id: 'meal',
+    label: 'Meal',
+    cost: 85,
+    minTier: 'gold',
+    happinessGain: 35,
+    extendSec: 35,
+    repGain: 2,
+  },
+};
+
+export const COMP_KINDS: readonly CompKind[] = ['drink', 'free_play', 'meal'];
+
+export const GUEST_TUNING = {
+  defaultHappiness: 75,
+  minHappiness: 0,
+  maxHappiness: 100,
+  leaveHappinessThreshold: 25,
+  faultWaitDrainPerSec: 1.4,
+  lockupWaitDrainPerSec: 0.7,
+  winHappinessGain: 3,
+  jackpotHappinessGain: 18,
+  fastHandPayBonus: 12,
+  auraHappinessGain: 6,
+  auraRadiusTiles: 4,
+  looseParThreshold: 6,
+  tightParThreshold: 11,
+  parHappinessDriftPerSec: 0.18,
+  clubDeclineHappinessDrop: 6,
+  clubAcceptHappinessGain: 8,
+  moveStaffHoldSec: 18,
+  maxEvents: 40,
+} as const;
+
+const GUEST_FIRST_NAMES: readonly string[] = [
+  'Arthur', 'Elena', 'Marcus', 'Nadia', 'Victor', 'Clara', 'Julian', 'Simone',
+  'Rafael', 'Tessa', 'Owen', 'Lydia', 'Dante', 'Margo', 'Hector', 'Ruby',
+];
+
+const GUEST_LAST_NAMES: readonly string[] = [
+  'Mercer', 'Vega', 'Sloan', 'Caldwell', 'Navarro', 'Kerr', 'Delgado', 'Sutton',
+  'Chen', 'Bauer', 'Solis', 'Hart', 'Ortega', 'Monroe', 'Park', 'Keane',
+];
+
+function emitGuestEvent(state: SimState, x: number, y: number, text: string, kind: SimEventKind): void {
+  state.events.push({
+    id: `guest-${Math.round(state.elapsedSec * 100)}-${state.events.length}`,
+    x, y, text, kind,
+  });
+  if (state.events.length > GUEST_TUNING.maxEvents) {
+    state.events.splice(0, state.events.length - GUEST_TUNING.maxEvents);
+  }
+}
+
+export function clampHappiness(value: number): number {
+  if (!Number.isFinite(value)) return GUEST_TUNING.defaultHappiness;
+  return Math.max(GUEST_TUNING.minHappiness, Math.min(GUEST_TUNING.maxHappiness, value));
+}
+
+export function getPatronTier(patron: Pick<Patron, 'tier'>): PatronTier {
+  return patron.tier ?? 'bronze';
+}
+
+export function getPatronHappiness(patron: Pick<Patron, 'happiness'>): number {
+  return clampHappiness(patron.happiness ?? GUEST_TUNING.defaultHappiness);
+}
+
+export function getPatronBetMultiplier(patron?: Pick<Patron, 'tier'> | null): number {
+  if (!patron) return 1;
+  return PATRON_TIER_CONFIG[getPatronTier(patron)].betMultiplier;
+}
+
+export function getPatronImpatienceMultiplier(patron?: Pick<Patron, 'tier'> | null): number {
+  if (!patron) return 1;
+  return PATRON_TIER_CONFIG[getPatronTier(patron)].impatienceMultiplier;
+}
+
+export function getPatronDisplayName(
+  patron: Pick<Patron, 'tier' | 'isTracked' | 'playerName'>,
+): string {
+  if (patron.isTracked && patron.playerName && patron.playerName.trim().length > 0) {
+    return patron.playerName;
+  }
+  const tier = getPatronTier(patron);
+  return `${PATRON_TIER_CONFIG[tier].label} Guest`;
+}
+
+export function pickWalkInTier(reputation: number, rng: () => number = Math.random): PatronTier {
+  const rep = Math.max(0, Math.min(100, reputation));
+  const repFactor = rep / 100;
+  const platChance = 0.02 + repFactor * 0.14;
+  const goldChance = 0.06 + repFactor * 0.2;
+  const silverChance = 0.25 + repFactor * 0.15;
+  const roll = Math.max(0, Math.min(0.9999, rng()));
+  if (roll < platChance) return 'platinum';
+  if (roll < platChance + goldChance) return 'gold';
+  if (roll < platChance + goldChance + silverChance) return 'silver';
+  return 'bronze';
+}
+
+export function generateGuestName(
+  existingPatrons: readonly Patron[],
+  rng: () => number = Math.random,
+): string {
+  const used = new Set(existingPatrons.map((p) => p.playerName).filter(Boolean));
+  for (let i = 0; i < 8; i += 1) {
+    const first = GUEST_FIRST_NAMES[Math.floor(Math.max(0, Math.min(0.9999, rng())) * GUEST_FIRST_NAMES.length)];
+    const last = GUEST_LAST_NAMES[Math.floor(Math.max(0, Math.min(0.9999, rng())) * GUEST_LAST_NAMES.length)];
+    const full = `${first} ${last}`;
+    if (!used.has(full)) return full;
+  }
+  const idx = existingPatrons.length;
+  return `${GUEST_FIRST_NAMES[idx % GUEST_FIRST_NAMES.length]} ${GUEST_LAST_NAMES[(idx * 3) % GUEST_LAST_NAMES.length]}`;
+}
+
+export function ensurePatronTask31Fields(patron: Patron): Patron {
+  const tier: PatronTier = patron.tier ?? 'bronze';
+  const happiness = clampHappiness(patron.happiness ?? GUEST_TUNING.defaultHappiness);
+  const isTracked = Boolean(patron.isTracked);
+  const trackedCoinIn = typeof patron.trackedCoinIn === 'number' ? patron.trackedCoinIn : 0;
+  const trackedNetWin = typeof patron.trackedNetWin === 'number' ? patron.trackedNetWin : 0;
+  if (
+    patron.tier === tier &&
+    patron.happiness === happiness &&
+    patron.isTracked === isTracked &&
+    patron.trackedCoinIn === trackedCoinIn &&
+    patron.trackedNetWin === trackedNetWin
+  ) {
+    return patron;
+  }
+  return {
+    ...patron,
+    tier,
+    happiness,
+    isTracked,
+    trackedCoinIn,
+    trackedNetWin,
+  };
+}
+
+export function getPlayersClubJoinChance(happiness: number): number {
+  const h = clampHappiness(happiness);
+  if (h >= 75) return 0.75 + ((h - 75) / 25) * 0.15;
+  if (h >= 40) return 0.3 + ((h - 40) / 35) * 0.45;
+  return Math.max(0.05, (h / 40) * 0.3);
+}
+
+export function offerPlayersClub(
+  state: SimState,
+  patronId: string,
+  rng: () => number = Math.random,
+): { joined: boolean; reason?: string; playerName?: string } {
+  const patron = state.patrons.find((p) => p.id === patronId);
+  if (!patron) return { joined: false, reason: 'Guest not on floor' };
+  if (patron.isTracked) {
+    return { joined: true, reason: 'Already enrolled in Players Club', playerName: patron.playerName };
+  }
+
+  const happiness = getPatronHappiness(patron);
+  const chance = getPlayersClubJoinChance(happiness);
+  if (rng() < chance) {
+    const name = generateGuestName(state.patrons, rng);
+    patron.isTracked = true;
+    patron.playerName = name;
+    patron.happiness = clampHappiness(happiness + GUEST_TUNING.clubAcceptHappinessGain);
+    emitGuestEvent(state, patron.x, patron.y, 'CLUB JOINED!', 'repair');
+    return { joined: true, playerName: name };
+  }
+
+  patron.happiness = clampHappiness(happiness - GUEST_TUNING.clubDeclineHappinessDrop);
+  emitGuestEvent(state, patron.x, patron.y, 'DECLINED', 'warn');
+  return { joined: false, reason: 'Guest declined — boost happiness first' };
+}
+
+export function enrollGuestOnHandPay(
+  state: SimState,
+  patronId: string | null,
+  rng: () => number = Math.random,
+): string | null {
+  if (!patronId) return null;
+  const patron = state.patrons.find((p) => p.id === patronId);
+  if (!patron) return null;
+  if (patron.isTracked && patron.playerName) return patron.playerName;
+  const name = generateGuestName(state.patrons, rng);
+  patron.isTracked = true;
+  patron.playerName = name;
+  return name;
+}
+
+export function canIssueComp(
+  state: Pick<SimState, 'cash'>,
+  patron: Pick<Patron, 'tier'>,
+  kind: CompKind,
+): { ok: boolean; reason?: string } {
+  const def = COMP_CONFIG[kind];
+  const tierDef = PATRON_TIER_CONFIG[getPatronTier(patron)];
+  const minDef = PATRON_TIER_CONFIG[def.minTier];
+  if (tierDef.rank < minDef.rank) {
+    return { ok: false, reason: `Requires ${minDef.label}+ tier` };
+  }
+  if (state.cash < def.cost) {
+    return { ok: false, reason: `Needs $${def.cost} cash` };
+  }
+  return { ok: true };
+}
+
+export function issueComp(state: SimState, patronId: string, kind: CompKind): boolean {
+  const patron = state.patrons.find((p) => p.id === patronId);
+  if (!patron) return false;
+  const check = canIssueComp(state, patron, kind);
+  if (!check.ok) return false;
+
+  const def = COMP_CONFIG[kind];
+  state.cash -= def.cost;
+  patron.happiness = clampHappiness(getPatronHappiness(patron) + def.happinessGain);
+  patron.sessionRemainingSec += def.extendSec;
+  if (def.repGain > 0) {
+    state.reputation = Math.max(0, Math.min(100, state.reputation + def.repGain));
+  }
+  emitGuestEvent(state, patron.x, patron.y, `COMP: ${def.label.toUpperCase()}`, 'repair');
+  return true;
+}
+
+export function applyJackpotHappinessAura(
+  state: SimState,
+  origin: GridPos,
+  excludePatronId?: string | null,
+): number {
+  let affected = 0;
+  for (const patron of state.patrons) {
+    if (patron.state !== 'PLAYING') continue;
+    if (excludePatronId && patron.id === excludePatronId) continue;
+    if (manhattanDistance(origin, { x: patron.x, y: patron.y }) <= GUEST_TUNING.auraRadiusTiles) {
+      patron.happiness = clampHappiness(getPatronHappiness(patron) + GUEST_TUNING.auraHappinessGain);
+      affected += 1;
+      emitGuestEvent(state, patron.x, patron.y, '+MOOD!', 'cash');
+    }
+  }
+  return affected;
+}
+
+export function kickGuestFromMachine(
+  state: SimState,
+  machineId: string,
+  reason: 'manual' | 'hard_tilt',
+): boolean {
+  const mIdx = state.machines.findIndex((m) => m.id === machineId);
+  if (mIdx === -1) return false;
+  const machine = state.machines[mIdx];
+  const patronId = machine.patronId;
+  if (patronId === null) return false;
+
+  state.machines[mIdx] = {
+    ...machine,
+    patronId: null,
+    state: machine.state === 'IN_USE' ? 'IDLE' : machine.state,
+    frustrationSec: 0,
+    faultRollElapsedSec: 0,
+  };
+
+  const patron = state.patrons.find((p) => p.id === patronId);
+  if (!patron) return true;
+
+  const tierDef = PATRON_TIER_CONFIG[getPatronTier(patron)];
+  const drop = reason === 'manual' ? tierDef.kickHappinessDrop : Math.round(tierDef.kickHappinessDrop * 0.85);
+  patron.happiness = clampHappiness(getPatronHappiness(patron) - drop);
+  patron.targetMachineId = null;
+
+  if (getPatronHappiness(patron) >= GUEST_TUNING.leaveHappinessThreshold) {
+    const targetedIds = new Set(
+      state.patrons
+        .filter((p) => p.id !== patron.id && p.state === 'WALKING_TO_CABINET' && p.targetMachineId !== null)
+        .map((p) => p.targetMachineId!),
+    );
+    const sameModel = state.machines.filter(
+      (m) =>
+        m.id !== machineId &&
+        m.state === 'IDLE' &&
+        !m.needsCoinTest &&
+        !m.pendingInstall &&
+        !m.pendingRemoval &&
+        !targetedIds.has(m.id) &&
+        (m.modelId ?? 'video') === (machine.modelId ?? 'video'),
+    );
+    const fromTile = { x: Math.round(patron.x), y: Math.round(patron.y) };
+    for (const candidate of sameModel) {
+      const adj = findCabinetInteractionTile(state.grid, fromTile, candidate);
+      if (!adj) continue;
+      const path = findPath(state.grid, fromTile, adj);
+      if (path.length === 0 && (fromTile.x !== adj.x || fromTile.y !== adj.y)) continue;
+      patron.state = 'WALKING_TO_CABINET';
+      patron.targetMachineId = candidate.id;
+      patron.path = path;
+      emitGuestEvent(state, patron.x, patron.y, 'RE-SEATING', 'warn');
+      return true;
+    }
+  }
+
+  sendPatronLeaving(patron, state.grid);
+  emitGuestEvent(state, patron.x, patron.y, reason === 'manual' ? 'SEAT CLEARED' : 'TILT EJECT', 'warn');
+  return true;
+}
+
+export function moveStaffToTile(state: SimState, techId: string, x: number, y: number): boolean {
+  if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
+  if (!isInBounds(state.grid, { x, y }) || !isWalkableTile(state.grid, { x, y })) return false;
+
+  const tech = state.techs.find((t) => t.id === techId);
+  if (!tech || tech.suspended) return false;
+
+  const techTile = roundPos(tech.pos);
+  const path = findPath(state.grid, techTile, { x, y });
+  if (path.length === 0 && (techTile.x !== x || techTile.y !== y)) return false;
+
+  releaseTechAssignments(state, tech);
+  tech.override = {
+    kind: 'MOVE_TO_TILE',
+    targetPos: { x, y },
+    holdRemainingSec: GUEST_TUNING.moveStaffHoldSec,
+  };
+  tech.path = path;
+  tech.actionRemainingSec = 0;
+  tech.state = 'WALKING_TO_CABINET';
+  emitGuestEvent(state, x, y, 'MOVING HERE', 'repair');
+  return true;
+}

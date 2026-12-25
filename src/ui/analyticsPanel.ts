@@ -73,10 +73,11 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     return { box, val };
   };
   const avgUptimeCell = mkSummaryCell('Avg Uptime');
+  const avgMoodCell = mkSummaryCell('Avg Mood');
   const floorNetCell = mkSummaryCell('Floor Net');
   const flaggedCell = mkSummaryCell('Flagged');
   const donorsCell = mkSummaryCell('Donors');
-  summaryStrip.append(avgUptimeCell.box, floorNetCell.box, flaggedCell.box, donorsCell.box);
+  summaryStrip.append(avgUptimeCell.box, avgMoodCell.box, floorNetCell.box, flaggedCell.box, donorsCell.box);
 
   // Sort pills
   const sortBar = createEl('div', 'hud-analytics-sorts');
@@ -198,6 +199,9 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     avgUptimeCell.val.textContent = `${summary.floorAvgUptimePct}%`;
     avgUptimeCell.val.dataset.tone =
       summary.floorAvgUptimePct < 70 ? 'neg' : summary.floorAvgUptimePct < 90 ? 'warn' : 'pos';
+    avgMoodCell.val.textContent = `${summary.floorAvgHappiness}%`;
+    avgMoodCell.val.dataset.tone =
+      summary.floorAvgHappiness < 40 ? 'neg' : summary.floorAvgHappiness < 65 ? 'warn' : 'pos';
     floorNetCell.val.textContent = formatMoney(summary.totalNetProfit);
     floorNetCell.val.dataset.tone = summary.totalNetProfit < 0 ? 'neg' : 'pos';
     flaggedCell.val.textContent = String(summary.flaggedCount);
