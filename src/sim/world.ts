@@ -28,6 +28,7 @@ import { isInBounds, manhattanDistance } from './pathfinding';
 import { runBenchAutoRestock, tickPartOrders } from './parts';
 import {
   runAutoBatchGamingCheck,
+  runAutoPairTraineesCheck,
   runGamingPriorityCheck,
   runPayForSkillsCheck,
   triggerSurpriseGamingAudit,
@@ -169,9 +170,21 @@ export {
   DIAGNOSTIC_TUNING,
   completeDiagnosticRepair,
   runDiagnosticAction,
+  spawnAmbiguousTilt,
   startDiagnosticSession,
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
+export {
+  AMBIGUOUS_SYMPTOM_IDS,
+  SEVERITY_RISK_TUNING,
+  SYMPTOM_MATRIX,
+  computeActionBreakageChance,
+  getDiagnosticActionsForSession,
+  getRootCauseDef,
+  getSymptomEntry,
+  pickHiddenRootCause,
+} from './symptomMatrix';
+export type { RootCauseDef, SymptomMatrixEntry } from './symptomMatrix';
 export {
   CABINET_FACINGS,
   CABINET_MODELS,
@@ -231,6 +244,7 @@ export {
   debugDropStaffStamina,
   debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
+  debugForceBlindSwapBreakage,
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
@@ -246,9 +260,11 @@ export {
   debugSetPrioritySlotCap,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnAmbiguousTilt,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
+  debugSpawnUnpairedTech0,
   debugStaffAction,
   debugToggleCoinTest,
   debugToggleLeadSuspend,
@@ -291,8 +307,10 @@ export {
   completeConvertPlayerJob,
   completeInternalAudit,
   countPendingCoinTests,
+  isTraineeNeedingMentor,
   recordGamingSealCleared,
   runAutoBatchGamingCheck,
+  runAutoPairTraineesCheck,
   runGamingAuditChecks,
   runGamingPriorityCheck,
   runInternalAudit,
@@ -300,6 +318,7 @@ export {
   setFloorPolicy,
   sweepCoinTests,
   triggerSurpriseGamingAudit,
+  tryAutoPairTrainee,
 } from './policies';
 export {
   SHIFT_LABELS,
@@ -479,8 +498,9 @@ export function tickWorld(
   tickPartOrders(state, dtSec);
   // Bench Tech automatic Standard replenishment when below par levels
   runBenchAutoRestock(state);
-  // Policy automation: Pay for Skills auto-promotion, Gaming escort, and Auto-Batch Gaming
+  // Policy automation: Pay for Skills auto-promotion, Auto-Pair Trainees, Gaming escort, and Auto-Batch Gaming
   runPayForSkillsCheck(state);
+  runAutoPairTraineesCheck(state);
   runGamingPriorityCheck(state);
   runAutoBatchGamingCheck(state);
   // Periodic unannounced Gaming audit roll when inspector is IDLE

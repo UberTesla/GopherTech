@@ -3,7 +3,8 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import { AMBIGUOUS_SYMPTOM_IDS, SYMPTOM_MATRIX } from '../sim/symptomMatrix';
+import type { AmbiguousSymptomId, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -45,6 +46,9 @@ export interface DebugPanelCallbacks {
   onUnlockAllRooms?: () => void;
   onSpawnSupportStaff?: (role: 'cage_cashier' | 'cocktail_server' | 'club_host') => void;
   onTestBreakRoomRecovery?: () => void;
+  onSpawnAmbiguousTilt?: (symptomId: AmbiguousSymptomId, forceFirst: boolean, machineId?: string) => void;
+  onForceBlindSwapBreakage?: (machineId?: string) => void;
+  onSpawnUnpairedTech0?: () => void;
 }
 
 export interface DebugPanelController {
@@ -322,6 +326,34 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Test Break Room', () => callbacks.onTestBreakRoomRecovery?.(), 'warn'),
   );
 
+  // 13. Task 36: Multi-Cause & Auto-Pair
+  const task36Section = makeSection('Task 36: Multi-Cause & Auto-Pair');
+  const symptomSelect = document.createElement('select');
+  symptomSelect.className = 'hud-debug-select';
+  symptomSelect.setAttribute('aria-label', 'Select ambiguous symptom');
+  for (const sId of AMBIGUOUS_SYMPTOM_IDS) {
+    const opt = document.createElement('option');
+    opt.value = sId;
+    opt.textContent = SYMPTOM_MATRIX[sId].title;
+    symptomSelect.append(opt);
+  }
+  task36Section.root.insertBefore(symptomSelect, task36Section.body);
+  task36Section.body.classList.add('hud-debug-grid-3');
+  task36Section.body.append(
+    makeDebugBtn('Random Tilt', () => {
+      callbacks.onSpawnAmbiguousTilt?.(symptomSelect.value as AmbiguousSymptomId, false, cabSelect.value || undefined);
+    }, 'warn'),
+    makeDebugBtn('Force Cause', () => {
+      callbacks.onSpawnAmbiguousTilt?.(symptomSelect.value as AmbiguousSymptomId, true, cabSelect.value || undefined);
+    }, 'accent'),
+    makeDebugBtn('Blind-Swap Break', () => {
+      callbacks.onForceBlindSwapBreakage?.(cabSelect.value || undefined);
+    }, 'danger'),
+    makeDebugBtn('+ Unpaired T0', () => {
+      callbacks.onSpawnUnpairedTech0?.();
+    }, 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -331,6 +363,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task33Section.root,
     task34Section.root,
     task35Section.root,
+    task36Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

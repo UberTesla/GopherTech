@@ -24,6 +24,7 @@ import {
   debugDropStaffStamina,
   debugFireWithoutFinal,
   debugFlagMultipleCoinTests,
+  debugForceBlindSwapBreakage,
   debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
@@ -39,9 +40,11 @@ import {
   debugSetPrioritySlotCap,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnAmbiguousTilt,
   debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugSpawnSupportStaff,
+  debugSpawnUnpairedTech0,
   debugStaffAction,
   debugTimeWarp,
   debugToggleCoinTest,
@@ -717,6 +720,36 @@ export const hud = initHud({
       );
       gameScene.notifyHud();
       hud.announce(res ? `[DEBUG] Dropped ${res.staffName} stamina to ${res.stamina}%` : '[DEBUG] No staff available');
+    },
+    onSpawnAmbiguousTilt: (symptomId, forceFirst, machineId) => {
+      const res = debugSpawnAmbiguousTilt(
+        gameScene.getSimState(),
+        symptomId,
+        forceFirst,
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+      );
+      if (res) {
+        gameScene.focusMachine(res.machineId);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Spawned ${res.symptomId} on ${res.machineId.toUpperCase()} (hidden cause set)`);
+      }
+    },
+    onForceBlindSwapBreakage: (machineId) => {
+      const res = debugForceBlindSwapBreakage(
+        gameScene.getSimState(),
+        machineId ?? gameScene.getSelectedMachineId() ?? undefined,
+        gameScene.getSelectedTechId() ?? undefined,
+      );
+      if (res) {
+        gameScene.focusMachine(res.machineId);
+        gameScene.notifyHud();
+        hud.announce(`[DEBUG] Blind-swap breakage on ${res.machineId.toUpperCase()} by ${res.techName} (${res.status})`);
+      }
+    },
+    onSpawnUnpairedTech0: () => {
+      const res = debugSpawnUnpairedTech0(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] Spawned unpaired Tech 0: ${res.name}` : '[DEBUG] No spawn tile available');
     },
   },
 });

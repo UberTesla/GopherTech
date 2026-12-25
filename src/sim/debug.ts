@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
+import type { ActiveFloorEvent, AmbiguousSymptomId, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState, StaffRole } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -21,6 +21,8 @@ import {
   kickGuestFromMachine,
   offerPlayersClub,
 } from './guests';
+import { runDiagnosticAction, spawnAmbiguousTilt, startDiagnosticSession } from './diagnostics';
+import { getSymptomEntry } from './symptomMatrix';
 import { fireStaff, reinstateStaff, suspendStaff } from './hrCompliance';
 import type { FireStaffResult } from './hrCompliance';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
@@ -671,4 +673,68 @@ export function debugDropStaffStamina(
   tech.state = 'IDLE';
   pushEvent(state, tech.pos.x, tech.pos.y, 'FATIGUED', 'warn');
   return { staffName: tech.name, stamina: tech.stamina };
+}
+
+export function debugSpawnAmbiguousTilt(
+  state: SimState,
+  symptomId: AmbiguousSymptomId,
+  forceFirstRootCause = false,
+  machineId?: string,
+): { machineId: string; symptomId: AmbiguousSymptomId; rootCauseId: string } | null {
+  const entry = getSymptomEntry(symptomId);
+  const forcedId = forceFirstRootCause ? entry.rootCauses[0].id : undefined;
+  const targetId = spawnAmbiguousTilt(state, symptomId, {
+    machineId,
+    rootCauseId: forcedId,
+  });
+  if (!targetId) return null;
+  const m = state.machines.find((cab) => cab.id === targetId);
+  return {
+    machineId: targetId,
+    symptomId,
+    rootCauseId: m?.hiddenRootCauseId ?? entry.rootCauses[0].id,
+  };
+}
+
+export function debugForceBlindSwapBreakage(
+  state: SimState,
+  machineId?: string,
+  techId?: string,
+): { machineId: string; techName: string; status: string } | null {
+  const targetId =
+    spawnAmbiguousTilt(state, 'BV_REJECT', { machineId, rootCauseId: 'dirty_optical_lenses' }) ??
+    machineId;
+  if (!targetId) return null;
+  const tech =
+    (techId ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => t.role === 'green_tech') ??
+    state.techs[0];
+  if (!tech) return null;
+  state.partsInventory.BILL_VALIDATOR.good = Math.max(1, state.partsInventory.BILL_VALIDATOR.good);
+  startDiagnosticSession(state, targetId, tech.id);
+  const res = runDiagnosticAction(state, targetId, 'bv_swap_head', () => 0);
+  return {
+    machineId: targetId,
+    techName: tech.name,
+    status: res.status ?? 'error',
+  };
+}
+
+export function debugSpawnUnpairedTech0(state: SimState): { id: string; name: string } | null {
+  const spawn = findWalkableSpawnTile(state);
+  if (!spawn) return null;
+  const counters = getCounters(state);
+  counters.tech += 1;
+  const picked = pickUniqueStaffName(state.techs);
+  const shift = getEffectiveShiftState(state).current;
+  const tech = createTech(`tech-${counters.tech}`, picked.fullName, spawn.x, spawn.y, 'green_tech', {
+    techTier: '0',
+    firstName: picked.firstName,
+    lastName: picked.lastName,
+  });
+  tech.assignedShift = shift;
+  tech.pairedWithTechId = undefined;
+  state.techs.push(tech);
+  pushEvent(state, spawn.x, spawn.y, '+TECH 0', 'repair');
+  return { id: tech.id, name: tech.name };
 }

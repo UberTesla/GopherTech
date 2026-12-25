@@ -41,7 +41,8 @@ const BOOLEAN_POLICY_META: readonly (PolicyMeta & {
     | 'autoBatchGaming'
     | 'autoInternalAudit'
     | 'diagnosticFirst'
-    | 'highLimitPriority';
+    | 'highLimitPriority'
+    | 'autoPairTrainees';
   readonly cost: number;
 })[] = [
   {
@@ -103,6 +104,12 @@ const BOOLEAN_POLICY_META: readonly (PolicyMeta & {
     label: 'High-Limit Priority',
     cost: POLICY_TUNING.costs.highLimitPriority,
     description: 'Prioritize High Limit faults and jackpots ahead of equal-severity cabs.',
+  },
+  {
+    key: 'autoPairTrainees',
+    label: 'Auto-Pair Trainees',
+    cost: POLICY_TUNING.costs.autoPairTrainees,
+    description: 'Pair Tech 0 / shadowing techs with an idle Tech II or Lead on risky calls.',
   },
 ];
 
@@ -175,7 +182,8 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     | 'autoBatchGaming'
     | 'autoInternalAudit'
     | 'diagnosticFirst'
-    | 'highLimitPriority',
+    | 'highLimitPriority'
+    | 'autoPairTrainees',
     { row: HTMLDivElement; toggleBtn: HTMLButtonElement; pausedBadge: HTMLSpanElement; value: boolean }
   >();
 

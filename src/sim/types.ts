@@ -160,12 +160,23 @@ export interface MachineMetrics {
   rootCauseShieldSec?: number;
 }
 
+export type AmbiguousSymptomId =
+  | 'PRINTER_JAM'
+  | 'BV_REJECT'
+  | 'DISPLAY_BLANK'
+  | 'RAM_CLEAR_TILT'
+  | 'DOOR_OPEN_ERROR'
+  | 'HANDPAY_LOCKUP_STUCK';
+
+export type DiagnosticActionSeverity = 'low' | 'medium' | 'high';
+
 export type DiagnosticActionStatus =
   | 'ok'
   | 'red_herring'
   | 'root_cause'
   | 'blocked_part'
-  | 'blocked_seal';
+  | 'blocked_seal'
+  | 'broken_part';
 
 export type DiagnosticBlockedReason = 'BLOCKED_NO_PART' | 'BLOCKED_SEAL';
 
@@ -177,6 +188,11 @@ export interface DiagnosticAction {
   readonly revealsRootCause?: boolean;
   readonly requiresPart?: PartType;
   readonly requiresGamingSeal?: boolean;
+  readonly severity?: DiagnosticActionSeverity;
+  readonly eliminatesRootCauses?: readonly string[];
+  readonly targetsRootCauses?: readonly string[];
+  readonly triggersCoinTest?: boolean;
+  readonly riskPart?: PartType;
 }
 
 export interface DiagnosticActionLogEntry {
@@ -184,6 +200,7 @@ export interface DiagnosticActionLogEntry {
   label: string;
   resultText: string;
   status: DiagnosticActionStatus;
+  severity?: DiagnosticActionSeverity;
 }
 
 export interface DiagnosticSession {
@@ -194,6 +211,10 @@ export interface DiagnosticSession {
   rootCauseConfirmed: boolean;
   blockedReason?: DiagnosticBlockedReason;
   startedAtSec: number;
+  symptomId?: AmbiguousSymptomId;
+  hiddenRootCauseId?: string;
+  candidateRootCauseIds?: string[];
+  breakagesTriggered?: number;
 }
 
 export interface Machine {
@@ -215,6 +236,8 @@ export interface Machine {
   oosReason?: OosReason;
   oosDetail?: string;
   diagnosticSession?: DiagnosticSession;
+  symptomId?: AmbiguousSymptomId;
+  hiddenRootCauseId?: string;
   faultIdentified?: boolean;
   needsCoinTest?: boolean;
   coinTestQueued?: boolean;
@@ -411,6 +434,7 @@ export interface FloorPolicies {
   diagnosticFirst: boolean;
   highLimitPriority: boolean;
   prioritySlotCap: PrioritySlotCapMode;
+  autoPairTrainees: boolean;
 }
 
 export type PolicyKey = keyof FloorPolicies;

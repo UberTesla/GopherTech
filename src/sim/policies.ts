@@ -18,7 +18,14 @@ import {
   getPatronTier,
   offerPlayersClub,
 } from './guests';
-import { issueDiscipline, runCoinTest } from './hrCompliance';
+import {
+  getPairedMentor,
+  isMentorEligible,
+  isTraineeEligible,
+  issueDiscipline,
+  pairTechs,
+  runCoinTest,
+} from './hrCompliance';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { assignTechToMachine, releaseTechAssignments, setMachineOos } from './overrides';
 import { findPath, manhattanDistance } from './pathfinding';
@@ -571,4 +578,47 @@ export function runAutoBatchGamingCheck(state: SimState): number {
     }
   }
   return staged;
+}
+
+export function isTraineeNeedingMentor(tech: SlotTech): boolean {
+  if (!isTraineeEligible(tech)) return false;
+  return getTechTier(tech) === '0' || (tech.shadowRequiredRemaining ?? 0) > 0;
+}
+
+export function tryAutoPairTrainee(state: SimState, trainee: SlotTech): SlotTech | null {
+  if (!isPolicyEffective(state, 'autoPairTrainees')) return null;
+  if (!isTechOnDuty(state, trainee) || !isTraineeNeedingMentor(trainee)) return null;
+
+  const existing = getPairedMentor(state, trainee);
+  if (existing && isTechOnDuty(state, existing)) return existing;
+
+  let bestMentor: SlotTech | null = null;
+  let bestDist = Infinity;
+  for (const candidate of state.techs) {
+    if (candidate.id === trainee.id) continue;
+    if (!isMentorEligible(candidate) || !isTechOnDuty(state, candidate)) continue;
+    if (candidate.pairedWithTechId !== undefined) continue;
+    if (candidate.state !== 'IDLE') continue;
+    const dist = manhattanDistance(trainee.pos, candidate.pos);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestMentor = candidate;
+    }
+  }
+  if (!bestMentor) return null;
+  if (!pairTechs(state, trainee.id, bestMentor.id)) return null;
+  return bestMentor;
+}
+
+export function runAutoPairTraineesCheck(state: SimState): number {
+  if (!isPolicyEffective(state, 'autoPairTrainees')) return 0;
+  let pairedCount = 0;
+  for (const tech of state.techs) {
+    if (!isTechOnDuty(state, tech) || !isTraineeNeedingMentor(tech)) continue;
+    if (getPairedMentor(state, tech)) continue;
+    if (tryAutoPairTrainee(state, tech)) {
+      pairedCount += 1;
+    }
+  }
+  return pairedCount;
 }

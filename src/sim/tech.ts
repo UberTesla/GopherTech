@@ -27,7 +27,9 @@ import {
   claimNextConvertPlayerJob,
   completeConvertPlayerJob,
   completeInternalAudit,
+  isTraineeNeedingMentor,
   recordGamingSealCleared,
+  tryAutoPairTrainee,
 } from './policies';
 import { POLICY_TUNING, getMaxPrioritySlots, isPolicyEffective } from './policyConfig';
 import { isTaskCategoryActiveWithinCap, getTaskPriority, getActiveTaskOrder, getTicketTaskCategory, AUTO_RESTOCK_TUNING } from './priorities';
@@ -60,6 +62,7 @@ export {
   DIAGNOSTIC_TUNING,
   completeDiagnosticRepair,
   runDiagnosticAction,
+  spawnAmbiguousTilt,
   startDiagnosticSession,
 } from './diagnostics';
 export type { DiagnosticActionResult, DiagnosticRepairResult } from './diagnostics';
@@ -171,6 +174,7 @@ export function claimNextTicket(
   inspectorOnSite = false,
   categoryFilter?: 'MALFUNCTIONS' | 'CUSTOMER_SERVICE',
   highLimitPriority = false,
+  options?: { deferUnpairedTrainee?: boolean; allowDiagFirst?: boolean },
 ): Ticket | null {
   if (tech.suspended || tech.clockedOut || isSupportRole(tech.role)) return null;
   const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
@@ -180,6 +184,11 @@ export function claimNextTicket(
     const cat = getTicketTaskCategory(t);
     if (categoryFilter !== undefined && cat !== categoryFilter) return false;
     if (getTaskPriority(tech, cat) <= 0) return false;
+    if (options?.deferUnpairedTrainee) {
+      const fDef = FAULTS_BY_ID[t.faultId];
+      if (fDef.requiresGamingBoard) return false;
+      if (t.severity <= 2 && !options.allowDiagFirst) return false;
+    }
     if (isLeadCapable) return true;
     const target = getTargetRole(t);
     if (tech.role === 'attendant') return !t.escalated && target === 'attendant';
@@ -316,6 +325,13 @@ export function tickTech(
       }
       const inspectorOnSite = state.inspector.status === 'ON_SITE';
       const hlPrio = isPolicyEffective(state, 'highLimitPriority');
+      const autoPairActive = isPolicyEffective(state, 'autoPairTrainees');
+      const diagFirstActive = isPolicyEffective(state, 'diagnosticFirst');
+      const traineeNeedsPair = autoPairActive && isTraineeNeedingMentor(tech);
+      const pairedMentor = traineeNeedsPair ? tryAutoPairTrainee(state, tech) : getPairedMentor(state, tech);
+      const ticketOpts = traineeNeedsPair && !pairedMentor
+        ? { deferUnpairedTrainee: true, allowDiagFirst: diagFirstActive }
+        : undefined;
       let claimed = false;
       if (
         tech.role === 'bench_tech' &&
@@ -336,11 +352,15 @@ export function tickTech(
               claimed = true;
               break;
             }
-            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category, hlPrio) !== null) {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category, hlPrio, ticketOpts) !== null) {
               claimed = true;
               break;
             }
-            if (category === 'MALFUNCTIONS' && (claimNextHandPayJob(tech, state) || claimNextCoinTestJob(tech, state))) {
+            const allowCoinTest = !traineeNeedsPair || Boolean(pairedMentor);
+            if (
+              category === 'MALFUNCTIONS' &&
+              (claimNextHandPayJob(tech, state) || (allowCoinTest && claimNextCoinTestJob(tech, state)))
+            ) {
               claimed = true;
               break;
             }
@@ -424,7 +444,9 @@ export function tickTech(
           ...(knowsTilt ? { faultIdentified: true } : {}),
         };
         state.machines[machineIndex] = nextM;
-        const missedSignOff = shouldFlagMissedSignOff(tech, rng);
+        const missedSignOff =
+          shouldFlagMissedSignOff(tech, rng) &&
+          (!getPairedMentor(state, tech) || rng() >= 0.5);
         appendMealEntry(nextM, {
           timestampSec: state.elapsedSec, initials: getMealInitialsForTech(state, tech),
           role: tech.role, reason: 'DIAG', faultId: fault.id,
@@ -471,7 +493,9 @@ export function tickTech(
         if (fault.requiredPart === null || tech.carriedPart === fault.requiredPart) {
           const nextM = startRepair(machine, tech.id);
           state.machines[machineIndex] = nextM;
-          const missedSignOff = shouldFlagMissedSignOff(tech, rng);
+          const missedSignOff =
+          shouldFlagMissedSignOff(tech, rng) &&
+          (!getPairedMentor(state, tech) || rng() >= 0.5);
           appendMealEntry(nextM, {
             timestampSec: state.elapsedSec, initials: getMealInitialsForTech(state, tech),
             role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null),
@@ -755,7 +779,8 @@ export function tickTech(
       if (pairedMentor) {
         grantFaultMastery(tech, fault.id, Math.round(TECH_TUNING.leadTeachXp * HR_COMPLIANCE_TUNING.pairXpBonusMultiplier));
         if ((tech.shadowRequiredRemaining ?? 0) > 0) {
-          tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - 1);
+          const burn = isPolicyEffective(state, 'autoPairTrainees') ? 2 : 1;
+          tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - burn);
         }
       }
       const rebootMachine = startReboot(ctx.machine);

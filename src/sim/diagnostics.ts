@@ -1,4 +1,5 @@
 import type {
+  AmbiguousSymptomId,
   DiagnosticActionLogEntry,
   DiagnosticActionStatus,
   DiagnosticBlockedReason,
@@ -11,13 +12,29 @@ import type {
 import { getDiagnosticScript } from './diagnosticCatalog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
-import { HR_COMPLIANCE_TUNING, getMealInitialsForTech, getPairedMentor } from './hrCompliance';
-import { startReboot } from './machine';
+import {
+  HR_COMPLIANCE_TUNING,
+  getMealInitialsForTech,
+  getPairedMentor,
+  issueDiscipline,
+  recordRookieShadowNeed,
+} from './hrCompliance';
+import { startReboot, triggerFault } from './machine';
 import { MEAL_TUNING, appendMealEntry } from './meal';
-import { isConsumablePart } from './parts';
+import { recordOpsMetric } from './metrics';
+import { releaseTechAssignments } from './overrides';
+import { PARTS_TUNING, isConsumablePart } from './parts';
 import { recordGamingSealCleared } from './policies';
+import { getTechTier } from './progression';
+import {
+  SYMPTOM_MATRIX,
+  computeActionBreakageChance,
+  getRootCauseDef,
+  getSymptomEntry,
+  pickHiddenRootCause,
+} from './symptomMatrix';
 import { PART_COSTS, TECH_TUNING, grantFaultMastery } from './techHelpers';
-import { WORLD_TUNING, clampReputation } from './worldSetup';
+import { WORLD_TUNING, clampReputation, getCounters } from './worldSetup';
 
 export const DIAGNOSTIC_TUNING = {
   actionStaminaCost: 3,
@@ -36,7 +53,101 @@ const DIAGNOSTIC_ELIGIBLE_STATES: readonly MachineState[] = [
   'OUT_OF_SERVICE',
 ];
 
-const COMPLETED_STATUSES: readonly DiagnosticActionStatus[] = ['ok', 'red_herring', 'root_cause'];
+const COMPLETED_STATUSES: readonly DiagnosticActionStatus[] = [
+  'ok',
+  'red_herring',
+  'root_cause',
+  'broken_part',
+];
+
+export function spawnAmbiguousTilt(
+  state: SimState,
+  symptomId: AmbiguousSymptomId,
+  options?: { machineId?: string; rootCauseId?: string; rng?: () => number },
+): string | null {
+  const rng = options?.rng ?? Math.random;
+  let idx = options?.machineId
+    ? state.machines.findIndex((m) => m.id === options.machineId)
+    : state.machines.findIndex((m) => !m.pendingRemoval && !m.pendingInstall && (m.state === 'IN_USE' || m.state === 'IDLE'));
+  if (idx === -1 && !options?.machineId) {
+    idx = state.machines.findIndex((m) => !m.pendingRemoval && !m.pendingInstall);
+  }
+  if (idx === -1) return null;
+
+  const target = state.machines[idx];
+  const rootCause = pickHiddenRootCause(symptomId, rng, options?.rootCauseId);
+
+  const ticketIds = new Set(
+    state.tickets.filter((t) => t.machineId === target.id && t.status !== 'RESOLVED').map((t) => t.id),
+  );
+  for (const tech of state.techs) {
+    if (
+      (tech.assignedTicketId !== null && ticketIds.has(tech.assignedTicketId)) ||
+      tech.floorJob?.machineId === target.id ||
+      (tech.override?.kind === 'ASSIGN_MACHINE' && tech.override.targetMachineId === target.id)
+    ) {
+      releaseTechAssignments(state, tech);
+      tech.state = 'IDLE';
+    }
+  }
+  for (const ticket of state.tickets) {
+    if (ticket.machineId === target.id && ticket.status !== 'RESOLVED') {
+      ticket.status = 'RESOLVED';
+      ticket.assignedTechId = null;
+      ticket.needsEscalation = false;
+    }
+  }
+
+  const base = target.state === 'IDLE' || target.state === 'IN_USE'
+    ? {
+        ...target,
+        assignedTechId: null,
+        oosReason: undefined,
+        oosDetail: undefined,
+        missingPart: undefined,
+        diagnosticSession: undefined,
+        inspectorCleared: false,
+      }
+    : {
+        ...target,
+        state: 'IDLE' as const,
+        activeFaultId: null,
+        patronId: null,
+        assignedTechId: null,
+        oosReason: undefined,
+        oosDetail: undefined,
+        missingPart: undefined,
+        diagnosticSession: undefined,
+        inspectorCleared: false,
+        frustrationSec: 0,
+        faultRollElapsedSec: 0,
+        rebootRemainingSec: 0,
+      };
+
+  const faulted = {
+    ...triggerFault(base, rootCause.mappedFaultId),
+    symptomId,
+    hiddenRootCauseId: rootCause.id,
+  };
+  state.machines[idx] = faulted;
+
+  const counters = getCounters(state);
+  counters.ticket += 1;
+  const def = FAULTS_BY_ID[rootCause.mappedFaultId];
+  state.tickets.push({
+    id: `ticket-${counters.ticket}`,
+    machineId: target.id,
+    faultId: rootCause.mappedFaultId,
+    severity: def.severity,
+    status: 'OPEN',
+    assignedTechId: null,
+    createdAtSec: state.elapsedSec,
+    assignedRole: def.initialRole,
+    escalated: false,
+  });
+  emitFloorEvent(state, faulted.pos.x, faulted.pos.y, SYMPTOM_MATRIX[symptomId].title.toUpperCase(), 'error');
+  return target.id;
+}
 
 export interface DiagnosticActionResult {
   ok: boolean;
@@ -119,14 +230,23 @@ export function startDiagnosticSession(
   }
 
   const tech = resolveDiagnosticTech(state, machineId, techId);
+  const symptomEntry = machine.symptomId ? getSymptomEntry(machine.symptomId) : null;
   const script = getDiagnosticScript(machine.activeFaultId);
   const session: DiagnosticSession = {
     machineId: machine.id,
     techId: tech?.id ?? 'operator',
-    symptom: script.symptom,
+    symptom: symptomEntry ? symptomEntry.symptomText : script.symptom,
     actionsTaken: [],
     rootCauseConfirmed: false,
     startedAtSec: state.elapsedSec,
+    ...(symptomEntry && machine.symptomId
+      ? {
+          symptomId: machine.symptomId,
+          hiddenRootCauseId: machine.hiddenRootCauseId ?? symptomEntry.rootCauses[0].id,
+          candidateRootCauseIds: symptomEntry.rootCauses.map((r) => r.id),
+          breakagesTriggered: 0,
+        }
+      : {}),
   };
   state.machines[idx] = { ...machine, diagnosticSession: session };
   return session;
@@ -136,6 +256,7 @@ export function runDiagnosticAction(
   state: SimState,
   machineId: string,
   actionId: string,
+  rng: () => number = Math.random,
 ): DiagnosticActionResult {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return { ok: false, session: null };
@@ -145,8 +266,9 @@ export function runDiagnosticAction(
     return { ok: false, session: null };
   }
 
+  const symptomEntry = session.symptomId ? getSymptomEntry(session.symptomId) : null;
   const script = getDiagnosticScript(machine.activeFaultId);
-  const action = script.actions.find((a) => a.id === actionId);
+  const action = (symptomEntry ? symptomEntry.actions : script.actions).find((a) => a.id === actionId);
   if (!action) return { ok: false, session };
 
   const alreadyCompleted = session.actionsTaken.some(
@@ -164,6 +286,7 @@ export function runDiagnosticAction(
       label: action.label,
       resultText: 'Blocked — Gaming inspector must be on-site to break the CPU seal.',
       status: 'blocked_seal',
+      ...(action.severity ? { severity: action.severity } : {}),
     };
     session.actionsTaken.push(entry);
     session.blockedReason = 'BLOCKED_SEAL';
@@ -183,6 +306,7 @@ export function runDiagnosticAction(
       label: action.label,
       resultText: `Blocked — Out of good ${label} stock in Parts Cage.`,
       status: 'blocked_part',
+      ...(action.severity ? { severity: action.severity } : {}),
     };
     session.actionsTaken.push(entry);
     session.blockedReason = 'BLOCKED_NO_PART';
@@ -207,6 +331,156 @@ export function runDiagnosticAction(
     tech.stamina = Math.max(TECH_TUNING.minStat, tech.stamina - staminaCost);
   }
 
+  // Multi-root-cause Symptom Matrix branch (Task 36)
+  if (symptomEntry && session.symptomId && session.hiddenRootCauseId) {
+    const hiddenId = session.hiddenRootCauseId;
+    const candidates = session.candidateRootCauseIds ?? symptomEntry.rootCauses.map((r) => r.id);
+    const severity = action.severity ?? 'low';
+    const nextMachine = { ...machine, mealLog: [...(machine.mealLog ?? [])] };
+    if (action.triggersCoinTest) {
+      nextMachine.needsCoinTest = true;
+      nextMachine.coinTestReason = 'RAM_CLEAR';
+    }
+
+    if (severity === 'low') {
+      const eliminated = action.eliminatesRootCauses ?? [];
+      if (eliminated.includes(hiddenId)) {
+        session.candidateRootCauseIds = [hiddenId];
+        session.rootCauseConfirmed = true;
+        nextMachine.faultIdentified = true;
+        state.machines[idx] = nextMachine;
+        const rc = getRootCauseDef(session.symptomId, hiddenId);
+        const entry: DiagnosticActionLogEntry = {
+          actionId: action.id,
+          label: action.label,
+          resultText: `${action.resultText} Pinpointed: ${rc?.label ?? hiddenId}.`,
+          status: 'root_cause',
+          severity,
+        };
+        session.actionsTaken.push(entry);
+        return { ok: true, status: 'root_cause', entry, session };
+      }
+      const remaining = candidates.filter((id) => !eliminated.includes(id));
+      session.candidateRootCauseIds = remaining.length > 0 ? remaining : [hiddenId];
+      const narrowedToOne = session.candidateRootCauseIds.length === 1;
+      if (narrowedToOne) {
+        session.rootCauseConfirmed = true;
+        nextMachine.faultIdentified = true;
+      }
+      state.machines[idx] = nextMachine;
+      const rc = narrowedToOne ? getRootCauseDef(session.symptomId, session.candidateRootCauseIds[0]) : undefined;
+      const status: DiagnosticActionStatus = narrowedToOne ? 'root_cause' : 'ok';
+      const entry: DiagnosticActionLogEntry = {
+        actionId: action.id,
+        label: action.label,
+        resultText: narrowedToOne
+          ? `${action.resultText} Eliminated other suspects — confirmed: ${rc?.label ?? hiddenId}.`
+          : `${action.resultText} Ruled out ${eliminated.length} suspect(s); ${session.candidateRootCauseIds.length} remain.`,
+        status,
+        severity,
+      };
+      session.actionsTaken.push(entry);
+      return { ok: true, status, entry, session };
+    }
+
+    // Medium or High severity targeted action
+    const targets = action.targetsRootCauses ?? [];
+    if (targets.includes(hiddenId)) {
+      session.candidateRootCauseIds = [hiddenId];
+      session.rootCauseConfirmed = true;
+      nextMachine.faultIdentified = true;
+      state.machines[idx] = nextMachine;
+      const rc = getRootCauseDef(session.symptomId, hiddenId);
+      const entry: DiagnosticActionLogEntry = {
+        actionId: action.id,
+        label: action.label,
+        resultText: `${action.resultText} Confirmed & isolated: ${rc?.label ?? hiddenId}.`,
+        status: 'root_cause',
+        severity,
+      };
+      session.actionsTaken.push(entry);
+      return { ok: true, status: 'root_cause', entry, session };
+    }
+
+    // Wrong target on Medium / High severity -> check breakage risk
+    const pairedMentor = tech ? getPairedMentor(state, tech) : null;
+    const chance = computeActionBreakageChance(
+      severity,
+      tech,
+      machine.activeFaultId,
+      Boolean(pairedMentor),
+      candidates.length,
+    );
+    const remaining = candidates.filter((id) => !targets.includes(id));
+    session.candidateRootCauseIds = remaining.length > 0 ? remaining : candidates;
+
+    if (rng() < chance) {
+      const fault = FAULTS_BY_ID[machine.activeFaultId];
+      const brokenPart = action.riskPart ?? action.requiresPart ?? fault.requiredPart;
+      if (brokenPart && state.partsInventory[brokenPart].good > 0) {
+        state.partsInventory[brokenPart].good -= 1;
+        if (!isConsumablePart(brokenPart)) {
+          state.partsInventory[brokenPart].broken += 1;
+        }
+      }
+      recordOpsMetric(state, 'misdiagnosisBreakages', 1);
+      session.breakagesTriggered = (session.breakagesTriggered ?? 0) + 1;
+      state.elapsedSec += 6;
+      nextMachine.metrics = {
+        ...nextMachine.metrics,
+        downtimeSec: nextMachine.metrics.downtimeSec + 12,
+        rootCauseFlagged: true,
+        flaggedFaultId: machine.activeFaultId,
+      };
+      appendMealEntry(nextMachine, {
+        timestampSec: state.elapsedSec,
+        initials: tech ? getMealInitialsForTech(state, tech) : 'OP',
+        role: tech?.role ?? 'player',
+        reason: 'PART_BREAK',
+        faultId: machine.activeFaultId,
+        missedSignOff: true,
+        note: `Blind ${severity}-risk swap fried ${brokenPart ? brokenPart.replaceAll('_', ' ') : 'part'}`,
+      });
+      if (tech) {
+        tech.partBreakCount = (tech.partBreakCount ?? 0) + 1;
+        if (tech.role === 'green_tech' && getTechTier(tech) === '0') {
+          grantFaultMastery(tech, machine.activeFaultId, PARTS_TUNING.tuitionXpBoost);
+          recordRookieShadowNeed(tech);
+        } else {
+          issueDiscipline(
+            state,
+            tech.id,
+            `Reckless blind-swap part breakage on ${machine.id.toUpperCase()}`,
+            'policy',
+          );
+        }
+      }
+      state.machines[idx] = nextMachine;
+      emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'PART FRIED!', 'error');
+      const entry: DiagnosticActionLogEntry = {
+        actionId: action.id,
+        label: action.label,
+        resultText: `Wrong target! ${brokenPart ? brokenPart.replaceAll('_', ' ') : 'Assembly'} damaged and routed to Core Bin. MEAL ! flagged.`,
+        status: 'broken_part',
+        severity,
+      };
+      session.actionsTaken.push(entry);
+      return { ok: false, status: 'broken_part', entry, session };
+    }
+
+    state.machines[idx] = nextMachine;
+    const entry: DiagnosticActionLogEntry = {
+      actionId: action.id,
+      label: action.label,
+      resultText: `${action.resultText} Did not resolve symptom; eliminated ${targets.length} suspect(s).`,
+      status: 'red_herring',
+      severity,
+    };
+    session.actionsTaken.push(entry);
+    return { ok: true, status: 'red_herring', entry, session };
+  }
+
+  // Legacy single-root-cause DIAGNOSTIC_CATALOG path
   const status: DiagnosticActionStatus = action.revealsRootCause
     ? 'root_cause'
     : action.isRedHerring
@@ -223,6 +497,7 @@ export function runDiagnosticAction(
     label: action.label,
     resultText: action.resultText,
     status,
+    ...(action.severity ? { severity: action.severity } : {}),
   };
   session.actionsTaken.push(entry);
 
@@ -243,9 +518,15 @@ export function completeDiagnosticRepair(
 
   const fault = FAULTS_BY_ID[machine.activeFaultId];
   const script = getDiagnosticScript(fault.id);
+  const rcDef =
+    session.symptomId && session.hiddenRootCauseId
+      ? getRootCauseDef(session.symptomId, session.hiddenRootCauseId)
+      : undefined;
+  const requiresSeal = Boolean(rcDef?.requiresGamingSeal ?? fault.requiresGamingBoard);
+  const requiredPart = rcDef ? rcDef.requiredPart : fault.requiredPart;
   const tech = state.techs.find((t) => t.id === session.techId);
 
-  if (fault.requiresGamingBoard && !hasGamingClearance(state, machine.inspectorCleared)) {
+  if (requiresSeal && !hasGamingClearance(state, machine.inspectorCleared)) {
     session.blockedReason = 'BLOCKED_SEAL';
     return {
       ok: false,
@@ -255,20 +536,20 @@ export function completeDiagnosticRepair(
     };
   }
 
-  if (fault.requiredPart !== null && !hasGoodPart(state, fault.requiredPart, tech)) {
+  if (requiredPart !== null && !hasGoodPart(state, requiredPart, tech)) {
     session.blockedReason = 'BLOCKED_NO_PART';
     return {
       ok: false,
       rootCauseConfirmed: session.rootCauseConfirmed,
       xpGranted: 0,
       blockedReason: 'BLOCKED_NO_PART',
-      missingPart: fault.requiredPart,
+      missingPart: requiredPart,
     };
   }
 
   let repairCostAdd = 0;
-  if (fault.requiredPart !== null) {
-    const part = fault.requiredPart;
+  if (requiredPart !== null) {
+    const part = requiredPart;
     if (tech?.carriedPart === part) {
       tech.carriedPart = null;
     } else {
@@ -289,7 +570,7 @@ export function completeDiagnosticRepair(
     mealLog: [...(machine.mealLog ?? [])],
   };
 
-  if (fault.requiresGamingBoard) {
+  if (requiresSeal) {
     appendMealEntry(updatedMachine, {
       timestampSec: state.elapsedSec,
       initials: 'GB',
@@ -347,13 +628,15 @@ export function completeDiagnosticRepair(
     state: 'REPAIRING',
     oosReason: undefined,
     oosDetail: undefined,
-    inspectorCleared: fault.requiresGamingBoard ? true : updatedMachine.inspectorCleared,
+    inspectorCleared: requiresSeal ? true : updatedMachine.inspectorCleared,
   });
-  if (fault.id === 'RAM_CLEAR_TILT') {
+  if (fault.id === 'RAM_CLEAR_TILT' || rcDef?.triggersCoinTest) {
     rebooting.needsCoinTest = true;
     rebooting.coinTestReason = 'RAM_CLEAR';
   }
   rebooting.diagnosticSession = undefined;
+  rebooting.symptomId = undefined;
+  rebooting.hiddenRootCauseId = undefined;
   state.machines[idx] = rebooting;
 
   const resolvedTicketIds = new Set<string>();

@@ -23,6 +23,7 @@ export const POLICY_KEYS: readonly PolicyKey[] = [
   'diagnosticFirst',
   'highLimitPriority',
   'prioritySlotCap',
+  'autoPairTrainees',
 ];
 
 export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
@@ -39,6 +40,7 @@ export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
   diagnosticFirst: false,
   highLimitPriority: false,
   prioritySlotCap: 'base',
+  autoPairTrainees: false,
 };
 
 export const POLICY_TUNING = {
@@ -66,6 +68,7 @@ export const POLICY_TUNING = {
     diagnosticFirst: 1,
     highLimitPriority: 1,
     prioritySlotCap: { base: 0, expanded: 1, full: 2 } as Readonly<Record<PrioritySlotCapMode, number>>,
+    autoPairTrainees: 1,
   },
   prioritySlots: { base: 3, expanded: 4, full: 6 } as Readonly<Record<PrioritySlotCapMode, number>>,
 } as const;
@@ -140,6 +143,7 @@ export function getConfiguredPolicies(
     diagnosticFirst: Boolean(stored?.diagnosticFirst ?? DEFAULT_FLOOR_POLICIES.diagnosticFirst),
     highLimitPriority: Boolean(stored?.highLimitPriority ?? DEFAULT_FLOOR_POLICIES.highLimitPriority),
     prioritySlotCap: stored?.prioritySlotCap ?? DEFAULT_FLOOR_POLICIES.prioritySlotCap,
+    autoPairTrainees: Boolean(stored?.autoPairTrainees ?? DEFAULT_FLOOR_POLICIES.autoPairTrainees),
   };
 }
 
@@ -171,6 +175,8 @@ export function getSinglePolicyCost(policies: FloorPolicies, key: PolicyKey): nu
       return policies.highLimitPriority ? POLICY_TUNING.costs.highLimitPriority : 0;
     case 'prioritySlotCap':
       return POLICY_TUNING.costs.prioritySlotCap[policies.prioritySlotCap];
+    case 'autoPairTrainees':
+      return policies.autoPairTrainees ? POLICY_TUNING.costs.autoPairTrainees : 0;
   }
 }
 
@@ -248,7 +254,8 @@ export function isPolicyEffective(
     | 'autoBatchGaming'
     | 'autoInternalAudit'
     | 'diagnosticFirst'
-    | 'highLimitPriority',
+    | 'highLimitPriority'
+    | 'autoPairTrainees',
 ): boolean {
   return getPolicyBandwidthSnapshot(state).effective[key];
 }

@@ -5,7 +5,8 @@ import { getDiagnosticActionsForFault } from '../sim/diagnosticCatalog';
 import { DIAGNOSTIC_TUNING } from '../sim/diagnostics';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import { getPartOrderCost } from '../sim/parts';
-import type { DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
+import { SEVERITY_RISK_TUNING, getDiagnosticActionsForSession, getSymptomEntry } from '../sim/symptomMatrix';
+import type { DiagnosticActionSeverity, DiagnosticActionStatus, DiagnosticSession, InspectorVisitType, PartType } from '../sim/types';
 import type { CabinetInspectorData } from './inspector';
 import { PART_LABELS } from './partsPanel';
 import { createTimerRing } from './timerRing';
@@ -33,6 +34,7 @@ const LOG_BADGE_LABELS: Readonly<Record<DiagnosticActionStatus, string>> = {
   root_cause: 'Root Cause Found',
   blocked_part: 'Blocked: No Part',
   blocked_seal: 'Blocked: Gaming Seal',
+  broken_part: 'Part Fried!',
 };
 
 const ACTION_BADGE_LABELS: Readonly<Record<DiagnosticActionStatus, string>> = {
@@ -41,9 +43,16 @@ const ACTION_BADGE_LABELS: Readonly<Record<DiagnosticActionStatus, string>> = {
   root_cause: 'Root Cause',
   blocked_part: 'Blocked',
   blocked_seal: 'Blocked',
+  broken_part: 'Fried!',
 };
 
-const COMPLETED_STATUSES: readonly DiagnosticActionStatus[] = ['ok', 'red_herring', 'root_cause'];
+const SEVERITY_LABELS: Readonly<Record<DiagnosticActionSeverity, string>> = {
+  low: 'LOW',
+  medium: 'MED',
+  high: 'HIGH',
+};
+
+const COMPLETED_STATUSES: readonly DiagnosticActionStatus[] = ['ok', 'red_herring', 'root_cause', 'broken_part'];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -115,7 +124,9 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
   confirmedChip.hidden = true;
   metaTop.append(symptomLabel, confirmedChip);
   const symptomEl = createEl('p', 'hud-diag-symptom', '');
-  meta.append(metaTop, symptomEl);
+  const suspectsWrap = createEl('div', 'hud-diag-suspects');
+  suspectsWrap.hidden = true;
+  meta.append(metaTop, symptomEl, suspectsWrap);
 
   const actionsSection = createEl('div', 'hud-diag-section');
   actionsSection.append(createEl('span', 'hud-diag-section-label', 'Diagnostic Checks'));
@@ -322,16 +333,38 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       : `Operator · ${assignedTechMasteryPct}% Mastery`;
 
     symptomEl.textContent = session.symptom;
+    if (session.symptomId && session.candidateRootCauseIds) {
+      const entry = getSymptomEntry(session.symptomId);
+      const remainingSet = new Set(session.candidateRootCauseIds);
+      suspectsWrap.hidden = false;
+      suspectsWrap.replaceChildren();
+      suspectsWrap.append(createEl('span', 'hud-diag-suspects-lbl', 'Suspects:'));
+      for (const rc of entry.rootCauses) {
+        const pill = createEl('span', 'hud-diag-suspect-pill', rc.label);
+        pill.dataset.eliminated = String(!remainingSet.has(rc.id));
+        if (session.rootCauseConfirmed && remainingSet.has(rc.id)) {
+          pill.dataset.confirmed = 'true';
+        }
+        suspectsWrap.append(pill);
+      }
+    } else {
+      suspectsWrap.hidden = true;
+      suspectsWrap.replaceChildren();
+    }
     if (session.rootCauseConfirmed) {
+      const confirmedRc =
+        session.symptomId && session.hiddenRootCauseId
+          ? getSymptomEntry(session.symptomId).rootCauses.find((r) => r.id === session.hiddenRootCauseId)
+          : undefined;
       confirmedChip.hidden = false;
-      confirmedChip.textContent = `Confirmed: ${fault.id}`;
+      confirmedChip.textContent = `Confirmed: ${confirmedRc ? confirmedRc.label : fault.id}`;
     } else {
       confirmedChip.hidden = true;
       confirmedChip.textContent = '';
     }
 
     // Actions list (only rebuild when statuses change so clicks are never dropped on 100ms refresh)
-    const actionSig = `${machine.id}|${fault.id}|${session.actionsTaken.map((e) => `${e.actionId}:${e.status}`).join(',')}`;
+    const actionSig = `${machine.id}|${fault.id}|${session.symptomId ?? ''}|${session.actionsTaken.map((e) => `${e.actionId}:${e.status}`).join(',')}`;
     if (actionSig !== lastActionSig) {
       lastActionSig = actionSig;
       const latestStatusByAction = new Map<string, DiagnosticActionStatus>();
@@ -340,7 +373,11 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
       }
 
       actionList.replaceChildren();
-      const actions = getDiagnosticActionsForFault(fault.id);
+      const actions = getDiagnosticActionsForSession(
+        fault.id,
+        session.symptomId,
+        getDiagnosticActionsForFault(fault.id),
+      );
       for (const action of actions) {
         const priorStatus = latestStatusByAction.get(action.id);
         const isDone = priorStatus !== undefined && COMPLETED_STATUSES.includes(priorStatus);
@@ -353,6 +390,14 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
         const labelSpan = createEl('span', 'hud-diag-action-label', action.label);
         btn.append(labelSpan);
 
+        if (action.severity) {
+          const band = SEVERITY_RISK_TUNING[action.severity];
+          const sevPill = createEl('span', 'hud-diag-sev-pill', SEVERITY_LABELS[action.severity]);
+          sevPill.dataset.severity = action.severity;
+          sevPill.dataset.tooltip = `Breakage risk: ${Math.round(band.min * 100)}%–${Math.round(band.max * 100)}%`;
+          btn.append(sevPill);
+        }
+
         if (priorStatus) {
           const badge = createEl('span', 'hud-diag-action-badge', ACTION_BADGE_LABELS[priorStatus]);
           badge.dataset.status = priorStatus;
@@ -362,7 +407,7 @@ export function createDiagnosticModal(callbacks: DiagnosticModalCallbacks): Diag
         btn.addEventListener('click', () => {
           if (activeMachineId === null) return;
           const result = callbacks.onRunAction(activeMachineId, action.id);
-          if (result.status === 'blocked_part' || result.status === 'blocked_seal') {
+          if (result.status === 'blocked_part' || result.status === 'blocked_seal' || result.status === 'broken_part') {
             playEventSfx('error');
           } else if (result.status === 'red_herring') {
             playEventSfx('warn');
