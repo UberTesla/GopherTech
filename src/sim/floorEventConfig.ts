@@ -1,4 +1,4 @@
-import type { FaultId, FloorEventId, SimState } from './types';
+import type { ActiveFloorEvent, FaultId, FloorEventId, SimState } from './types';
 
 export const FLOOR_EVENT_IDS: readonly FloorEventId[] = [
   'POWER_FLICKER',
@@ -15,6 +15,8 @@ export const FLOOR_EVENT_TUNING = {
   minFlickerTilts: 2,
   maxFlickerTilts: 4,
   immediateVipCount: 2,
+  maxConcurrentEvents: 3,
+  concurrentRollDecay: 0.55,
 } as const;
 
 export interface FloorEventDef {
@@ -151,35 +153,91 @@ const NEUTRAL_MODIFIERS: FloorEventModifiers = {
   coinTestChance: 0,
 };
 
-export function getActiveFloorEventModifiers(
-  state: Pick<SimState, 'activeEvent'>,
-): FloorEventModifiers {
-  const active = state.activeEvent;
-  if (!active || active.remainingSec <= 0) return NEUTRAL_MODIFIERS;
-  const def = FLOOR_EVENT_DEFS[active.id];
-  return def ?? NEUTRAL_MODIFIERS;
+type FloorEventStateSlice = Pick<SimState, 'activeEvent' | 'activeEvents'>;
+
+export function getActiveFloorEvents(state: FloorEventStateSlice): readonly ActiveFloorEvent[] {
+  if (Array.isArray(state.activeEvents)) {
+    return state.activeEvents.filter((e) => e.remainingSec > 0);
+  }
+  if (state.activeEvent && state.activeEvent.remainingSec > 0) {
+    return [state.activeEvent];
+  }
+  return [];
 }
 
-export function getEffectivePartPriceMultiplier(state: Pick<SimState, 'activeEvent'>): number {
+export function hasActiveFloorEvent(
+  state: FloorEventStateSlice,
+  id: FloorEventId,
+): boolean {
+  return getActiveFloorEvents(state).some((e) => e.id === id);
+}
+
+export function getActiveFloorEventModifiers(
+  state: FloorEventStateSlice,
+): FloorEventModifiers {
+  const activeList = getActiveFloorEvents(state);
+  if (activeList.length === 0) return NEUTRAL_MODIFIERS;
+
+  let spawnRateMult = 1.0;
+  let impatienceMult = 1.0;
+  let coinInMult = 1.0;
+  let jackpotChanceMult = 1.0;
+  let partPriceMult = 1.0;
+  let standardOrderEtaMult = 1.0;
+  let surpriseAuditMult = 1.0;
+  let graceTimerMult = 1.0;
+  let drinkCompBonus = 0;
+  let coinTestChance = 0;
+
+  for (const active of activeList) {
+    const def = FLOOR_EVENT_DEFS[active.id];
+    if (!def) continue;
+    spawnRateMult *= def.spawnRateMult;
+    impatienceMult *= def.impatienceMult;
+    coinInMult *= def.coinInMult;
+    jackpotChanceMult *= def.jackpotChanceMult;
+    partPriceMult *= def.partPriceMult;
+    standardOrderEtaMult *= def.standardOrderEtaMult;
+    surpriseAuditMult *= def.surpriseAuditMult;
+    graceTimerMult *= def.graceTimerMult;
+    drinkCompBonus += def.drinkCompBonus;
+    coinTestChance += def.coinTestChance;
+  }
+
+  return {
+    spawnRateMult,
+    impatienceMult,
+    coinInMult,
+    jackpotChanceMult,
+    partPriceMult,
+    standardOrderEtaMult,
+    surpriseAuditMult,
+    graceTimerMult: Math.max(0.4, graceTimerMult),
+    drinkCompBonus,
+    coinTestChance: Math.min(0.85, coinTestChance),
+  };
+}
+
+export function getEffectivePartPriceMultiplier(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).partPriceMult;
 }
 
-export function getEffectiveStandardOrderEtaMultiplier(state: Pick<SimState, 'activeEvent'>): number {
+export function getEffectiveStandardOrderEtaMultiplier(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).standardOrderEtaMult;
 }
 
-export function getEffectiveGraceTimerMultiplier(state: Pick<SimState, 'activeEvent'>): number {
+export function getEffectiveGraceTimerMultiplier(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).graceTimerMult;
 }
 
-export function getEffectiveSurpriseAuditMultiplier(state: Pick<SimState, 'activeEvent'>): number {
+export function getEffectiveSurpriseAuditMultiplier(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).surpriseAuditMult;
 }
 
-export function getEffectiveDrinkCompBonus(state: Pick<SimState, 'activeEvent'>): number {
+export function getEffectiveDrinkCompBonus(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).drinkCompBonus;
 }
 
-export function getPowerFlickerCoinTestChance(state: Pick<SimState, 'activeEvent'>): number {
+export function getPowerFlickerCoinTestChance(state: FloorEventStateSlice): number {
   return getActiveFloorEventModifiers(state).coinTestChance;
 }

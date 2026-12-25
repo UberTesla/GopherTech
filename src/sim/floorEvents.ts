@@ -98,6 +98,27 @@ function applyVipSurgeSpawns(state: SimState, rng: () => number): number {
   return spawned;
 }
 
+function ensureActiveEventsList(state: SimState): ActiveFloorEvent[] {
+  if (state.activeEvents === undefined) {
+    state.activeEvents =
+      state.activeEvent && state.activeEvent.remainingSec > 0 ? [state.activeEvent] : [];
+  } else {
+    state.activeEvents = state.activeEvents.filter((e) => e.remainingSec > 0);
+  }
+  return state.activeEvents;
+}
+
+function syncActiveEvents(state: SimState, list: ActiveFloorEvent[]): void {
+  const live = list.filter((e) => e.remainingSec > 1e-9);
+  if (live.length === 0) {
+    state.activeEvents = undefined;
+    state.activeEvent = undefined;
+  } else {
+    state.activeEvents = live;
+    state.activeEvent = live[0];
+  }
+}
+
 export function triggerGlobalEvent(
   state: SimState,
   id: FloorEventId,
@@ -105,14 +126,29 @@ export function triggerGlobalEvent(
 ): ActiveFloorEvent {
   const def = FLOOR_EVENT_DEFS[id];
   const shift = getEffectiveShiftState(state);
-  const active: ActiveFloorEvent = {
-    id: def.id,
-    name: def.name,
-    remainingSec: def.durationSec,
-    durationSec: def.durationSec,
-    summary: def.summary,
-  };
-  state.activeEvent = active;
+  const list = ensureActiveEventsList(state);
+  const existing = list.find((e) => e.id === id);
+  let active: ActiveFloorEvent;
+  let refreshed = false;
+
+  if (existing) {
+    existing.name = def.name;
+    existing.remainingSec = def.durationSec;
+    existing.durationSec = def.durationSec;
+    existing.summary = def.summary;
+    active = existing;
+    refreshed = true;
+  } else {
+    active = {
+      id: def.id,
+      name: def.name,
+      remainingSec: def.durationSec,
+      durationSec: def.durationSec,
+      summary: def.summary,
+    };
+    list.push(active);
+  }
+  syncActiveEvents(state, list);
   state.lastEventDay = shift.day;
 
   const entrance = findEntranceTile(state.grid);
@@ -131,47 +167,88 @@ export function triggerGlobalEvent(
     category: id === 'AUDIT_WAVE' ? 'gaming' : 'system',
     tone: id === 'POWER_FLICKER' || id === 'AUDIT_WAVE' ? 'error' : 'warn',
     action: 'EVENT',
-    detail: `${def.name} started (${def.durationSec}s)${extra} — ${def.summary}`,
+    detail: `${def.name} ${refreshed ? 'refreshed' : 'started'} (${def.durationSec}s)${extra} — ${def.summary}`,
   });
   return active;
 }
 
-export function clearActiveFloorEvent(state: SimState): boolean {
-  const prev = state.activeEvent;
-  if (!prev) return false;
+export function clearActiveFloorEvent(state: SimState, id?: FloorEventId): boolean {
+  const list = ensureActiveEventsList(state);
+  if (list.length === 0) return false;
+
+  if (id !== undefined) {
+    const idx = list.findIndex((e) => e.id === id);
+    if (idx === -1) return false;
+    const [prev] = list.splice(idx, 1);
+    syncActiveEvents(state, list);
+    appendFloorLog(state, {
+      category: 'system',
+      tone: 'info',
+      action: 'EVENT END',
+      detail: `${prev.name} ended`,
+    });
+    return true;
+  }
+
+  const names = list.map((e) => e.name).join(', ');
+  state.activeEvents = undefined;
   state.activeEvent = undefined;
   appendFloorLog(state, {
     category: 'system',
     tone: 'info',
     action: 'EVENT END',
-    detail: `${prev.name} ended`,
+    detail: `${names} ended`,
   });
   return true;
 }
 
 export function tickGlobalEvent(state: SimState, dtSec: number): boolean {
-  if (dtSec <= 0 || !state.activeEvent) return false;
-  state.activeEvent.remainingSec = Math.max(0, state.activeEvent.remainingSec - dtSec);
-  if (state.activeEvent.remainingSec <= 1e-9) {
-    clearActiveFloorEvent(state);
-    return true;
+  if (dtSec <= 0) return false;
+  const list = ensureActiveEventsList(state);
+  if (list.length === 0) return false;
+
+  const remaining: ActiveFloorEvent[] = [];
+  const expired: ActiveFloorEvent[] = [];
+  for (const ev of list) {
+    ev.remainingSec = Math.max(0, ev.remainingSec - dtSec);
+    if (ev.remainingSec <= 1e-9) {
+      expired.push(ev);
+    } else {
+      remaining.push(ev);
+    }
   }
-  return false;
+  for (const ev of expired) {
+    appendFloorLog(state, {
+      category: 'system',
+      tone: 'info',
+      action: 'EVENT END',
+      detail: `${ev.name} ended`,
+    });
+  }
+  syncActiveEvents(state, remaining);
+  return expired.length > 0;
 }
 
 export function rollShiftFloorEvent(
   state: SimState,
   rng: () => number = Math.random,
 ): ActiveFloorEvent | null {
-  if (state.activeEvent && state.activeEvent.remainingSec > 0) return null;
+  const list = ensureActiveEventsList(state);
+  if (list.length >= FLOOR_EVENT_TUNING.maxConcurrentEvents) return null;
+
   const shift = getEffectiveShiftState(state);
   const mood = getGamingMood(state);
-  const chance =
+  const baseChance =
     mood < FLOOR_EVENT_TUNING.annoyedMoodThreshold
       ? FLOOR_EVENT_TUNING.elevatedRollChance
       : FLOOR_EVENT_TUNING.baseShiftRollChance;
+  const chance = baseChance * Math.pow(FLOOR_EVENT_TUNING.concurrentRollDecay, list.length);
 
   if (rng() >= chance) return null;
+
+  const activeIds = new Set(list.map((e) => e.id));
+  const candidates = FLOOR_EVENT_IDS.filter((id) => !activeIds.has(id));
+  if (candidates.length === 0) return null;
 
   // Weight event selection by current shift and Gaming Rep
   const weights: Record<FloorEventId, number> = {
@@ -183,13 +260,13 @@ export function rollShiftFloorEvent(
   };
 
   let totalWeight = 0;
-  for (const id of FLOOR_EVENT_IDS) totalWeight += weights[id];
+  for (const id of candidates) totalWeight += weights[id];
   let pick = Math.max(0, Math.min(0.9999, rng())) * totalWeight;
-  for (const id of FLOOR_EVENT_IDS) {
+  for (const id of candidates) {
     if (pick < weights[id]) {
       return triggerGlobalEvent(state, id, rng);
     }
     pick -= weights[id];
   }
-  return triggerGlobalEvent(state, FLOOR_EVENT_IDS[0], rng);
+  return triggerGlobalEvent(state, candidates[0], rng);
 }

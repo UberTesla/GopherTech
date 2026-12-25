@@ -331,8 +331,8 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     btn.dataset.tooltip = `${def.summary} (${def.durationSec}s)`;
     return btn;
   };
-  const clearEventBtn = makeDebugBtn('Clear Event', () => callbacks.onClearFloorEvent?.());
-  clearEventBtn.dataset.tooltip = 'End the currently active global floor event';
+  const clearEventBtn = makeDebugBtn('Clear Events', () => callbacks.onClearFloorEvent?.());
+  clearEventBtn.dataset.tooltip = 'End all currently active global floor events';
   task34Section.body.append(
     makeEventBtn('POWER_FLICKER', '⚡ Flicker', 'danger'),
     makeEventBtn('HEAT_WAVE', '☀ Heat Wave', 'warn'),

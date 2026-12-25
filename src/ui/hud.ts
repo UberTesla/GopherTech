@@ -8,7 +8,7 @@ import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -167,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.3';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -240,11 +240,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   shiftChip.append(shiftRing.element, shiftChipText);
   shiftChip.dataset.tooltip = 'Day Shift';
 
-  const eventChip = createEl('span', 'hud-event-chip');
-  const eventRing = createTimerRing({ size: 16, showText: false, tone: 'warn', ariaLabel: 'Active floor event timer' });
-  const eventChipText = createEl('span', 'hud-event-chip-text', '');
-  eventChip.append(eventRing.element, eventChipText);
-  eventChip.hidden = true;
+  const eventChipsWrap = createEl('div', 'hud-event-chips');
+  eventChipsWrap.hidden = true;
+  const eventChipRefs = new Map<
+    FloorEventId,
+    { chip: HTMLSpanElement; ring: ReturnType<typeof createTimerRing>; text: HTMLSpanElement }
+  >();
 
   const versionPill = createEl('span', 'hud-version-pill');
   versionPill.dataset.tooltip = `GopherTech v${APP_VERSION} (${APP_COMMIT})`;
@@ -254,7 +255,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
   );
 
-  topBar.append(statsWrap, shiftChip, eventChip, gamingMoodChip, versionPill);
+  topBar.append(statsWrap, shiftChip, eventChipsWrap, gamingMoodChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -959,24 +960,43 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     );
     shiftChip.dataset.tooltip = `${shiftMod.label} · ${Math.ceil(shiftRemaining)}s remaining`;
 
-    if (snapshot.activeEvent) {
-      const ev = snapshot.activeEvent;
+    const activeEvents =
+      snapshot.activeEvents.length > 0
+        ? snapshot.activeEvents
+        : snapshot.activeEvent
+          ? [snapshot.activeEvent]
+          : [];
+    const seenEventIds = new Set<FloorEventId>();
+    for (const ev of activeEvents) {
+      seenEventIds.add(ev.id);
       const def = FLOOR_EVENT_DEFS[ev.id];
       const rem = Math.max(0, Math.ceil(ev.remainingSec));
       const mm = String(Math.floor(rem / 60)).padStart(2, '0');
       const ss = String(rem % 60).padStart(2, '0');
-      eventChip.hidden = false;
-      eventChip.dataset.event = ev.id;
       const ringTone = ev.id === 'POWER_FLICKER' || ev.id === 'AUDIT_WAVE' ? 'purple' : ev.id === 'VIP_SURGE' ? 'gold' : 'warn';
-      eventRing.update(ev.remainingSec, Math.max(1, ev.durationSec), ringTone);
-      eventChipText.textContent = `${def.icon} ${ev.name.toUpperCase()} • ${mm}:${ss}`;
-      eventChip.dataset.tooltipTitle = `${def.icon} ${ev.name}`;
-      eventChip.dataset.tooltip = `${ev.summary} (${mm}:${ss} remaining)`;
-    } else {
-      eventChip.hidden = true;
-      delete eventChip.dataset.tooltipTitle;
-      delete eventChip.dataset.tooltip;
+      let ref = eventChipRefs.get(ev.id);
+      if (!ref) {
+        const chip = createEl('span', 'hud-event-chip');
+        const ring = createTimerRing({ size: 16, showText: false, tone: 'warn', ariaLabel: 'Active floor event timer' });
+        const text = createEl('span', 'hud-event-chip-text', '');
+        chip.append(ring.element, text);
+        eventChipsWrap.append(chip);
+        ref = { chip, ring, text };
+        eventChipRefs.set(ev.id, ref);
+      }
+      ref.chip.dataset.event = ev.id;
+      ref.ring.update(ev.remainingSec, Math.max(1, ev.durationSec), ringTone);
+      ref.text.textContent = `${def.icon} ${ev.name.toUpperCase()} • ${mm}:${ss}`;
+      ref.chip.dataset.tooltipTitle = `${def.icon} ${ev.name}`;
+      ref.chip.dataset.tooltip = `${ev.summary} (${mm}:${ss} remaining)`;
     }
+    for (const [id, ref] of eventChipRefs.entries()) {
+      if (!seenEventIds.has(id)) {
+        ref.chip.remove();
+        eventChipRefs.delete(id);
+      }
+    }
+    eventChipsWrap.hidden = seenEventIds.size === 0;
 
     const moodVal = Math.round(snapshot.gamingMood);
     const fineMult = getGamingFineMultiplier({ gamingMood: snapshot.gamingMood });

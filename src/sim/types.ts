@@ -686,6 +686,7 @@ export interface SimState {
   disciplineLog?: DisciplineEntry[];
   auditLog?: AuditReportEntry[];
   activeEvent?: ActiveFloorEvent;
+  activeEvents?: ActiveFloorEvent[];
   lastEventDay?: number;
   metricsHistory?: MetricsSnapshot[];
   opsAccum?: OpsMetricsAccum;

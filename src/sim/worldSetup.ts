@@ -36,6 +36,7 @@ export interface WorldStatsSnapshot {
   readonly suppressGamingAlert: boolean;
   readonly maxPrioritySlots: number;
   readonly activeEvent: ActiveFloorEvent | null;
+  readonly activeEvents: readonly ActiveFloorEvent[];
   readonly partPriceMultiplier: number;
 }
 

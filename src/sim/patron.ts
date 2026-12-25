@@ -2,6 +2,7 @@ import type { Grid, GridPos, Patron, PatronTier, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
 import { getEffectiveDenom, isHighLimitMachine } from './cabinetConfig';
 import { findCabinetInteractionTile } from './cabinets';
+import { hasActiveFloorEvent } from './floorEventConfig';
 import {
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
@@ -77,12 +78,13 @@ export function spawnPatronToIdleMachine(
   );
   if (openMachines.length === 0) return null;
 
-  const activeEventId = state.activeEvent && state.activeEvent.remainingSec > 0 ? state.activeEvent.id : null;
+  const hasVipSurge = hasActiveFloorEvent(state, 'VIP_SURGE');
+  const hasHeatWave = hasActiveFloorEvent(state, 'HEAT_WAVE');
   let tier: PatronTier = forcedTier ?? 'bronze';
-  if (forcedTier === undefined && activeEventId === 'VIP_SURGE') {
+  if (forcedTier === undefined && hasVipSurge) {
     const r = Math.max(0, Math.min(0.9999, rng()));
     tier = r < 0.25 ? 'platinum' : r < 0.85 ? 'gold' : 'silver';
-  } else if (forcedTier === undefined && activeEventId === 'HEAT_WAVE') {
+  } else if (forcedTier === undefined && hasHeatWave) {
     const r = Math.max(0, Math.min(0.9999, rng()));
     tier = r < 0.55 ? 'bronze' : r < 0.9 ? 'silver' : 'gold';
   }
@@ -93,7 +95,7 @@ export function spawnPatronToIdleMachine(
   );
   const pool =
     forcedTier === undefined &&
-    activeEventId !== 'VIP_SURGE' &&
+    !hasVipSurge &&
     shiftMod.highLimitPrefBonus > 0 &&
     rng() < shiftMod.highLimitPrefBonus
       ? (() => {

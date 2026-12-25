@@ -27,6 +27,7 @@ import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCom
 import { FAULTS_BY_ID } from './faults';
 import {
   getActiveFloorEventModifiers,
+  getActiveFloorEvents,
   getEffectivePartPriceMultiplier,
   getEffectiveSurpriseAuditMultiplier,
 } from './floorEventConfig';
@@ -422,12 +423,14 @@ export {
   FLOOR_EVENT_IDS,
   FLOOR_EVENT_TUNING,
   getActiveFloorEventModifiers,
+  getActiveFloorEvents,
   getEffectiveDrinkCompBonus,
   getEffectiveGraceTimerMultiplier,
   getEffectivePartPriceMultiplier,
   getEffectiveStandardOrderEtaMultiplier,
   getEffectiveSurpriseAuditMultiplier,
   getPowerFlickerCoinTestChance,
+  hasActiveFloorEvent,
 } from './floorEventConfig';
 export type { FloorEventDef, FloorEventModifiers } from './floorEventConfig';
 export {
@@ -1186,10 +1189,13 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       isPolicyEffective(state, 'autoBatchGaming') &&
       countWaitingForGaming(state) < POLICY_TUNING.autoBatchGamingAlertThreshold,
     maxPrioritySlots: getMaxPrioritySlots(state),
-    activeEvent:
-      state.activeEvent && state.activeEvent.remainingSec > 0
-        ? { ...state.activeEvent }
-        : null,
+    ...(() => {
+      const liveEvents = getActiveFloorEvents(state).map((e) => ({ ...e }));
+      return {
+        activeEvent: liveEvents[0] ?? null,
+        activeEvents: liveEvents,
+      };
+    })(),
     partPriceMultiplier: getEffectivePartPriceMultiplier(state),
   };
 }

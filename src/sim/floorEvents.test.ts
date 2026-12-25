@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PART_COSTS } from './techHelpers';
 import {
   FLOOR_EVENT_DEFS,
+  FLOOR_EVENT_TUNING,
   METRICS_TUNING,
   PARTS_TUNING,
   clearActiveFloorEvent,
@@ -9,6 +10,7 @@ import {
   computeOpsKpis,
   createDefaultWorld,
   getActiveFloorEventModifiers,
+  getActiveFloorEvents,
   getEffectiveDrinkCompBonus,
   getEffectiveGraceTimerMultiplier,
   getEffectivePartPriceMultiplier,
@@ -16,8 +18,10 @@ import {
   getEffectiveSurpriseAuditMultiplier,
   getPartOrderCost,
   getPowerFlickerCoinTestChance,
+  getWorldStatsSnapshot,
   maybeSampleMetrics,
   orderPart,
+  rollShiftFloorEvent,
   sampleMetricsSnapshot,
   seedSampleMetricsHistory,
   tickGlobalEvent,
@@ -106,6 +110,87 @@ describe('Task 34: Global floor events', () => {
     tickGlobalEvent(state, surge.durationSec);
     expect(getEffectivePartPriceMultiplier(state)).toBe(1);
     expect(getEffectiveStandardOrderEtaMultiplier(state)).toBe(1);
+  });
+
+  it('supports multiple concurrent events, stacked modifiers, staggered expiry, and refresh', () => {
+    const state = createDefaultWorld();
+    triggerGlobalEvent(state, 'HEAT_WAVE', () => 0.5);
+    triggerGlobalEvent(state, 'VIP_SURGE', () => 0.2);
+    triggerGlobalEvent(state, 'PARTS_SURGE', () => 0.5);
+
+    expect(getActiveFloorEvents(state).map((e) => e.id)).toEqual([
+      'HEAT_WAVE',
+      'VIP_SURGE',
+      'PARTS_SURGE',
+    ]);
+    const snap = getWorldStatsSnapshot(state);
+    expect(snap.activeEvents).toHaveLength(3);
+    expect(snap.activeEvent?.id).toBe('HEAT_WAVE');
+
+    const mods = getActiveFloorEventModifiers(state);
+    expect(mods.spawnRateMult).toBeCloseTo(
+      FLOOR_EVENT_DEFS.HEAT_WAVE.spawnRateMult * FLOOR_EVENT_DEFS.VIP_SURGE.spawnRateMult,
+    );
+    expect(mods.partPriceMult).toBe(FLOOR_EVENT_DEFS.PARTS_SURGE.partPriceMult);
+    expect(mods.drinkCompBonus).toBe(FLOOR_EVENT_DEFS.HEAT_WAVE.drinkCompBonus);
+
+    // Re-triggering refreshes duration without adding duplicates
+    tickGlobalEvent(state, 50);
+    triggerGlobalEvent(state, 'HEAT_WAVE', () => 0.5);
+    expect(getActiveFloorEvents(state)).toHaveLength(3);
+    expect(getActiveFloorEvents(state).find((e) => e.id === 'HEAT_WAVE')?.remainingSec).toBe(
+      FLOOR_EVENT_DEFS.HEAT_WAVE.durationSec,
+    );
+
+    // Clear a single event by id
+    expect(clearActiveFloorEvent(state, 'VIP_SURGE')).toBe(true);
+    expect(clearActiveFloorEvent(state, 'VIP_SURGE')).toBe(false);
+    expect(getActiveFloorEvents(state).map((e) => e.id)).toEqual(['HEAT_WAVE', 'PARTS_SURGE']);
+
+    // Staggered expiry: PARTS_SURGE (130s left) expires before refreshed HEAT_WAVE (150s left)
+    expect(tickGlobalEvent(state, 130)).toBe(true);
+    expect(getActiveFloorEvents(state).map((e) => e.id)).toEqual(['HEAT_WAVE']);
+
+    // Clear all remaining
+    expect(clearActiveFloorEvent(state)).toBe(true);
+    expect(getActiveFloorEvents(state)).toHaveLength(0);
+    expect(state.activeEvent).toBeUndefined();
+    expect(state.activeEvents).toBeUndefined();
+  });
+
+  it('rolls distinct concurrent shift events up to maxConcurrentEvents', () => {
+    const state = createDefaultWorld();
+    triggerGlobalEvent(state, 'HEAT_WAVE', () => 0.5);
+    const rolled = rollShiftFloorEvent(state, () => 0.01);
+    expect(rolled).not.toBeNull();
+    expect(rolled!.id).not.toBe('HEAT_WAVE');
+    expect(getActiveFloorEvents(state)).toHaveLength(2);
+
+    while (getActiveFloorEvents(state).length < FLOOR_EVENT_TUNING.maxConcurrentEvents) {
+      const next = rollShiftFloorEvent(state, () => 0.01);
+      expect(next).not.toBeNull();
+    }
+    expect(rollShiftFloorEvent(state, () => 0.01)).toBeNull();
+  });
+
+  it('stays backwards-compatible with legacy single activeEvent saves', () => {
+    const state = createDefaultWorld();
+    state.activeEvent = {
+      id: 'AUDIT_WAVE',
+      name: FLOOR_EVENT_DEFS.AUDIT_WAVE.name,
+      remainingSec: 40,
+      durationSec: FLOOR_EVENT_DEFS.AUDIT_WAVE.durationSec,
+      summary: FLOOR_EVENT_DEFS.AUDIT_WAVE.summary,
+    };
+    state.activeEvents = undefined;
+
+    expect(getActiveFloorEvents(state).map((e) => e.id)).toEqual(['AUDIT_WAVE']);
+    expect(getEffectiveSurpriseAuditMultiplier(state)).toBe(
+      FLOOR_EVENT_DEFS.AUDIT_WAVE.surpriseAuditMult,
+    );
+    expect(tickGlobalEvent(state, 40)).toBe(true);
+    expect(state.activeEvent).toBeUndefined();
+    expect(state.activeEvents).toBeUndefined();
   });
 });
 
