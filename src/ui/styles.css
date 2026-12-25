@@ -188,28 +188,6 @@ body {
   color: var(--hud-danger);
 }
 
-.hud-board-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px 3px 5px;
-  border: 1px solid var(--hud-warn);
-  border-radius: 999px;
-  background: #0f172a;
-  color: #fde68a;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.hud-board-chip[data-status='ON_SITE'] {
-  border-color: #fbbf24;
-  background: #1e3a8a;
-  color: #fef08a;
-}
-
 .hud-shift-chip {
   display: inline-flex;
   align-items: center;
@@ -729,7 +707,8 @@ body {
   .hud-bottom-bar,
   .hud-ticket-panel,
   .hud-ticket-item,
-  .hud-board-chip,
+  .hud-gaming-mood-chip,
+  .hud-event-chip,
   .hud-version-pill,
   .hud-status,
   .hud-status-rotate,

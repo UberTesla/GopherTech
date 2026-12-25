@@ -212,3 +212,14 @@
   border-color: var(--hud-danger);
   color: var(--hud-danger);
 }
+
+.hud-gaming-mood-chip[data-status='SCHEDULED'] {
+  padding-inline-start: 5px;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.hud-gaming-mood-chip[data-status='ON_SITE'] {
+  padding-inline-start: 5px;
+  background: rgba(30, 58, 138, 0.85);
+  color: #fef08a;
+}

@@ -167,7 +167,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.40.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -223,14 +223,14 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const statsWrap = createEl('div', 'hud-stats');
   statsWrap.append(cashStat.root, repStat.root, moodStat.root, activeStat.root, faultedStat.root);
 
-  const boardChip = createEl('span', 'hud-board-chip');
-  const boardRing = createTimerRing({ size: 18, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
-  const boardChipText = createEl('span', 'hud-board-chip-text', '');
-  boardChip.append(boardRing.element, boardChipText);
-  boardChip.hidden = true;
-
-  const gamingMoodChip = createEl('span', 'hud-gaming-mood-chip', 'G-Rep:75');
+  const boardRing = createTimerRing({ size: 16, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
+  boardRing.element.hidden = true;
+  const gamingChipText = createEl('span', 'hud-gaming-mood-chip-text', 'G:75');
+  const gamingMoodChip = createEl('span', 'hud-gaming-mood-chip');
+  gamingMoodChip.append(boardRing.element, gamingChipText);
   gamingMoodChip.dataset.tier = 'cooperative';
+  gamingMoodChip.dataset.status = 'IDLE';
+  gamingMoodChip.dataset.tooltipTitle = 'Gaming';
   gamingMoodChip.dataset.tooltip = 'Gaming Rep: 75 (Cooperative · 1× fines) · 0 waiting';
 
   const shiftChip = createEl('span', 'hud-shift-chip');
@@ -254,7 +254,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
   );
 
-  topBar.append(statsWrap, shiftChip, eventChip, boardChip, gamingMoodChip, versionPill);
+  topBar.append(statsWrap, shiftChip, eventChip, gamingMoodChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -948,19 +948,6 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     placeCageBtn.textContent = `Place Cage (${storedCageCount})`;
     placeCageBtn.hidden = storedCageCount <= 0;
 
-    if (snapshot.inspectorStatus === 'IDLE') boardChip.hidden = true;
-    else {
-      boardChip.hidden = false; boardChip.dataset.status = snapshot.inspectorStatus;
-      boardRing.update(
-        snapshot.inspectorTimerSec,
-        snapshot.inspectorTotalSec,
-        snapshot.inspectorStatus === 'ON_SITE' ? 'gold' : 'warn',
-      );
-      boardChipText.textContent = snapshot.inspectorStatus === 'SCHEDULED'
-        ? `Gaming: ETA ${Math.ceil(snapshot.inspectorTimerSec)}s`
-        : `Gaming: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
-    }
-
     const shiftMod = SHIFT_MODIFIERS[snapshot.shiftName];
     shiftChip.dataset.shift = snapshot.shiftName;
     shiftChipText.textContent = `D${snapshot.shiftDay} • ${SHIFT_LABELS[snapshot.shiftName]}`;
@@ -983,9 +970,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       const ringTone = ev.id === 'POWER_FLICKER' || ev.id === 'AUDIT_WAVE' ? 'purple' : ev.id === 'VIP_SURGE' ? 'gold' : 'warn';
       eventRing.update(ev.remainingSec, Math.max(1, ev.durationSec), ringTone);
       eventChipText.textContent = `${def.icon} ${ev.name.toUpperCase()} • ${mm}:${ss}`;
-      eventChip.dataset.tooltip = ev.summary;
+      eventChip.dataset.tooltipTitle = `${def.icon} ${ev.name}`;
+      eventChip.dataset.tooltip = `${ev.summary} (${mm}:${ss} remaining)`;
     } else {
       eventChip.hidden = true;
+      delete eventChip.dataset.tooltipTitle;
+      delete eventChip.dataset.tooltip;
     }
 
     const moodVal = Math.round(snapshot.gamingMood);
@@ -996,11 +986,31 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         : snapshot.gamingMoodTier === 'cautious'
           ? 'Cautious'
           : 'Annoyed';
+    const baseLabel = snapshot.waitingForGaming > 0 && !snapshot.suppressGamingAlert
+      ? `G:${moodVal} (${snapshot.waitingForGaming})`
+      : `G:${moodVal}`;
     gamingMoodChip.dataset.tier = snapshot.gamingMoodTier;
-    gamingMoodChip.textContent = snapshot.waitingForGaming > 0 && !snapshot.suppressGamingAlert
-      ? `G-Rep:${moodVal} (${snapshot.waitingForGaming})`
-      : `G-Rep:${moodVal}`;
-    gamingMoodChip.dataset.tooltip = `Gaming Rep: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
+    gamingMoodChip.dataset.status = snapshot.inspectorStatus;
+    gamingMoodChip.dataset.tooltipTitle = 'Gaming';
+    if (snapshot.inspectorStatus === 'IDLE') {
+      boardRing.element.hidden = true;
+      gamingChipText.textContent = baseLabel;
+      gamingMoodChip.dataset.tooltip = `Gaming Rep: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
+    } else {
+      boardRing.element.hidden = false;
+      boardRing.update(
+        snapshot.inspectorTimerSec,
+        snapshot.inspectorTotalSec,
+        snapshot.inspectorStatus === 'ON_SITE' ? 'gold' : 'warn',
+      );
+      const timerSec = Math.ceil(snapshot.inspectorTimerSec);
+      const statusTag = snapshot.inspectorStatus === 'SCHEDULED' ? `ETA ${timerSec}s` : `ON-SITE ${timerSec}s`;
+      gamingChipText.textContent = `${baseLabel} · ${statusTag}`;
+      const inspDetail = snapshot.inspectorStatus === 'SCHEDULED'
+        ? `Inspector ETA ${timerSec}s`
+        : `Inspector ON-SITE (${timerSec}s left)`;
+      gamingMoodChip.dataset.tooltip = `${inspDetail} · Gaming Rep: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting`;
+    }
 
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory

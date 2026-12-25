@@ -3,6 +3,7 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { DEEP_FAULT_CATALOG, DEEP_FAULT_IDS } from '../sim/faultCatalog';
+import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import { FAULT_CATALOG } from '../sim/faults';
 import { AMBIGUOUS_SYMPTOM_IDS, SYMPTOM_MATRIX } from '../sim/symptomMatrix';
 import type { AmbiguousSymptomId, DeepFaultId, DenomValue, FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
@@ -323,13 +324,22 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
   // 11. Task 34: Events & Charts
   const task34Section = makeSection('Task 34: Events & Charts');
   task34Section.body.classList.add('hud-debug-grid-3');
+  const makeEventBtn = (id: FloorEventId, label: string, tone: 'danger' | 'warn' | 'ok'): HTMLButtonElement => {
+    const def = FLOOR_EVENT_DEFS[id];
+    const btn = makeDebugBtn(label, () => callbacks.onTriggerFloorEvent?.(id), tone);
+    btn.dataset.tooltipTitle = `${def.icon} ${def.name}`;
+    btn.dataset.tooltip = `${def.summary} (${def.durationSec}s)`;
+    return btn;
+  };
+  const clearEventBtn = makeDebugBtn('Clear Event', () => callbacks.onClearFloorEvent?.());
+  clearEventBtn.dataset.tooltip = 'End the currently active global floor event';
   task34Section.body.append(
-    makeDebugBtn('⚡ Flicker', () => callbacks.onTriggerFloorEvent?.('POWER_FLICKER'), 'danger'),
-    makeDebugBtn('☀ Heat Wave', () => callbacks.onTriggerFloorEvent?.('HEAT_WAVE'), 'warn'),
-    makeDebugBtn('📦 Parts Surge', () => callbacks.onTriggerFloorEvent?.('PARTS_SURGE'), 'warn'),
-    makeDebugBtn('💎 VIP Surge', () => callbacks.onTriggerFloorEvent?.('VIP_SURGE'), 'ok'),
-    makeDebugBtn('🛡 Audit Wave', () => callbacks.onTriggerFloorEvent?.('AUDIT_WAVE'), 'danger'),
-    makeDebugBtn('Clear Event', () => callbacks.onClearFloorEvent?.()),
+    makeEventBtn('POWER_FLICKER', '⚡ Flicker', 'danger'),
+    makeEventBtn('HEAT_WAVE', '☀ Heat Wave', 'warn'),
+    makeEventBtn('PARTS_SURGE', '📦 Parts Surge', 'warn'),
+    makeEventBtn('VIP_SURGE', '💎 VIP Surge', 'ok'),
+    makeEventBtn('AUDIT_WAVE', '🛡 Audit Wave', 'danger'),
+    clearEventBtn,
     makeDebugBtn('Seed 40 Stats', () => callbacks.onSeedMetricsHistory?.(), 'accent'),
     makeDebugBtn('Clear Stats', () => callbacks.onClearMetricsHistory?.()),
     makeDebugBtn('Fire w/o Final', () => callbacks.onFireWithoutFinal?.(), 'danger'),

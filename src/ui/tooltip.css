@@ -1,5 +1,5 @@
 .hud-tooltip {
-  display: none !important;
+  display: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
