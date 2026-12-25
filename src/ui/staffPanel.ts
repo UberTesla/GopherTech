@@ -12,7 +12,7 @@ import type { TimerRingController } from './timerRing';
 export interface StaffPanelCallbacks {
   onFireTech: (techId: string) => void;
   onSendToRest: (techId: string) => void;
-  onFocusTech: (techId: string) => void;
+  onSelectTech: (techId: string) => void;
   onCancelOverride?: (techId: string) => void;
   onRecallTech?: (techId: string) => void;
   onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => void;
@@ -75,6 +75,7 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 
 interface StaffRowRefs {
   row: HTMLLIElement;
+  focusBtn: HTMLButtonElement;
   nameEl: HTMLSpanElement;
   roleEl: HTMLSpanElement;
   loyalEl: HTMLSpanElement;
@@ -167,7 +168,8 @@ export function createStaffPanel(
     const head = createEl('div', 'hud-staff-head');
     const focusBtn = createEl('button', 'hud-staff-focus');
     focusBtn.type = 'button';
-    focusBtn.title = `Locate ${member.fullName} on floor`;
+    focusBtn.title = `Open ${member.fullName}'s details`;
+    focusBtn.dataset.tooltip = `Open ${member.fullName}'s details`;
     const nameEl = createEl('span', 'hud-staff-name', member.fullName);
     const roleEl = createEl('span', 'hud-staff-role', member.roleBadge);
     roleEl.dataset.role = member.role;
@@ -175,7 +177,7 @@ export function createStaffPanel(
     const loyalEl = createEl('span', 'hud-staff-loyal', 'LOYAL');
     loyalEl.hidden = !member.promotedFromWithin;
     focusBtn.append(nameEl, roleEl, loyalEl);
-    focusBtn.addEventListener('click', () => callbacks.onFocusTech(member.id));
+    focusBtn.addEventListener('click', () => callbacks.onSelectTech(member.id));
 
     const wageEl = createEl('span', 'hud-staff-wage', `$${member.wage}/cyc`);
     head.append(focusBtn, wageEl);
@@ -243,7 +245,7 @@ export function createStaffPanel(
     pairBtn.hidden = true;
 
     const ref: StaffRowRefs = {
-      row, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
+      row, focusBtn, nameEl, roleEl, loyalEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       canPromotePrimary: false, canPromoteBench: false, isBranchChoice: false,
@@ -345,6 +347,8 @@ export function createStaffPanel(
       ref.hrBadge.dataset.alert = String(member.suspended || member.disciplineLevel >= 2);
       ref.clearDiscBtn.hidden = member.disciplineLevel <= 0;
 
+      ref.focusBtn.title = `Open ${member.fullName}'s details`;
+      ref.focusBtn.dataset.tooltip = `Open ${member.fullName}'s details`;
       ref.nameEl.textContent = member.fullName;
       ref.roleEl.textContent = member.roleBadge;
       ref.roleEl.dataset.role = member.role;

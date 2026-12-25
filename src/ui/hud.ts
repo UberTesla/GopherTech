@@ -52,6 +52,7 @@ export interface HudCallbacks {
   onSetPartParLevel?: (partType: PartType, par: number) => void;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
+  onSelectTech?: (techId: string) => void;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
   onPrioritizeMachine?: (machineId: string) => boolean;
@@ -116,7 +117,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.4';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -261,7 +262,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const staffPanel = createStaffPanel({
     onFireTech: (id) => announce(callbacks.onFireTech?.(id) ? 'Staff member dismissed' : 'Cannot dismiss the last staff member'),
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
-    onFocusTech: (id) => { drawers.closeAll(); callbacks.onFocusTech?.(id); },
+    onSelectTech: (id) => { drawers.closeAll(); callbacks.onSelectTech?.(id); },
     onCancelOverride: (id) => { if (callbacks.onCancelOverride?.(id)) announce('Returned staff member to autonomous mode'); },
     onRecallTech: (id) => { if (callbacks.onRecallTech?.(id)) announce('Recalled staff member back to the floor'); },
     onPromoteStaff: (id, branch) => {
@@ -431,6 +432,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onClearDiscipline: (id) => { if (callbacks.onClearDiscipline?.(id)) announce('Cleared 1 discipline step'); },
     onMoveTaskPriority: (id, cat, dir) => callbacks.onMoveTaskPriority?.(id, cat, dir),
     onToggleTaskPriority: (id, cat) => callbacks.onToggleTaskPriority?.(id, cat),
+    onLocateTech: (id) => callbacks.onFocusTech?.(id),
     onOpenStaffRoster: () => staffDrawer.open(),
     onFocusMachine: (id) => callbacks.onFocusMachine?.(id),
     onScheduleInspector: (t) => announce(callbacks.onScheduleInspector?.(t) ? 'Gaming inspector visit extended' : 'Cannot extend Gaming visit'),

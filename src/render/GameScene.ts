@@ -47,6 +47,7 @@ import {
 } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { IsoCameraInput } from './cameraInput';
+import { pickMovingEntityAtWorld } from './entityPicking';
 import {
   DEFAULT_CAMERA,
   ISO_LAYOUT_CONFIG,
@@ -209,6 +210,7 @@ export class GameScene extends Phaser.Scene {
   private onHoverChange?: HoverChangeHandler;
   private selectedMachineId: string | null = null;
   private selectedEntity: SelectedEntityRef | null = null;
+  private pendingDownEntity: SelectedEntityRef | null = null;
   private hoveredTile: GridPos | null = null;
   private focusedTechId: string | null = null;
   private focusedTechTimerMs = 0;
@@ -279,6 +281,7 @@ export class GameScene extends Phaser.Scene {
     this.simState = createDefaultWorld();
     this.selectedMachineId = null;
     this.selectedEntity = null;
+    this.pendingDownEntity = null;
     this.focusedTechId = null;
     this.focusedTechTimerMs = 0;
     this.statsAccumulatorMs = 0;
@@ -306,6 +309,12 @@ export class GameScene extends Phaser.Scene {
     const ok = sendTechToRest(this.simState, techId);
     if (ok) { this.renderFrame(); this.emitStatsSnapshot(); }
     return ok;
+  }
+
+  public selectTech(techId: string): void {
+    const tech = this.simState.techs.find((t) => t.id === techId);
+    if (!tech) return;
+    this.selectEntity({ kind: 'tech', id: tech.id });
   }
 
   public focusTech(techId: string): void {
@@ -480,7 +489,8 @@ export class GameScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
 
     this.cameraInput = new IsoCameraInput(this, {
-      onTap: (sx, sy) => this.handleTap(sx, sy),
+      onTapStart: (sx, sy, isTouch) => this.handleTapStart(sx, sy, isTouch),
+      onTap: (sx, sy, isTouch) => this.handleTap(sx, sy, isTouch),
       onRightClick: () => {
         if (this.isPlacementActive) {
           this.onTileClick?.({ x: -1, y: -1 });
@@ -493,8 +503,14 @@ export class GameScene extends Phaser.Scene {
           this.clearSelection();
         }
       },
-      onPan: (dx, dy) => this.panByScreen(dx, dy),
-      onZoomAt: (factor, sx, sy) => this.zoomAtScreen(factor, sx, sy),
+      onPan: (dx, dy) => {
+        this.pendingDownEntity = null;
+        this.panByScreen(dx, dy);
+      },
+      onZoomAt: (factor, sx, sy) => {
+        this.pendingDownEntity = null;
+        this.zoomAtScreen(factor, sx, sy);
+      },
       onRotate: (step) => this.rotateBy(step),
       onToggleProjection: () => this.toggleProjection(),
       onReset: () => this.resetCamera(),
@@ -590,6 +606,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private clearHover(): void {
+    if (this.game?.canvas) this.game.canvas.style.cursor = '';
     if (this.hoveredTile !== null) {
       this.hoveredTile = null;
       this.renderFrame();
@@ -597,20 +614,39 @@ export class GameScene extends Phaser.Scene {
     this.onHoverChange?.(null);
   }
 
+  private setCanvasCursor(pointer: boolean): void {
+    if (this.game?.canvas) this.game.canvas.style.cursor = pointer ? 'pointer' : '';
+  }
+
   private handleHover(screenX: number, screenY: number, clientX: number, clientY: number): void {
     const worldPt = this.screenToWorld(screenX, screenY);
-    const { halfW } = this.layout;
+    const zoom = this.cameras?.main?.zoom ?? 1;
     const { width, height } = this.simState.grid;
     const rawTile = isoToGrid(worldPt.x, worldPt.y, this.layout);
     const validTile =
       rawTile.x >= 0 && rawTile.x < width && rawTile.y >= 0 && rawTile.y < height ? rawTile : null;
 
-    // 1. Gaming Inspector
-    const insp = this.simState.inspector;
-    if (insp.status === 'ON_SITE' && insp.x !== undefined && insp.y !== undefined) {
-      const pt = gridToIso(insp.x, insp.y, this.layout);
-      if (Math.hypot(worldPt.x - pt.sx, worldPt.y - pt.sy) <= halfW * 0.6) {
+    // 1–3. Moving entities (Tech -> Gaming Inspector -> Guest)
+    const movingHit = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, false);
+    if (movingHit?.kind === 'tech') {
+      const hitTech = this.simState.techs.find((t) => t.id === movingHit.id);
+      if (hitTech) {
+        this.hoveredTile = { x: Math.round(hitTech.pos.x), y: Math.round(hitTech.pos.y) };
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: `${getStaffFullName(hitTech)} (${getStaffRoleBadge(hitTech)})`,
+          detail: `${hitTech.state.replaceAll('_', ' ')} · ${Math.round(hitTech.stamina)}% stamina`,
+          clientX,
+          clientY,
+        });
+        return;
+      }
+    }
+    if (movingHit?.kind === 'inspector') {
+      const insp = this.simState.inspector;
+      if (insp.status === 'ON_SITE' && insp.x !== undefined && insp.y !== undefined) {
         this.hoveredTile = { x: Math.round(insp.x), y: Math.round(insp.y) };
+        this.setCanvasCursor(true);
         this.onHoverChange?.({
           title: 'Gaming Inspector',
           detail: `ON-SITE · ${Math.ceil(insp.onSiteRemainingSec)}s left`,
@@ -620,58 +656,29 @@ export class GameScene extends Phaser.Scene {
         return;
       }
     }
-
-    // 2. Tech
-    let hitTech = null as (typeof this.simState.techs)[number] | null;
-    let bestTechDist = halfW * 0.55;
-    for (const tech of this.simState.techs) {
-      const pt = gridToIso(tech.pos.x, tech.pos.y, this.layout);
-      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10));
-      if (d <= bestTechDist) {
-        bestTechDist = d;
-        hitTech = tech;
+    if (movingHit?.kind === 'patron') {
+      const hitPatron = this.simState.patrons.find((p) => p.id === movingHit.id);
+      if (hitPatron) {
+        this.hoveredTile = { x: Math.round(hitPatron.x), y: Math.round(hitPatron.y) };
+        const stateLabel = hitPatron.state.replaceAll('_', ' ');
+        this.setCanvasCursor(true);
+        this.onHoverChange?.({
+          title: 'Guest',
+          detail: hitPatron.targetMachineId
+            ? `${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
+            : stateLabel,
+          clientX,
+          clientY,
+        });
+        return;
       }
-    }
-    if (hitTech) {
-      this.hoveredTile = { x: Math.round(hitTech.pos.x), y: Math.round(hitTech.pos.y) };
-      this.onHoverChange?.({
-        title: `${getStaffFullName(hitTech)} (${getStaffRoleBadge(hitTech)})`,
-        detail: `${hitTech.state.replaceAll('_', ' ')} · ${Math.round(hitTech.stamina)}% stamina`,
-        clientX,
-        clientY,
-      });
-      return;
-    }
-
-    // 3. Guest (Patron)
-    let hitPatron = null as (typeof this.simState.patrons)[number] | null;
-    let bestPatronDist = halfW * 0.45;
-    for (const patron of this.simState.patrons) {
-      const pt = gridToIso(patron.x, patron.y, this.layout);
-      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 6));
-      if (d <= bestPatronDist) {
-        bestPatronDist = d;
-        hitPatron = patron;
-      }
-    }
-    if (hitPatron) {
-      this.hoveredTile = { x: Math.round(hitPatron.x), y: Math.round(hitPatron.y) };
-      const stateLabel = hitPatron.state.replaceAll('_', ' ');
-      this.onHoverChange?.({
-        title: 'Guest',
-        detail: hitPatron.targetMachineId
-          ? `${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
-          : stateLabel,
-        clientX,
-        clientY,
-      });
-      return;
     }
 
     // 4. Cabinet (respects symptom-first tilt masking)
     const cab = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
     if (cab) {
       this.hoveredTile = { x: cab.pos.x, y: cab.pos.y };
+      this.setCanvasCursor(true);
       let detail = `Wear ${Math.round(cab.wear)}%`;
       if (cab.activeFaultId !== null) {
         const isIdentified =
@@ -693,6 +700,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    this.setCanvasCursor(false);
     this.hoveredTile = validTile;
     this.onHoverChange?.(null);
   }
@@ -743,9 +751,27 @@ export class GameScene extends Phaser.Scene {
     this.renderFrame();
   }
 
-  private handleTap(screenX: number, screenY: number): void {
+  private handleTapStart(screenX: number, screenY: number, isTouch: boolean): void {
+    if (this.isPlacementActive) {
+      this.pendingDownEntity = null;
+      return;
+    }
     const worldPt = this.screenToWorld(screenX, screenY);
-    const { halfW } = this.layout;
+    const zoom = this.cameras?.main?.zoom ?? 1;
+    this.pendingDownEntity = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, isTouch);
+  }
+
+  private isEntityStillPresent(ref: SelectedEntityRef): boolean {
+    if (ref.kind === 'tech') return this.simState.techs.some((t) => t.id === ref.id);
+    if (ref.kind === 'patron') return this.simState.patrons.some((p) => p.id === ref.id);
+    if (ref.kind === 'inspector') return this.simState.inspector.status === 'ON_SITE';
+    return false;
+  }
+
+  private handleTap(screenX: number, screenY: number, isTouch = false): void {
+    const downCandidate = this.pendingDownEntity;
+    this.pendingDownEntity = null;
+    const worldPt = this.screenToWorld(screenX, screenY);
     if (this.isPlacementActive) {
       const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
       const { width, height } = this.simState.grid;
@@ -753,45 +779,15 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // 1. Techs / Staff
-    let hitTech = null as (typeof this.simState.techs)[number] | null;
-    let bestTechDist = halfW * 0.58;
-    for (const tech of this.simState.techs) {
-      const pt = gridToIso(tech.pos.x, tech.pos.y, this.layout);
-      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10));
-      if (d <= bestTechDist) {
-        bestTechDist = d;
-        hitTech = tech;
-      }
-    }
-    if (hitTech) {
-      this.selectEntity({ kind: 'tech', id: hitTech.id });
+    // 1–3. Moving entities (Tech -> Gaming Inspector -> Guest), with pointerdown capture fallback
+    const zoom = this.cameras?.main?.zoom ?? 1;
+    const movingHit = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, isTouch);
+    if (movingHit) {
+      this.selectEntity(movingHit);
       return;
     }
-
-    // 2. Gaming Inspector (on-site)
-    const insp = this.simState.inspector;
-    if (insp.status === 'ON_SITE' && insp.x !== undefined && insp.y !== undefined) {
-      const pt = gridToIso(insp.x, insp.y, this.layout);
-      if (Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 10)) <= halfW * 0.62) {
-        this.selectEntity({ kind: 'inspector' });
-        return;
-      }
-    }
-
-    // 3. Guests / Patrons
-    let hitPatron = null as (typeof this.simState.patrons)[number] | null;
-    let bestPatronDist = halfW * 0.48;
-    for (const patron of this.simState.patrons) {
-      const pt = gridToIso(patron.x, patron.y, this.layout);
-      const d = Math.hypot(worldPt.x - pt.sx, worldPt.y - (pt.sy - 6));
-      if (d <= bestPatronDist) {
-        bestPatronDist = d;
-        hitPatron = patron;
-      }
-    }
-    if (hitPatron) {
-      this.selectEntity({ kind: 'patron', id: hitPatron.id });
+    if (downCandidate && this.isEntityStillPresent(downCandidate)) {
+      this.selectEntity(downCandidate);
       return;
     }
 

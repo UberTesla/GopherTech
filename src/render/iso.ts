@@ -34,7 +34,7 @@ export const CAMERA_LIMITS = {
   maxTilt: 0.85,
   tiltStep: 0.1,
   panSpeedPxPerSec: 360,
-  dragThresholdPx: 8,
+  dragThresholdPx: 11,
 } as const;
 
 export const ISO_LAYOUT_CONFIG = {

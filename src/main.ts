@@ -182,6 +182,7 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
+  onSelectTech: (techId) => gameScene.selectTech(techId),
   onFocusTech: (techId) => gameScene.focusTech(techId),
   onFocusMachine: (machineId) => gameScene.focusMachine(machineId),
   onPrioritizeMachine: (machineId) => {

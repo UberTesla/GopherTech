@@ -17,6 +17,7 @@ export interface EntityCardCallbacks {
   onClearDiscipline: (techId: string) => void;
   onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
+  onLocateTech?: (techId: string) => void;
   onOpenStaffRoster: () => void;
   onFocusMachine: (machineId: string) => void;
   onScheduleInspector: (type: InspectorVisitType) => void;
@@ -100,9 +101,11 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techPairBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Pair');
   const techClearDiscBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-ok-btn', 'Clear Step');
   const techAutoBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-purple', 'Cancel Override');
+  const techLocateBtn = createEl('button', 'hud-btn hud-entity-btn hud-entity-accent', 'Locate');
+  techLocateBtn.dataset.tooltip = 'Pan camera to this staff member on the floor';
   const techRosterBtn = createEl('button', 'hud-btn hud-entity-btn', 'Staff Roster');
   const techCabBtn = createEl('button', 'hud-btn hud-entity-btn', 'View Cabinet');
-  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
+  techPromoteBtn.type = techPromoteBenchBtn.type = techRestBtn.type = techSuspendBtn.type = techPairBtn.type = techClearDiscBtn.type = techAutoBtn.type = techLocateBtn.type = techRosterBtn.type = techCabBtn.type = 'button';
   techPromoteBtn.hidden = true;
   techPromoteBenchBtn.hidden = true;
   techPairBtn.hidden = true;
@@ -138,6 +141,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   techAutoBtn.addEventListener('click', () => {
     if (currentTechId) callbacks.onCancelOverride(currentTechId);
   });
+  techLocateBtn.addEventListener('click', () => {
+    if (currentTechId) callbacks.onLocateTech?.(currentTechId);
+  });
   techRosterBtn.addEventListener('click', () => callbacks.onOpenStaffRoster());
   techCabBtn.addEventListener('click', () => {
     if (currentTechMachineId) callbacks.onFocusMachine(currentTechMachineId);
@@ -147,7 +153,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     onToggle: (cat) => { if (currentTechId) callbacks.onToggleTaskPriority?.(currentTechId, cat); },
   });
 
-  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techRosterBtn);
+  techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
   techPane.append(techTaskEl, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions);
 
   // --- Guest / Patron Pane ---

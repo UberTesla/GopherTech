@@ -6,7 +6,8 @@ const SUPPORTS_POPOVER =
   typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
 export interface CameraInputCallbacks {
-  onTap: (sx: number, sy: number) => void;
+  onTap: (sx: number, sy: number, isTouch: boolean) => void;
+  onTapStart?: (sx: number, sy: number, isTouch: boolean) => void;
   onRightClick?: () => void;
   onEscape: () => void;
   onPan: (dx: number, dy: number) => void;
@@ -199,6 +200,9 @@ export class IsoCameraInput {
     this.lastPinchMid = null;
     this.lastPinchAngle = null;
     this.twistAccumRad = 0;
+    if (pointer.wasTouch || pointer.button === 0) {
+      this.callbacks.onTapStart?.(pointer.x, pointer.y, pointer.wasTouch);
+    }
   }
 
   private handlePointerMove(pointer: Phaser.Input.Pointer): void {
@@ -294,7 +298,7 @@ export class IsoCameraInput {
       this.isCanvasElement(pointer.downElement) &&
       this.isCanvasElement(pointer.upElement)
     ) {
-      if (isPrimaryTap) this.callbacks.onTap(pointer.x, pointer.y);
+      if (isPrimaryTap) this.callbacks.onTap(pointer.x, pointer.y, pointer.wasTouch);
       else if (isRightClick) this.callbacks.onRightClick?.();
     }
   }
