@@ -143,8 +143,18 @@ export function ensureTechHierarchyFields(tech: SlotTech): SlotTech {
       lastName = parts.slice(1).join(' ');
     }
   }
+  let wagePerHour = tech.wagePerHour;
+  if (tech.role === 'bench_tech') {
+    const targetBenchWage = tech.promotedFromWithin
+      ? Math.round(ROLE_DEFAULTS.bench_tech.wagePerHour * PROMOTION_TUNING.loyaltyWageDiscount)
+      : ROLE_DEFAULTS.bench_tech.wagePerHour;
+    if (!Number.isFinite(wagePerHour) || wagePerHour < targetBenchWage) {
+      wagePerHour = targetBenchWage;
+    }
+  }
   return {
     ...tech,
+    wagePerHour,
     ...(techTier !== undefined ? { techTier } : {}),
     ...(firstName !== undefined ? { firstName } : {}),
     ...(lastName !== undefined ? { lastName } : {}),

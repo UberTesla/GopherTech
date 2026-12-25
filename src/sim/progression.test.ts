@@ -112,11 +112,18 @@ describe('tech hierarchy, promote from within, full names, and MEAL ink', () => 
     const green = legacy.techs.find((t) => t.role === 'green_tech')!;
     delete green.techTier;
     green.knownFaults = { DOOR_OPEN_TILT: 100, TITO_JAM: 100, BUTTON_STUCK: 100 };
+    const extBench = { ...legacy.techs[0], id: 'bench-ext', name: 'Pat Ward', role: 'bench_tech' as const, wagePerHour: 28, promotedFromWithin: false };
+    const loyBench = { ...legacy.techs[0], id: 'bench-loy', name: 'Kim Sato', role: 'bench_tech' as const, wagePerHour: 24, promotedFromWithin: true };
+    legacy.techs.push(extBench, loyBench);
     store.data.set(SAVE_KEY, JSON.stringify({ version: SAVE_VERSION, savedAt: 1, state: legacy }));
 
     const loaded = loadWorld(store)!;
     const migratedGreen = loaded.techs.find((t) => t.id === green.id)!;
     expect(migratedGreen.techTier).toBe('I');
+    expect(loaded.techs.find((t) => t.id === 'bench-ext')!.wagePerHour).toBe(ROLE_DEFAULTS.bench_tech.wagePerHour);
+    expect(loaded.techs.find((t) => t.id === 'bench-loy')!.wagePerHour).toBe(
+      Math.round(ROLE_DEFAULTS.bench_tech.wagePerHour * PROMOTION_TUNING.loyaltyWageDiscount),
+    );
 
     const cab = triggerFault(loaded.machines[0], 'TITO_JAM');
     appendMealEntry(cab, { timestampSec: 1, initials: 'MR', role: 'attendant', reason: 'JAM_CLEAR' });
