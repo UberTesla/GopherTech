@@ -10,7 +10,7 @@ import {
 } from './guests';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
-import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile } from './pathfinding';
+import { findPath, isInBounds, isWalkableTile } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { grantTipBoost } from './techHelpers';
 
@@ -126,12 +126,10 @@ export function findCabinetInteractionTile(
 ): GridPos | null {
   const fromTile = { x: Math.round(from.x), y: Math.round(from.y) };
   const front = getCabinetFrontTile(machine.pos, machine.facing ?? 'S');
-  if (isInBounds(grid, front) && isWalkableTile(grid, front)) {
-    if (front.x === fromTile.x && front.y === fromTile.y) return front;
-    const path = findPath(grid, fromTile, front);
-    if (path.length > 0) return front;
-  }
-  return findNearestWalkableAdjacent(grid, fromTile, machine.pos);
+  if (!isInBounds(grid, front) || !isWalkableTile(grid, front)) return null;
+  if (front.x === fromTile.x && front.y === fromTile.y) return front;
+  const path = findPath(grid, fromTile, front);
+  return path.length > 0 ? front : null;
 }
 
 export function pickThemeName(modelId: CabinetModelId, index: number): string {
@@ -226,10 +224,15 @@ export function ensureMachineTask30Fields(machine: Machine): Machine {
   };
 }
 
-export function rotateCabinet(state: SimState, machineId: string): CabinetFacing | null {
+export function rotateCabinet(
+  state: SimState,
+  machineId: string,
+  allowInstalled = false,
+): CabinetFacing | null {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return null;
   const machine = state.machines[idx];
+  if (!allowInstalled && !machine.pendingInstall) return null;
   const nextFacing = rotateFacing(machine.facing ?? 'S');
   state.machines[idx] = { ...machine, facing: nextFacing };
   return nextFacing;

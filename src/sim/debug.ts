@@ -21,7 +21,6 @@ import { reinstateStaff, suspendStaff } from './hrCompliance';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
-import { findNearestWalkableAdjacent } from './pathfinding';
 import { spawnPatronToIdleMachine } from './patron';
 import { runPayForSkillsCheck, triggerSurpriseGamingAudit } from './policies';
 import { clampGamingMood } from './policyConfig';
@@ -167,7 +166,7 @@ export function debugTriggerStumped(
   tech.knownFaults[faultId] = 0;
 
   const machine = state.machines[idx];
-  const adj = findNearestWalkableAdjacent(state.grid, tech.pos, machine.pos);
+  const adj = findCabinetInteractionTile(state.grid, tech.pos, machine);
   if (adj) tech.pos = { x: adj.x, y: adj.y };
 
   state.machines[idx] = startDiagnosis(machine, tech.id);
@@ -370,7 +369,7 @@ export function debugRotateCabinet(
     ? state.machines.find((m) => m.id === machineId)
     : state.machines[0];
   if (!target) return null;
-  const facing = rotateCabinet(state, target.id);
+  const facing = rotateCabinet(state, target.id, true);
   return facing !== null ? { id: target.id, facing } : null;
 }
 

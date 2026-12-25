@@ -145,6 +145,7 @@ export function createCabinetInspector(
   let canTogglePower = false;
   let canRelocate = false;
   let canMove = false;
+  let canRotate = false;
   let canClearSeat = false;
   let canScheduleStandard = false;
   let canScheduleEmergency = false;
@@ -422,9 +423,9 @@ export function createCabinetInspector(
 
   const rotateBtn = createEl('button', 'hud-btn hud-inspector-btn', 'Rotate (S)');
   rotateBtn.type = 'button';
-  rotateBtn.dataset.tooltip = 'Rotate cabinet front facing (Hotkey: R)';
+  rotateBtn.dataset.tooltip = 'Cabinets can only be rotated while moving or installing';
   rotateBtn.addEventListener('click', () => {
-    if (currentMachineId === null) return;
+    if (!canRotate || currentMachineId === null) return;
     callbacks.onRotate?.(currentMachineId);
   });
 
@@ -504,6 +505,11 @@ export function createCabinetInspector(
     const facing = machine.facing ?? 'S';
     metaEl.textContent = `${machine.id.toUpperCase()} · ${model.label} · ${facing}`;
     rotateBtn.textContent = `Rotate (${facing})`;
+    canRotate = Boolean(machine.pendingInstall);
+    rotateBtn.setAttribute('aria-disabled', String(!canRotate));
+    rotateBtn.dataset.tooltip = canRotate
+      ? 'Rotate cabinet front facing (Hotkey: R)'
+      : 'Cabinets can only be rotated while moving or installing';
 
     const hold = getCabinetHoldMetrics(machine);
     currentParPct = hold.parHoldPct;

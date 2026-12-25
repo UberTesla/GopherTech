@@ -1,9 +1,9 @@
 import type { InspectorState, InspectorVisitType, SimState } from './types';
 import { appendFloorLog } from './activityLog';
+import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { autoClearOosForInspector } from './overrides';
-import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
 import { adjustGamingMood, applyGamingFine, runGamingAuditChecks } from './policies';
 import { GAMING_MOOD_TUNING, getGamingMood } from './policyConfig';
@@ -59,7 +59,7 @@ function getInspectorAnchor(state: SimState): { x: number; y: number } {
         Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard),
     );
   if (!sealed) return entrance;
-  return findNearestWalkableAdjacent(state.grid, entrance, sealed.pos) ?? entrance;
+  return findCabinetInteractionTile(state.grid, entrance, sealed) ?? entrance;
 }
 
 function attributeBoardFee(state: SimState, fee: number): void {

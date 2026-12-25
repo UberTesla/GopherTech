@@ -124,6 +124,12 @@ export const GUEST_TUNING = {
   parHappinessDriftPerSec: 0.18,
   clubDeclineHappinessDrop: 6,
   clubAcceptHappinessGain: 8,
+  tierUpHappinessGain: 5,
+  tierAdvanceCoinIn: {
+    silver: 300,
+    gold: 900,
+    platinum: 2000,
+  },
   moveStaffHoldSec: 0,
   maxEvents: 40,
 } as const;
@@ -178,20 +184,34 @@ export function getPatronDisplayName(
     return patron.playerName;
   }
   const tier = getPatronTier(patron);
-  return `${PATRON_TIER_CONFIG[tier].label} Guest`;
+  return tier === 'bronze' ? 'Non-Member' : `${PATRON_TIER_CONFIG[tier].label} Guest`;
 }
 
-export function pickWalkInTier(reputation: number, rng: () => number = Math.random): PatronTier {
-  const rep = Math.max(0, Math.min(100, reputation));
-  const repFactor = rep / 100;
-  const platChance = 0.02 + repFactor * 0.14;
-  const goldChance = 0.06 + repFactor * 0.2;
-  const silverChance = 0.25 + repFactor * 0.15;
-  const roll = Math.max(0, Math.min(0.9999, rng()));
-  if (roll < platChance) return 'platinum';
-  if (roll < platChance + goldChance) return 'gold';
-  if (roll < platChance + goldChance + silverChance) return 'silver';
+export function pickWalkInTier(_reputation: number, _rng: () => number = Math.random): PatronTier {
   return 'bronze';
+}
+
+export function checkPatronTierAdvancement(state: SimState, patron: Patron): PatronTier | null {
+  if (!patron.isTracked) return null;
+  const coinIn = patron.trackedCoinIn ?? 0;
+  const thresholds = GUEST_TUNING.tierAdvanceCoinIn;
+  const target: PatronTier =
+    coinIn >= thresholds.platinum
+      ? 'platinum'
+      : coinIn >= thresholds.gold
+        ? 'gold'
+        : coinIn >= thresholds.silver
+          ? 'silver'
+          : 'bronze';
+  const current = getPatronTier(patron);
+  if (PATRON_TIER_CONFIG[target].rank <= PATRON_TIER_CONFIG[current].rank) return null;
+
+  patron.tier = target;
+  patron.happiness = clampHappiness(getPatronHappiness(patron) + GUEST_TUNING.tierUpHappinessGain);
+  const label = PATRON_TIER_CONFIG[target].label;
+  appendPatronLog(state, patron, 'TIER UP', `Advanced to ${label} tier`, 'ok');
+  emitGuestEvent(state, patron.x, patron.y, `TIER UP: ${PATRON_TIER_CONFIG[target].shortLabel}!`, 'repair');
+  return target;
 }
 
 export function generateGuestName(

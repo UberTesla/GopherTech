@@ -5,6 +5,7 @@ import {
   COMP_CONFIG,
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
+  checkPatronTierAdvancement,
   commandStaffContextually,
   completeHandPay,
   createDefaultWorld,
@@ -227,6 +228,36 @@ describe('Task 31: guest tiers, happiness, comps, Players Club, kick & move staf
 
     expect(debugTriggerHardTilt(state, state.machines[cabIdx].id)).toBe(state.machines[cabIdx].id);
     expect(state.machines[cabIdx].patronId).toBeNull();
+  });
+
+  it('spawns walk-in guests as non-members and only advances tiers for Players Club members', () => {
+    const state = createDefaultWorld();
+    state.reputation = 100;
+    const walkIn = spawnPatronToIdleMachine(state, 'p-walk', () => 0.99)!;
+    expect(walkIn.isTracked).toBe(false);
+    expect(walkIn.tier).toBe('bronze');
+    expect(getPatronDisplayName(walkIn)).toBe('Non-Member');
+
+    // Non-member cannot advance even with huge coin-in
+    walkIn.trackedCoinIn = GUEST_TUNING.tierAdvanceCoinIn.platinum + 500;
+    expect(checkPatronTierAdvancement(state, walkIn)).toBeNull();
+    expect(walkIn.tier).toBe('bronze');
+
+    // Enrolled member advances bronze -> silver -> gold -> platinum as trackedCoinIn rises
+    walkIn.isTracked = true;
+    walkIn.playerName = 'Jordan Vega';
+    walkIn.trackedCoinIn = GUEST_TUNING.tierAdvanceCoinIn.silver;
+    expect(checkPatronTierAdvancement(state, walkIn)).toBe('silver');
+    expect(walkIn.tier).toBe('silver');
+
+    walkIn.trackedCoinIn = GUEST_TUNING.tierAdvanceCoinIn.gold;
+    expect(checkPatronTierAdvancement(state, walkIn)).toBe('gold');
+    expect(walkIn.tier).toBe('gold');
+
+    walkIn.trackedCoinIn = GUEST_TUNING.tierAdvanceCoinIn.platinum;
+    expect(checkPatronTierAdvancement(state, walkIn)).toBe('platinum');
+    expect(walkIn.tier).toBe('platinum');
+    expect(walkIn.activityLog?.some((e) => e.action === 'TIER UP')).toBe(true);
   });
 
   it('dispatches contextual staff commands for floor, break room, tilt, coin test, jackpot, and healthy cabinet', () => {

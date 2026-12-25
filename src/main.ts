@@ -146,6 +146,8 @@ export const hud = initHud({
     if (next !== null) {
       gameScene.notifyHud();
       hud.announce(`Rotated ${machineId.toUpperCase()} to face ${next}`);
+    } else {
+      hud.announce('Cabinets can only be rotated while moving or installing');
     }
   },
   onRotateSelectedCabinet: () => {
@@ -155,6 +157,8 @@ export const hud = initHud({
     if (next !== null) {
       gameScene.notifyHud();
       hud.announce(`Rotated ${id.toUpperCase()} to face ${next}`);
+    } else {
+      hud.announce('Cabinets can only be rotated while moving or installing');
     }
   },
   onSetParHold: (machineId, pct) => {

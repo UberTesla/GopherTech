@@ -14,14 +14,16 @@ import {
   getCabinetFrontTile,
   getCabinetHoldMetrics,
   getMachineAnalyticsSnapshot,
+  moveMachine,
   placeTile,
+  rotateCabinet,
   runCoinTest,
   setCabinetParHold,
   triggerJackpotLockup,
 } from './world';
 
 describe('Task 30: orientations, varieties, themes, par/hold & hand-pay jackpots', () => {
-  it('computes front interaction tiles for N/S/E/W and falls back when blocked', () => {
+  it('computes front interaction tiles for N/S/E/W and enforces front-only access when blocked', () => {
     const state = createDefaultWorld();
     const pos = { x: 10, y: 6 };
     expect(getCabinetFrontTile(pos, 'N')).toEqual({ x: 10, y: 5 });
@@ -31,11 +33,25 @@ describe('Task 30: orientations, varieties, themes, par/hold & hand-pay jackpots
 
     expect(findCabinetInteractionTile(state.grid, { x: 10, y: 10 }, { pos, facing: 'E' })).toEqual({ x: 11, y: 6 });
 
-    // Block front tile (11, 6) -> falls back to another walkable adjacent tile
+    // Block front tile (11, 6) -> returns null (no side/back access fallback)
     state.grid.tiles[6][11] = { x: 11, y: 6, type: 'parts_cage', walkable: false, entityId: null };
-    const fallback = findCabinetInteractionTile(state.grid, { x: 10, y: 10 }, { pos, facing: 'E' });
-    expect(fallback).not.toBeNull();
-    expect(fallback).not.toEqual({ x: 11, y: 6 });
+    expect(findCabinetInteractionTile(state.grid, { x: 10, y: 10 }, { pos, facing: 'E' })).toBeNull();
+  });
+
+  it('allows rotateCabinet only while pendingInstall (moving or installing)', () => {
+    const state = createDefaultWorld();
+    state.cash = 10_000;
+    // Installed cabinet cannot be rotated
+    expect(rotateCabinet(state, 'cab-1')).toBeNull();
+
+    // Newly placed cabinet (pendingInstall) can be rotated
+    expect(placeTile(state, 9, 6, 'cabinet', { facing: 'S' })).toBe(true);
+    const placed = state.machines.find((m) => m.pos.x === 9 && m.pos.y === 6)!;
+    expect(rotateCabinet(state, placed.id)).toBe('W');
+
+    // Moving an existing cabinet sets pendingInstall, allowing rotation
+    expect(moveMachine(state, 'cab-1', 10, 6)).toBe(true);
+    expect(rotateCabinet(state, 'cab-1')).toBe('E');
   });
 
   it('assigns themed names by modelId while keeping short bank IDs for logs', () => {

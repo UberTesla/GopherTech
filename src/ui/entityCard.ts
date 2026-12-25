@@ -168,7 +168,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   const techContextHint = createEl(
     'p',
     'hud-entity-line',
-    'Click floor to move · break room to rest · tilted cab to assign',
+    'Click floor to move · break room to rest · tilted cab to assign · right-click to deselect',
   );
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
   techPane.append(techTaskEl, techContextHint, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions, techLogDetails);
@@ -388,8 +388,11 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       currentPatronId = entity.id;
       currentPatronMachineId = entity.seatedMachineId;
       titleEl.textContent = entity.displayName;
-      badgeEl.textContent = `${entity.tierShort} · ${entity.state === 'WALKING_TO_CABINET' ? 'WAITING' : entity.state}`;
-      badgeEl.dataset.tone = entity.tier;
+      const patronStateLabel = entity.state === 'WALKING_TO_CABINET' ? 'WAITING' : entity.state;
+      badgeEl.textContent = entity.isTracked
+        ? `${entity.tierShort} · ${patronStateLabel}`
+        : `NON-MEMBER · ${patronStateLabel}`;
+      badgeEl.dataset.tone = entity.isTracked ? entity.tier : 'bronze';
 
       const moodPct = Math.max(0, Math.min(100, Math.round(entity.happiness)));
       const moodLabel = moodPct >= 65 ? 'Happy' : moodPct >= 35 ? 'Neutral' : 'Angry';
@@ -400,7 +403,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       patronTrackedEl.hidden = !entity.isTracked;
       if (entity.isTracked) {
         const net = Math.round(entity.trackedNetWin);
-        patronTrackedEl.textContent = `Players Club · Coin-In $${Math.round(entity.trackedCoinIn).toLocaleString()} · Net ${net < 0 ? `-$${Math.abs(net).toLocaleString()}` : `$${net.toLocaleString()}`}`;
+        patronTrackedEl.textContent = `${entity.tierLabel} Member · Coin-In $${Math.round(entity.trackedCoinIn).toLocaleString()} · Net ${net < 0 ? `-$${Math.abs(net).toLocaleString()}` : `$${net.toLocaleString()}`}`;
       }
       patronClubBtn.hidden = entity.isTracked;
 

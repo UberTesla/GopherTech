@@ -218,7 +218,7 @@ describe('tech pairing, progressive discipline, suspend staff, and coin-test com
     expect(afterInstall.coinTestQueued).toBe(false);
 
     // Move cabinet -> sets needsCoinTest with reason MOVE once re-installed
-    expect(moveMachine(state, 'cab-1', 5, 0)).toBe(true);
+    expect(moveMachine(state, 'cab-1', 5, 0, 'S')).toBe(true);
     for (let step = 0; step < 300; step += 1) {
       tickWorld(state, 0.1, () => 0.99);
       if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
@@ -242,7 +242,7 @@ describe('tech pairing, progressive discipline, suspend staff, and coin-test com
       tickWorld(state, 0.1, () => 0.99);
       if (state.storedMachines.some((m) => m.id === 'cab-1')) break;
     }
-    expect(deployStoredMachine(state, 'cab-1', 7, 0)).toBe(true);
+    expect(deployStoredMachine(state, 'cab-1', 7, 0, 'S')).toBe(true);
     for (let step = 0; step < 300; step += 1) {
       tickWorld(state, 0.1, () => 0.99);
       if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;

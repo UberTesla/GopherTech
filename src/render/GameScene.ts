@@ -530,17 +530,13 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput = new IsoCameraInput(this, {
       onTapStart: (sx, sy, isTouch) => this.handleTapStart(sx, sy, isTouch),
       onTap: (sx, sy, isTouch) => this.handleTap(sx, sy, isTouch),
-      onRightClick: (sx, sy) => {
+      onRightClick: () => {
         if (this.isPlacementActive) {
           this.onTileClick?.({ x: -1, y: -1 });
           return;
         }
-        if (this.selectedEntity?.kind === 'tech' && this.onStaffContextCommand) {
-          const targetPos = this.resolveContextPos(sx, sy);
-          if (targetPos) {
-            this.onStaffContextCommand(this.selectedEntity.id, targetPos);
-            this.renderFrame();
-          }
+        if (this.selectedEntity !== null || this.selectedMachineId !== null) {
+          this.clearSelection();
         }
       },
       onEscape: () => {
@@ -712,7 +708,11 @@ export class GameScene extends Phaser.Scene {
         const mood = Math.round(getPatronHappiness(hitPatron));
         this.setCanvasCursor(true);
         this.onHoverChange?.({
-          title: `${getPatronDisplayName(hitPatron)} (${tierLabel})`,
+          title: hitPatron.isTracked
+            ? `${getPatronDisplayName(hitPatron)} (${tierLabel} Member)`
+            : getPatronTier(hitPatron) === 'bronze'
+              ? getPatronDisplayName(hitPatron)
+              : `${getPatronDisplayName(hitPatron)} (Non-Member)`,
           detail: hitPatron.targetMachineId
             ? `Mood ${mood}% · ${stateLabel} · ${hitPatron.targetMachineId.toUpperCase()}`
             : `Mood ${mood}% · ${stateLabel}`,
@@ -874,17 +874,6 @@ export class GameScene extends Phaser.Scene {
     if (ref.kind === 'patron') return this.simState.patrons.some((p) => p.id === ref.id);
     if (ref.kind === 'inspector') return this.simState.inspector.status === 'ON_SITE';
     return false;
-  }
-
-  private resolveContextPos(screenX: number, screenY: number): GridPos | null {
-    const worldPt = this.screenToWorld(screenX, screenY);
-    const hitCabinet = this.pickCabinetAtWorld(worldPt.x, worldPt.y);
-    if (hitCabinet) return hitCabinet.pos;
-    const hitCage = this.pickPartsCageAtWorld(worldPt.x, worldPt.y);
-    if (hitCage) return hitCage;
-    const gridPos = isoToGrid(worldPt.x, worldPt.y, this.layout);
-    const { width, height } = this.simState.grid;
-    return gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height ? gridPos : null;
   }
 
   private handleTap(screenX: number, screenY: number, isTouch = false): void {

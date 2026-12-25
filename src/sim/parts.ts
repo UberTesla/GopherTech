@@ -1,11 +1,11 @@
 import type { Grid, GridPos, Machine, PartOrder, PartStock, PartType, SimState, SlotTech } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
 import { autoClearOosForPart } from './overrides';
-import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
 import { getEffectiveAutoRestockMode } from './policyConfig';
 import { getPartParLevel, getTaskPriority } from './priorities';
@@ -483,7 +483,7 @@ export function swapPartFromDonor(
   ticket.assignedTechId = tech.id;
   ticket.needsEscalation = false;
 
-  const adj = findNearestWalkableAdjacent(state.grid, tech.pos, target.pos);
+  const adj = findCabinetInteractionTile(state.grid, tech.pos, target);
   if (adj) tech.pos = { x: adj.x, y: adj.y };
   tech.assignedTicketId = ticket.id;
   tech.floorJob = null;

@@ -4,7 +4,6 @@ import { findCabinetInteractionTile } from './cabinets';
 import {
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
-  pickWalkInTier,
 } from './guests';
 import { assignPatron } from './machine';
 import { findPath } from './pathfinding';
@@ -73,22 +72,33 @@ export function spawnPatronToIdleMachine(
   );
   if (openMachines.length === 0) return null;
 
-  const tier = forcedTier ?? pickWalkInTier(state.reputation, rng);
+  const tier: PatronTier = forcedTier ?? 'bronze';
   const tierDef = PATRON_TIER_CONFIG[tier];
-  const preferred = openMachines.filter((m) =>
-    tierDef.preferredModels.includes(m.modelId ?? 'video'),
-  );
-  const pool = preferred.length > 0 ? preferred : openMachines;
+  const pool = forcedTier !== undefined
+    ? (() => {
+        const preferred = openMachines.filter((m) =>
+          tierDef.preferredModels.includes(m.modelId ?? 'video'),
+        );
+        return preferred.length > 0 ? preferred : openMachines;
+      })()
+    : openMachines;
 
-  const pick = Math.min(pool.length - 1, Math.floor(Math.max(0, rng()) * pool.length));
-  const targetMachine = pool[pick];
+  const startPick = Math.min(pool.length - 1, Math.floor(Math.max(0, rng()) * pool.length));
   const entrance = findEntranceTile(state.grid);
-  const adjacent = findCabinetInteractionTile(state.grid, entrance, targetMachine);
-  if (adjacent === null) return null;
-
-  const path = findPath(state.grid, entrance, adjacent);
-  const alreadyThere = entrance.x === adjacent.x && entrance.y === adjacent.y;
-  if (path.length === 0 && !alreadyThere) return null;
+  let targetMachine: (typeof pool)[number] | null = null;
+  let path: GridPos[] = [];
+  for (let i = 0; i < pool.length; i += 1) {
+    const candidate = pool[(startPick + i) % pool.length];
+    const adjacent = findCabinetInteractionTile(state.grid, entrance, candidate);
+    if (adjacent === null) continue;
+    const candidatePath = findPath(state.grid, entrance, adjacent);
+    const alreadyThere = entrance.x === adjacent.x && entrance.y === adjacent.y;
+    if (candidatePath.length === 0 && !alreadyThere) continue;
+    targetMachine = candidate;
+    path = candidatePath;
+    break;
+  }
+  if (targetMachine === null) return null;
 
   const sessionRange = PATRON_TUNING.maxSessionSec - PATRON_TUNING.minSessionSec;
   const patron: Patron = {

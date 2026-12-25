@@ -4,6 +4,7 @@ import { CABINET_MODELS, getEffectiveParHoldPct, pickThemeName } from './cabinet
 import {
   GUEST_TUNING,
   applyJackpotHappinessAura,
+  checkPatronTierAdvancement,
   clampHappiness,
   getPatronBetMultiplier,
   getPatronHappiness,
@@ -147,6 +148,7 @@ export {
   PATRON_TIER_ORDER,
   applyJackpotHappinessAura,
   canIssueComp,
+  checkPatronTierAdvancement,
   clampHappiness,
   commandStaffContextually,
   enrollGuestOnHandPay,
@@ -345,8 +347,11 @@ export function tickWorld(
     const ms = result.machine.state;
     if (seatedPatron) {
       if (result.coinInEarned && result.coinInEarned > 0) {
-        seatedPatron.trackedCoinIn = (seatedPatron.trackedCoinIn ?? 0) + result.coinInEarned;
-        seatedPatron.trackedNetWin = (seatedPatron.trackedNetWin ?? 0) + (result.payoutDeducted ?? 0) - result.coinInEarned;
+        if (seatedPatron.isTracked) {
+          seatedPatron.trackedCoinIn = (seatedPatron.trackedCoinIn ?? 0) + result.coinInEarned;
+          seatedPatron.trackedNetWin = (seatedPatron.trackedNetWin ?? 0) + (result.payoutDeducted ?? 0) - result.coinInEarned;
+          checkPatronTierAdvancement(state, seatedPatron);
+        }
         const parPct = getEffectiveParHoldPct(result.machine);
         if (parPct <= GUEST_TUNING.looseParThreshold) {
           seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.parHappinessDriftPerSec * dtSec);
