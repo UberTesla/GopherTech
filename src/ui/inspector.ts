@@ -7,6 +7,7 @@ import {
   getEffectiveDenom,
   getEffectiveMaxBet,
   getMachineBaseWager,
+  getMachineJackpotProfile,
 } from '../sim/cabinetConfig';
 import {
   PAR_HOLD_TUNING,
@@ -595,7 +596,7 @@ export function createCabinetInspector(
     const isJackpot = machine.state === 'JACKPOT_LOCKUP';
     jackpotBox.hidden = !isJackpot;
     if (isJackpot) {
-      const amt = Math.round(machine.pendingPayoutAmount ?? model.jackpotThreshold);
+      const amt = Math.round(machine.pendingPayoutAmount ?? getMachineJackpotProfile(machine).threshold);
       jackpotBox.dataset.lowcash = String(Boolean(machine.needsPayout));
       jackpotNote.textContent = machine.needsPayout
         ? `NEEDS PAYOUT ($${amt.toLocaleString()}) — insufficient casino cash to complete hand-pay.`
