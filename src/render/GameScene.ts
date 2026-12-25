@@ -835,6 +835,9 @@ export class GameScene extends Phaser.Scene {
         detail = isIdentified
           ? `${cab.activeFaultId.replaceAll('_', ' ')} · Wear ${Math.round(cab.wear)}%`
           : `Unidentified Tilt — ${getDiagnosticScript(cab.activeFaultId).symptom}`;
+      } else if (cab.state === 'OUT_OF_SERVICE') {
+        const reason = cab.oosReason ?? 'MANUAL';
+        detail = cab.oosDetail ? `OOS (${reason}): ${cab.oosDetail}` : `OOS (${reason})`;
       }
       this.onHoverChange?.({
         title: `${getCabinetDisplayName(cab)} (${cab.id.toUpperCase()}) · ${cab.state.replaceAll('_', ' ')}`,

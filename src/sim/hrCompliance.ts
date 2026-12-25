@@ -241,6 +241,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
     ...machine,
     coinTestQueued: true,
     oosReason: undefined,
+    oosDetail: undefined,
   };
   state.machines[idx] = updated;
 
@@ -287,6 +288,7 @@ export function completeCoinTest(state: SimState, machineId: string, tech: SlotT
     coinTestReason: undefined,
     parChangeNote: undefined,
     oosReason: undefined,
+    oosDetail: undefined,
     assignedTechId: null,
     state:
       machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE' || machine.state === 'REBOOTING'
@@ -352,6 +354,7 @@ export function forceReopenWithoutCoinTest(
     coinTestQueued: false,
     coinTestReason: undefined,
     oosReason: undefined,
+    oosDetail: undefined,
     assignedTechId: null,
     state: 'IDLE' as const,
     mealLog: [...(machine.mealLog ?? [])],

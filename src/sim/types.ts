@@ -37,7 +37,7 @@ export type CabinetFacing = 'N' | 'S' | 'E' | 'W';
 
 export type CabinetModelId = 'penny' | 'video' | 'high_limit';
 
-export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR';
+export type OosReason = 'NO_PARTS' | 'AWAITING_BOARD' | 'MANUAL' | 'DONOR' | 'GAMING_SHUTDOWN';
 
 export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR' | 'MOVE_TO_TILE';
 
@@ -206,6 +206,7 @@ export interface Machine {
   inspectorCleared?: boolean;
   missingPart?: PartType;
   oosReason?: OosReason;
+  oosDetail?: string;
   diagnosticSession?: DiagnosticSession;
   faultIdentified?: boolean;
   needsCoinTest?: boolean;

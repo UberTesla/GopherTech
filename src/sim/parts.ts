@@ -466,7 +466,7 @@ export function swapPartFromDonor(
 
   // Advance target cleanly to REPAIRING
   let ready: Machine = target;
-  if (ready.state === 'OUT_OF_SERVICE') ready = { ...ready, state: 'FAULTED', oosReason: undefined };
+  if (ready.state === 'OUT_OF_SERVICE') ready = { ...ready, state: 'FAULTED', oosReason: undefined, oosDetail: undefined };
   if (ready.state === 'FAULTED') ready = startDiagnosis(ready, tech.id);
   if (ready.state === 'DIAGNOSING') ready = setAwaitingPart(ready);
   const updatedTarget = startRepair(ready, tech.id);

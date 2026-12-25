@@ -346,6 +346,7 @@ export function completeDiagnosticRepair(
     ...updatedMachine,
     state: 'REPAIRING',
     oosReason: undefined,
+    oosDetail: undefined,
     inspectorCleared: fault.requiresGamingBoard ? true : updatedMachine.inspectorCleared,
   });
   if (fault.id === 'RAM_CLEAR_TILT') {

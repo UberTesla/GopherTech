@@ -486,7 +486,7 @@ export function tickTech(
           tech.state = 'REPAIRING';
           setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
         } else {
-          setMachineOos(state, machine.id, 'AWAITING_BOARD', tech);
+          setMachineOos(state, machine.id, 'AWAITING_BOARD', tech, 'Awaiting Gaming inspector for security seal');
           resetTechToIdle(tech);
         }
       } else {
@@ -556,7 +556,7 @@ export function tickTech(
         if (state.partsInventory[fault.requiredPart].good <= 0) {
           state.machines[machineIndex] = identified;
           kickGuestFromMachine(state, machine.id, 'hard_tilt');
-          setMachineOos(state, machine.id, 'NO_PARTS', tech);
+          setMachineOos(state, machine.id, 'NO_PARTS', tech, `Missing ${fault.requiredPart.replaceAll('_', ' ')}`);
           resetTechToIdle(tech);
         } else {
           state.machines[machineIndex] = setAwaitingPart(identified);
@@ -594,7 +594,7 @@ export function tickTech(
       if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
         const part = fault.requiredPart;
         if (state.partsInventory[part].good <= 0) {
-          setMachineOos(state, ctx.machine.id, 'NO_PARTS', tech);
+          setMachineOos(state, ctx.machine.id, 'NO_PARTS', tech, `Missing ${part.replaceAll('_', ' ')}`);
           resetTechToIdle(tech);
           return tech;
         }

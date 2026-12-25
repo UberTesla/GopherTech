@@ -22,7 +22,8 @@ export interface InspectorOosController {
 
 const OOS_LABELS: Readonly<Record<OosReason, string>> = {
   NO_PARTS: 'OOS — NO PARTS',
-  AWAITING_BOARD: 'OOS — GAMING',
+  AWAITING_BOARD: 'OOS — AWAITING GAMING',
+  GAMING_SHUTDOWN: 'OOS — GAMING SHUTDOWN',
   MANUAL: 'OOS — MANUAL',
   DONOR: 'OOS — DONOR',
 };
@@ -116,7 +117,9 @@ export function createInspectorOos(callbacks: InspectorOosCallbacks): InspectorO
     oosElement.hidden = !isOos;
     if (isOos) {
       const reason = machine.oosReason ?? 'MANUAL';
-      oosNote.textContent = OOS_LABELS[reason];
+      oosNote.textContent = machine.oosDetail
+        ? `${OOS_LABELS[reason]}: ${machine.oosDetail}`
+        : OOS_LABELS[reason];
     }
 
     tagOosBtn.hidden = isOos;

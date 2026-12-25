@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { assignPatron, triggerFault } from './machine';
+import { appendMealEntry, ensureMachineMealAndMetrics } from './meal';
 import {
+  applyGamingFine,
   assignTechToMachine,
   cancelTechOverride,
   clearMachineOos,
@@ -171,5 +173,46 @@ describe('Out-of-Service state and staff action overrides', () => {
     const ticket = state.tickets.find((t) => t.id === lead.assignedTicketId)!;
     expect(ticket.machineId).toBe('cab-2');
     expect(lead.override).toBeUndefined();
+  });
+
+  it('tags major Gaming fines as GAMING_SHUTDOWN with oosDetail, migrates legacy saves, and clears detail on restore', () => {
+    const state = createDefaultWorld();
+    applyGamingFine(state, 'major', 'Repeat audit miss', 'cab-1');
+    const shut = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(shut.state).toBe('OUT_OF_SERVICE');
+    expect(shut.oosReason).toBe('GAMING_SHUTDOWN');
+    expect(shut.oosDetail).toContain('Repeat audit miss');
+    expect(shut.mealLog.some((e) => e.reason === 'TAG_OOS' && e.initials === 'GB' && e.authorRole === 'inspector')).toBe(true);
+
+    expect(clearMachineOos(state, 'cab-1')).toBe(true);
+    const restored = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(restored.oosReason).toBeUndefined();
+    expect(restored.oosDetail).toBeUndefined();
+
+    // Legacy save migration: OUT_OF_SERVICE + MANUAL preceded by GAMING_FINE
+    const legacy = {
+      ...state.machines.find((m) => m.id === 'cab-2')!,
+      state: 'OUT_OF_SERVICE' as const,
+      oosReason: 'MANUAL' as const,
+      oosDetail: undefined,
+      mealLog: [],
+    };
+    appendMealEntry(legacy, {
+      timestampSec: 12,
+      initials: 'GB',
+      role: 'inspector',
+      reason: 'GAMING_FINE',
+      note: 'MAJOR fine -$5000: Legacy shutdown',
+    });
+    appendMealEntry(legacy, {
+      timestampSec: 12,
+      initials: 'PL',
+      role: 'player',
+      reason: 'TAG_OOS',
+      note: 'MANUAL',
+    });
+    const migrated = ensureMachineMealAndMetrics(legacy);
+    expect(migrated.oosReason).toBe('GAMING_SHUTDOWN');
+    expect(migrated.oosDetail).toBe('MAJOR fine -$5000: Legacy shutdown');
   });
 });

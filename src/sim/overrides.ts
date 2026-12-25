@@ -1,4 +1,5 @@
 import type { Machine, OosReason, PartType, SimState, SlotTech, Ticket } from './types';
+import { appendFloorLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -9,7 +10,8 @@ import { TECH_TUNING, roundPos } from './techHelpers';
 
 function getOosEventText(reason: OosReason): string {
   if (reason === 'NO_PARTS') return 'OOS — NO PARTS';
-  if (reason === 'AWAITING_BOARD') return 'OOS — BOARD';
+  if (reason === 'AWAITING_BOARD') return 'OOS — GAMING';
+  if (reason === 'GAMING_SHUTDOWN') return 'OOS — GAMING SHUTDOWN';
   if (reason === 'DONOR') return 'OOS — DONOR';
   return 'TAGGED OOS';
 }
@@ -70,12 +72,19 @@ export function setMachineOos(
   machineId: string,
   reason: OosReason,
   actor?: SlotTech,
+  detail?: string,
 ): boolean {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return false;
   const machine = state.machines[idx];
   if (machine.pendingRemoval || machine.pendingInstall) return false;
-  if (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === reason) return false;
+  if (
+    machine.state === 'OUT_OF_SERVICE' &&
+    machine.oosReason === reason &&
+    (!detail || machine.oosDetail === detail)
+  ) {
+    return false;
+  }
 
   // Release any patron targeting or seated at this cabinet without extra frustration penalty
   for (const patron of state.patrons) {
@@ -119,21 +128,37 @@ export function setMachineOos(
     ...machine,
     state: 'OUT_OF_SERVICE',
     oosReason: reason,
+    oosDetail: detail,
     patronId: null,
     assignedTechId: null,
     frustrationSec: 0,
     faultRollElapsedSec: 0,
   };
+  const isGamingShutdown = reason === 'GAMING_SHUTDOWN' && !actor;
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
-    initials: actor ? getStaffInitials(actor) : 'PL',
-    role: actor ? actor.role : 'player',
+    initials: isGamingShutdown ? 'GB' : actor ? getStaffInitials(actor) : 'PL',
+    role: isGamingShutdown ? 'inspector' : actor ? actor.role : 'player',
+    ...(isGamingShutdown ? { authorRole: 'inspector' as const } : {}),
     reason: 'TAG_OOS',
     ...(updated.activeFaultId !== null ? { faultId: updated.activeFaultId } : {}),
-    note: reason,
+    note: detail ? `${reason}: ${detail}` : reason,
   });
   state.machines[idx] = updated;
-  emitFloorEvent(state, updated.pos.x, updated.pos.y, getOosEventText(reason), 'warn');
+  appendFloorLog(state, {
+    category: reason === 'GAMING_SHUTDOWN' || reason === 'AWAITING_BOARD' ? 'gaming' : 'cabinet',
+    tone: reason === 'GAMING_SHUTDOWN' ? 'error' : 'warn',
+    action: 'OOS',
+    detail: `${machineId.toUpperCase()} — ${reason}${detail ? `: ${detail}` : ''}`,
+    machineId,
+  });
+  emitFloorEvent(
+    state,
+    updated.pos.x,
+    updated.pos.y,
+    getOosEventText(reason),
+    reason === 'GAMING_SHUTDOWN' ? 'error' : 'warn',
+  );
   return true;
 }
 
@@ -159,6 +184,7 @@ export function clearMachineOos(state: SimState, machineId: string, auto = false
     ...machine,
     state: nextState,
     oosReason: undefined,
+    oosDetail: undefined,
     patronId: null,
     assignedTechId: null,
     frustrationSec: 0,

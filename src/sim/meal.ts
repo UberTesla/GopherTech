@@ -39,14 +39,36 @@ export function ensureMachineMealAndMetrics(machine: Machine): Machine {
     typeof m.totalRevenue === 'number' &&
     typeof m.totalRepairCost === 'number' &&
     typeof m.faultCount === 'number';
-  const base = hasLog && hasMetrics
+  const withLog = hasLog && hasMetrics
     ? machine
     : {
         ...machine,
         mealLog: hasLog ? machine.mealLog : [],
         metrics: hasMetrics ? m : createDefaultMetrics(machine.totalRevenue ?? 0),
       };
-  return ensureMachineTask30Fields(base);
+  let migrated = withLog;
+  if (
+    withLog.state === 'OUT_OF_SERVICE' &&
+    (withLog.oosReason === 'MANUAL' || withLog.oosReason === undefined) &&
+    withLog.mealLog.length > 0
+  ) {
+    const tail = withLog.mealLog.slice(-4);
+    let fineIdx = -1;
+    let tagIdx = -1;
+    for (let i = tail.length - 1; i >= 0; i -= 1) {
+      if (fineIdx === -1 && tail[i].reason === 'GAMING_FINE') fineIdx = i;
+      if (tagIdx === -1 && tail[i].reason === 'TAG_OOS') tagIdx = i;
+    }
+    if (fineIdx !== -1 && (tagIdx === -1 || fineIdx <= tagIdx)) {
+      const fineEntry = tail[fineIdx];
+      migrated = {
+        ...withLog,
+        oosReason: 'GAMING_SHUTDOWN',
+        oosDetail: withLog.oosDetail ?? fineEntry.note ?? 'Major Gaming violation',
+      };
+    }
+  }
+  return ensureMachineTask30Fields(migrated);
 }
 
 export type MealInkClass = 'meal-ink-tech' | 'meal-ink-attendant' | 'meal-ink-gaming';

@@ -120,7 +120,7 @@ export function applyGamingFine(
         note: `${effectiveTier.toUpperCase()} fine -$${cashFine}: ${reason}`,
       });
       if (effectiveTier === 'major') {
-        setMachineOos(state, machineId, 'MANUAL');
+        setMachineOos(state, machineId, 'GAMING_SHUTDOWN', undefined, `Major Gaming fine: ${reason}`);
       }
     }
   }
@@ -380,7 +380,7 @@ export function completeInternalAudit(
       coinTestsQueued += 1;
     }
     if (m.state === 'AWAITING_INSPECTOR' && state.inspector.status !== 'ON_SITE') {
-      if (setMachineOos(state, m.id, 'AWAITING_BOARD', tech)) {
+      if (setMachineOos(state, m.id, 'AWAITING_BOARD', tech, 'Staged by internal audit for Gaming seal visit')) {
         sealsStaged += 1;
       }
     }
@@ -517,7 +517,7 @@ export function runAutoBatchGamingCheck(state: SimState): number {
   let staged = 0;
   for (const m of state.machines) {
     if (m.state === 'AWAITING_INSPECTOR') {
-      if (setMachineOos(state, m.id, 'AWAITING_BOARD')) {
+      if (setMachineOos(state, m.id, 'AWAITING_BOARD', undefined, 'Auto-batched awaiting Gaming seal visit')) {
         staged += 1;
       }
     }

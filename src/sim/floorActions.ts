@@ -98,6 +98,7 @@ export function moveMachine(
     ...(facing !== undefined ? { facing } : {}),
     state: 'POWERED_OFF',
     oosReason: undefined,
+    oosDetail: undefined,
     pendingInstall: true,
     pendingRemoval: false,
     needsCoinTest: false,
