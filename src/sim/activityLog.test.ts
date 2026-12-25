@@ -50,8 +50,9 @@ describe('activityLog', () => {
     appendFloorLog(state, { category: 'system', action: 'LOAD', detail: 'Legacy save loaded' });
     appendTechLog(state, state.techs[0], 'TEST', 'Legacy tech entry', 'ok');
 
-    expect(state.activityLog?.length).toBe(2);
-    expect(state.techs[0].activityLog?.length).toBe(1);
+    const getLog = (holder: { activityLog?: readonly unknown[] }) => holder.activityLog;
+    expect(getLog(state)?.length).toBe(2);
+    expect(getLog(state.techs[0])?.length).toBe(1);
   });
 
   it('records real gameplay logs across staff, guest, parts, Gaming, par-hold, and hand-pay flows', () => {
