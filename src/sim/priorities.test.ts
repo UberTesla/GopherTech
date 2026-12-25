@@ -39,6 +39,7 @@ describe('per-staff ordered task priorities & expanded bench tech', () => {
       MALFUNCTIONS: 1,
       INSTALLS: 2,
       CUSTOMER_SERVICE: 3,
+      convert_player: 0,
       BENCH_REPAIR: 0,
       ORDERS: 0,
     });

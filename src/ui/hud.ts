@@ -3,8 +3,9 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
-import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, rotateFacing } from '../sim/world';
+import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
+import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
+import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -18,6 +19,7 @@ import { createCabinetInspector } from './inspector';
 import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
 import type { PartsRestockSnapshot } from './partsPanel';
+import { createPoliciesPanel } from './policiesPanel';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
@@ -56,6 +58,8 @@ export interface HudCallbacks {
   onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
   onToggleAutoRestock?: (enabled: boolean) => void;
   onSetPartParLevel?: (partType: PartType, par: number) => void;
+  onSetFloorPolicy?: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
+  onRunInternalAudit?: () => boolean;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
   onSelectTech?: (techId: string) => void;
@@ -110,6 +114,7 @@ export interface HudController {
     cageCountOnFloor?: number,
     restock?: PartsRestockSnapshot,
     activityLog?: readonly ActivityLogEntry[],
+    policies?: PolicyBandwidthSnapshot,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -127,7 +132,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.4';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.32.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -185,6 +190,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   boardChip.append(boardRing.element, boardChipText);
   boardChip.hidden = true;
 
+  const gamingMoodChip = createEl('span', 'hud-gaming-mood-chip', 'G:75');
+  gamingMoodChip.dataset.tier = 'cooperative';
+  gamingMoodChip.dataset.tooltip = 'Gaming mood: 75 (Cooperative · 1× fines) · 0 waiting';
+
   const versionPill = createEl('span', 'hud-version-pill');
   versionPill.dataset.tooltip = `GopherTech v${APP_VERSION} (${APP_COMMIT})`;
   versionPill.setAttribute('aria-label', `Version ${APP_VERSION}, commit ${APP_COMMIT}`);
@@ -193,7 +202,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
   );
 
-  topBar.append(statsWrap, boardChip, versionPill);
+  topBar.append(statsWrap, boardChip, gamingMoodChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -387,6 +396,27 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element, floorLogView.element);
   selectOpsTab('tickets');
 
+  // Drawer 4: Policies & Compliance
+  const policiesDrawer = drawers.createDrawer('hud-drawer-policies', 'Policies');
+  const policiesPanel = createPoliciesPanel({
+    onSetPolicy: (key, value) => callbacks.onSetFloorPolicy?.(key, value),
+    onRunInternalAudit: () => {
+      announce(
+        callbacks.onRunInternalAudit?.()
+          ? 'Internal compliance audit started'
+          : 'No eligible Lead/Tech II available for audit',
+      );
+    },
+    onScheduleInspector: (t) => {
+      announce(
+        callbacks.onScheduleInspector?.(t)
+          ? 'Gaming inspector scheduled'
+          : 'Cannot schedule Gaming inspector right now',
+      );
+    },
+  });
+  policiesDrawer.body.append(policiesPanel.element);
+
   // Cabinet Inspector & live status banner
   const statusEl = createEl('div', 'hud-status');
   statusEl.setAttribute('role', 'status');
@@ -482,12 +512,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const opsNavBtn = createEl('button', 'hud-btn hud-nav-btn');
   const opsNavBadge = createEl('span', 'hud-nav-badge', '(0)');
   opsNavBtn.append(createEl('span', undefined, 'Ops'), opsNavBadge);
-  buildNavBtn.type = staffNavBtn.type = opsNavBtn.type = 'button';
+  const policiesNavBtn = createEl('button', 'hud-btn hud-nav-btn');
+  const policiesNavBadge = createEl('span', 'hud-nav-badge', '(0/0)');
+  policiesNavBtn.append(createEl('span', undefined, 'Policies'), policiesNavBadge);
+  buildNavBtn.type = staffNavBtn.type = opsNavBtn.type = policiesNavBtn.type = 'button';
 
   buildDrawer.bindTrigger(buildNavBtn);
   staffDrawer.bindTrigger(staffNavBtn);
   opsDrawer.bindTrigger(opsNavBtn);
-  bottomBar.append(buildNavBtn, staffNavBtn, opsNavBtn);
+  policiesDrawer.bindTrigger(policiesNavBtn);
+  bottomBar.append(buildNavBtn, staffNavBtn, opsNavBtn, policiesNavBtn);
 
   const entityCard = createEntityCard({
     onSendToRest: (id) => { if (callbacks.onSendToRest?.(id)) announce('Sent staff member to break room'); },
@@ -530,7 +564,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
-  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, diagnosticModal.element);
+  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, diagnosticModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string): void {
@@ -580,6 +614,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     cageCountOnFloor?: number,
     restock?: PartsRestockSnapshot,
     activityLog?: readonly ActivityLogEntry[],
+    policies?: PolicyBandwidthSnapshot,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -605,11 +640,28 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         : `Gaming: ON-SITE ${Math.ceil(snapshot.inspectorTimerSec)}s`;
     }
 
+    const moodVal = Math.round(snapshot.gamingMood);
+    const fineMult = getGamingFineMultiplier({ gamingMood: snapshot.gamingMood });
+    const tierTitle =
+      snapshot.gamingMoodTier === 'cooperative'
+        ? 'Cooperative'
+        : snapshot.gamingMoodTier === 'cautious'
+          ? 'Cautious'
+          : 'Annoyed';
+    gamingMoodChip.dataset.tier = snapshot.gamingMoodTier;
+    gamingMoodChip.textContent = snapshot.waitingForGaming > 0
+      ? `G:${moodVal} (${snapshot.waitingForGaming})`
+      : `G:${moodVal}`;
+    gamingMoodChip.dataset.tooltip = `Gaming mood: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
+
     const tSummary = ticketQueue.update(tickets);
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
+    if (policies) {
+      policiesPanel.update(policies, snapshot.gamingMood, snapshot.waitingForGaming, snapshot.internalAuditActive);
+    }
 
     ticketsTabBtn.textContent = `Tickets (${tSummary.openCount})`;
     partsTabBtn.textContent = pSummary.outCount > 0
@@ -622,6 +674,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     staffNavBtn.dataset.alert = String(sSummary.tiredCount > 0);
     opsNavBadge.textContent = `(${tSummary.openCount})`;
     opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
+    policiesNavBadge.textContent = `(${snapshot.policyUsed}/${snapshot.policyCapacity})`;
+    policiesNavBtn.dataset.alert = String(snapshot.policyOverBandwidth);
     if (debug && debugPanel) debugPanel.update(debug);
   }
 

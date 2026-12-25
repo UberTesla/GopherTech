@@ -15,6 +15,7 @@ import { HR_COMPLIANCE_TUNING, getMealInitialsForTech, getPairedMentor } from '.
 import { startReboot } from './machine';
 import { MEAL_TUNING, appendMealEntry } from './meal';
 import { isConsumablePart } from './parts';
+import { recordGamingSealCleared } from './policies';
 import { PART_COSTS, TECH_TUNING, grantFaultMastery } from './techHelpers';
 import { WORLD_TUNING, clampReputation } from './worldSetup';
 
@@ -303,6 +304,7 @@ export function completeDiagnosticRepair(
       reason: 'RE_SEAL',
       faultId: fault.id,
     });
+    recordGamingSealCleared(state);
   }
 
   const baseXp = session.rootCauseConfirmed

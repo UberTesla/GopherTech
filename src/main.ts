@@ -16,27 +16,33 @@ import {
   countPartsCages,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSetGamingInspector,
+  debugSetGamingMood,
   debugSetPartsStock,
   debugSetPatronHappiness,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugStaffAction,
   debugTimeWarp,
   debugToggleCoinTest,
+  debugToggleLeadSuspend,
   debugTriggerFault,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
   debugTriggerStumped,
+  debugTriggerSurpriseAudit,
   deployStoredMachine,
   findFirstPartsCage,
   forceReopenWithoutCoinTest,
   getDebugSnapshot,
   getEffectivePartParLevels,
+  getPolicyBandwidthSnapshot,
   getTaskPriority,
   hireTech,
   issueComp,
@@ -58,9 +64,11 @@ import {
   rotateCabinet,
   runCoinTest,
   runDiagnosticAction,
+  runInternalAudit,
   scheduleInspector,
   setAutoRestockEnabled,
   setCabinetParHold,
+  setFloorPolicy,
   setMachineOos,
   setPartParLevel,
   setSpeed,
@@ -216,6 +224,18 @@ export const hud = initHud({
   onSetPartParLevel: (partType, par) => {
     setPartParLevel(gameScene.getSimState(), partType, par);
     gameScene.notifyHud();
+  },
+  onSetFloorPolicy: (key, value) => {
+    const snap = setFloorPolicy(gameScene.getSimState(), key, value);
+    gameScene.notifyHud();
+    if (snap.overBandwidth) {
+      hud.announce(`Policy updated — over bandwidth (${snap.used}/${snap.capacity}); excess paused`);
+    }
+  },
+  onRunInternalAudit: () => {
+    const ok = runInternalAudit(gameScene.getSimState());
+    if (ok) gameScene.notifyHud();
+    return ok;
   },
   onRunCoinTest: (machineId) => {
     const ok = runCoinTest(gameScene.getSimState(), machineId);
@@ -489,6 +509,31 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(`[DEBUG] Jackpot aura boosted ${count} nearby guest(s)`);
     },
+    onSetGamingMood: (mood) => {
+      const next = debugSetGamingMood(gameScene.getSimState(), mood);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Gaming mood -> ${next}`);
+    },
+    onTriggerSurpriseAudit: () => {
+      const ok = debugTriggerSurpriseAudit(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(ok ? '[DEBUG] Surprise Gaming audit started!' : '[DEBUG] Gaming already ON-SITE');
+    },
+    onMasterCoreFaults: () => {
+      const res = debugMasterCoreFaults(gameScene.getSimState(), gameScene.getSelectedTechId() ?? undefined);
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] ${res.name} mastered +3 faults -> ${res.promotedTo}` : '[DEBUG] No active green tech');
+    },
+    onToggleLeadSuspend: () => {
+      const res = debugToggleLeadSuspend(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(res ? `[DEBUG] ${res.name}: ${res.suspended ? 'SUSPENDED' : 'REINSTATED'}` : '[DEBUG] No Lead Tech on roster');
+    },
+    onSpawnHappyAnonGuest: () => {
+      const id = debugSpawnHappyAnonymousGuest(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(id ? `[DEBUG] Spawned happy anonymous guest (${id})` : '[DEBUG] No idle cabinet available');
+    },
   },
 });
 
@@ -515,6 +560,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
       ),
     },
     state.activityLog ?? [],
+    getPolicyBandwidthSnapshot(state),
   );
 });
 

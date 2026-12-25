@@ -7,6 +7,7 @@ import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
 import { autoClearOosForPart } from './overrides';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
+import { getEffectiveAutoRestockMode } from './policyConfig';
 import { getPartParLevel, getTaskPriority } from './priorities';
 import {
   PART_COSTS,
@@ -249,7 +250,8 @@ export function tryStartBenchRefurb(tech: SlotTech, state: SimState): boolean {
 }
 
 export function runBenchAutoRestock(state: SimState): PartOrder[] {
-  if (!state.autoRestockEnabled) return [];
+  const mode = getEffectiveAutoRestockMode(state);
+  if (mode === 'off') return [];
   const hasActiveBench = state.techs.some(
     (t) =>
       t.role === 'bench_tech' &&
@@ -260,13 +262,32 @@ export function runBenchAutoRestock(state: SimState): PartOrder[] {
   if (!hasActiveBench) return [];
 
   const placed: PartOrder[] = [];
+  if (mode === 'rush_critical') {
+    for (const part of PART_TYPES) {
+      if (state.partsInventory[part].good > 0) continue;
+      const neededByHighLimit = state.machines.some(
+        (m) =>
+          (m.modelId ?? 'video') === 'high_limit' &&
+          m.activeFaultId !== null &&
+          FAULTS_BY_ID[m.activeFaultId].requiredPart === part,
+      );
+      if (!neededByHighLimit) continue;
+      const hasRushInFlight = state.partOrders.some((o) => o.partType === part && o.rush);
+      if (hasRushInFlight) continue;
+      const rushCost = getPartOrderCost(part, 1, true);
+      if (state.cash < rushCost) continue;
+      const rushOrder = orderPart(state, part, 1, true, 'AUTO-RUSH');
+      if (rushOrder) placed.push(rushOrder);
+    }
+  }
+
   for (const part of PART_TYPES) {
     const parLevel = getPartParLevel(state, part);
     if (parLevel <= 0) continue;
-    const inFlightStandardQty = state.partOrders
-      .filter((o) => o.partType === part && !o.rush)
+    const inFlightQty = state.partOrders
+      .filter((o) => o.partType === part)
       .reduce((sum, o) => sum + o.qty, 0);
-    const gap = parLevel - (state.partsInventory[part].good + inFlightStandardQty);
+    const gap = parLevel - (state.partsInventory[part].good + inFlightQty);
     if (gap <= 0) continue;
     const cost = getPartOrderCost(part, gap, false);
     if (state.cash < cost) continue;

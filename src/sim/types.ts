@@ -139,6 +139,7 @@ export interface MealEntry {
   faultId?: FaultId;
   note?: string;
   missedSignOff?: boolean;
+  auditResolved?: boolean;
 }
 
 export interface MachineMetrics {
@@ -224,11 +225,19 @@ export interface Machine {
   metrics: MachineMetrics;
 }
 
-export type FloorJobKind = 'install' | 'remove' | 'restore_donor' | 'coin_test' | 'hand_pay';
+export type FloorJobKind =
+  | 'install'
+  | 'remove'
+  | 'restore_donor'
+  | 'coin_test'
+  | 'hand_pay'
+  | 'internal_audit'
+  | 'convert_player';
 
 export interface TechFloorJob {
   machineId: string;
   kind: FloorJobKind;
+  patronId?: string;
 }
 
 export type TaskCategory =
@@ -236,7 +245,28 @@ export type TaskCategory =
   | 'INSTALLS'
   | 'CUSTOMER_SERVICE'
   | 'BENCH_REPAIR'
-  | 'ORDERS';
+  | 'ORDERS'
+  | 'convert_player';
+
+export type AutoCompOnKickMode = 'off' | 'vip' | 'all';
+
+export type AutoRestockMode = 'off' | 'standard' | 'rush_critical';
+
+export interface FloorPolicies {
+  gamingPriority: boolean;
+  strictCoinTest: boolean;
+  zeroToleranceMeal: boolean;
+  payForSkills: boolean;
+  autoCompOnKick: AutoCompOnKickMode;
+  autoPitchPlayersClub: boolean;
+  autoRestockMode: AutoRestockMode;
+}
+
+export type PolicyKey = keyof FloorPolicies;
+
+export type GamingMoodTier = 'cooperative' | 'cautious' | 'annoyed';
+
+export type GamingFineTier = 'minor' | 'moderate' | 'major';
 
 export type ActivityLogCategory =
   | 'staff'
@@ -317,6 +347,8 @@ export interface Patron {
   playerName?: string;
   trackedCoinIn?: number;
   trackedNetWin?: number;
+  clubPitchCooldownUntilSec?: number;
+  lastPositiveEventSec?: number;
   activityLog?: ActivityLogEntry[];
 }
 
@@ -343,6 +375,12 @@ export interface InspectorState {
   visitType: InspectorVisitType | null;
   x?: number;
   y?: number;
+  isSurpriseAudit?: boolean;
+  graceRemainingSec?: number;
+  graceViolationIssued?: boolean;
+  sealedClearedThisVisit?: number;
+  violationsThisVisit?: number;
+  auditChecked?: boolean;
 }
 
 export interface PartStock {
@@ -379,6 +417,9 @@ export interface SimState {
   partOrders: PartOrder[];
   partParLevels?: Partial<Record<PartType, number>>;
   autoRestockEnabled?: boolean;
+  policies?: FloorPolicies;
+  gamingMood?: number;
+  lastGamingVisitSec?: number;
   activityLog?: ActivityLogEntry[];
   inspector: InspectorState;
 }

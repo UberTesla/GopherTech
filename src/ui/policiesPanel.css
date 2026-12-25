@@ -1,0 +1,214 @@
+.hud-policies-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-policies-bw {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-policies-bw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-policies-bw-label {
+  font-size: 0.8rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-policies-bw-label[data-over='true'] {
+  color: var(--hud-danger);
+}
+
+.hud-policies-bw-hint {
+  font-size: 0.66rem;
+  color: var(--hud-muted);
+}
+
+.hud-policies-bw-bar {
+  inline-size: 100%;
+  block-size: 8px;
+}
+
+.hud-policies-warn {
+  margin: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--hud-danger);
+  border-radius: 6px;
+  background: var(--hud-danger-bg);
+  color: #fee2e2;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.hud-policies-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-policy-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.hud-policy-row[data-paused='true'] {
+  border-color: var(--hud-warn);
+  opacity: 0.85;
+}
+
+.hud-policy-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.hud-policy-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hud-policy-title {
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.hud-policy-cost {
+  padding: 1px 5px;
+  border: 1px solid var(--hud-border);
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-muted);
+}
+
+.hud-policy-paused {
+  padding: 1px 5px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 999px;
+  background: var(--hud-warn-bg);
+  color: #fef3c7;
+  font-size: 0.6rem;
+  font-weight: 800;
+}
+
+.hud-policy-desc {
+  margin: 0;
+  font-size: 0.68rem;
+  line-height: 1.28;
+  color: var(--hud-muted);
+}
+
+.hud-policy-toggle {
+  flex-shrink: 0;
+  min-inline-size: 3.4rem;
+  min-block-size: 1.9rem;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+}
+
+.hud-policy-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.hud-policy-seg-btn {
+  min-inline-size: 0;
+  min-block-size: 1.85rem;
+  padding: 3px 6px;
+  font-size: 0.7rem;
+}
+
+.hud-policies-compliance {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-policies-audit-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.hud-policy-audit-btn,
+.hud-policy-call-btn {
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: 4px 8px;
+  font-size: 0.74rem;
+}
+
+.hud-policy-audit-btn {
+  border-color: var(--hud-accent);
+  color: #bae6fd;
+}
+
+.hud-policy-audit-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hud-gaming-mood-inline,
+.hud-gaming-mood-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--hud-border);
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-gaming-mood-inline[data-tier='cooperative'],
+.hud-gaming-mood-chip[data-tier='cooperative'] {
+  border-color: var(--hud-ok);
+  color: var(--hud-ok);
+}
+
+.hud-gaming-mood-inline[data-tier='cautious'],
+.hud-gaming-mood-chip[data-tier='cautious'] {
+  border-color: var(--hud-warn);
+  color: var(--hud-warn);
+}
+
+.hud-gaming-mood-inline[data-tier='annoyed'],
+.hud-gaming-mood-chip[data-tier='annoyed'] {
+  border-color: var(--hud-danger);
+  color: var(--hud-danger);
+}

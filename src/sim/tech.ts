@@ -22,6 +22,13 @@ import {
 } from './hrCompliance';
 import { PARTS_TUNING, isConsumablePart, restoreDonorMachine, tickBenchTech, tryStartBenchRefurb } from './parts';
 import {
+  claimNextConvertPlayerJob,
+  completeConvertPlayerJob,
+  completeInternalAudit,
+  recordGamingSealCleared,
+} from './policies';
+import { isPolicyEffective } from './policyConfig';
+import {
   AUTO_RESTOCK_TUNING,
   getActiveTaskOrder,
   getTaskPriority,
@@ -301,6 +308,11 @@ export function tickTech(
               claimed = true;
               break;
             }
+          } else if (category === 'convert_player') {
+            if (tech.role === 'attendant' && claimNextConvertPlayerJob(tech, state)) {
+              claimed = true;
+              break;
+            }
           }
         }
       }
@@ -325,6 +337,11 @@ export function tickTech(
 
       if (tech.floorJob) {
         const job = tech.floorJob;
+        if (job.kind === 'convert_player') {
+          completeConvertPlayerJob(tech, state, rng);
+          resetTechToIdle(tech);
+          return tech;
+        }
         const machine = state.machines.find((m) =>
           m.id === job.machineId &&
           (job.kind === 'install'
@@ -372,7 +389,7 @@ export function tickTech(
           role: tech.role, reason: 'DIAG', faultId: fault.id,
           ...(missedSignOff ? { missedSignOff: true, note: 'Rushed entry' } : {}),
         });
-        if (missedSignOff && !(tech.role === 'green_tech' && getTechTier(tech) === '0')) {
+        if (missedSignOff && isPolicyEffective(state, 'zeroToleranceMeal')) {
           issueDiscipline(state, tech.id, 'Missed MEAL log sign-off');
         }
         if (checkAndFlagRepeatIssue(nextM, tech, fault.id, state.elapsedSec, rng)) {
@@ -409,7 +426,7 @@ export function tickTech(
             role: tech.role, reason: getRepairMealReason(fault.id, fault.requiredPart !== null),
             faultId: fault.id, ...(missedSignOff ? { missedSignOff: true } : {}),
           });
-          if (missedSignOff && !(tech.role === 'green_tech' && getTechTier(tech) === '0')) {
+          if (missedSignOff && isPolicyEffective(state, 'zeroToleranceMeal')) {
             issueDiscipline(state, tech.id, 'Missed MEAL log sign-off');
           }
           tech.state = 'REPAIRING';
@@ -558,6 +575,13 @@ export function tickTech(
     case 'REPAIRING': {
       if (tech.floorJob) {
         const job = tech.floorJob;
+        if (job.kind === 'internal_audit') {
+          tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
+          if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
+          completeInternalAudit(state, tech);
+          resetTechToIdle(tech);
+          return tech;
+        }
         const target = state.machines.find((m) =>
           m.id === job.machineId &&
           (job.kind === 'install'
@@ -654,6 +678,7 @@ export function tickTech(
       if (fault.requiresGamingBoard) {
         appendMealEntry(ctx.machine, { timestampSec: state.elapsedSec, initials: 'GB', role: 'inspector', reason: 'RE_SEAL', faultId: fault.id });
         emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'RE-SEALED', 'repair');
+        recordGamingSealCleared(state);
       }
       if (ctx.machine.metrics.rootCauseFlagged) {
         grantFaultMastery(tech, fault.id, MEAL_TUNING.rootCauseBonusXp);

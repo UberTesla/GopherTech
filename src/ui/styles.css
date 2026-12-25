@@ -589,7 +589,11 @@ body {
 
   .hud-nav-btn {
     flex: 1 1 0;
+    min-inline-size: 0;
     justify-content: center;
+    padding: 6px 5px;
+    font-size: 0.72rem;
+    gap: 3px;
   }
 
   .hud-action-btn {

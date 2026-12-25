@@ -5,6 +5,13 @@ import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath } from './pathfinding';
+import {
+  GAMING_MOOD_TUNING,
+  clampGamingMood,
+  getGamingFineMultiplier,
+  getGamingMood,
+  isPolicyEffective,
+} from './policyConfig';
 import { getTechTier } from './progression';
 import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
@@ -268,6 +275,11 @@ export function forceReopenWithoutCoinTest(
   if (idx === -1) return false;
   const machine = state.machines[idx];
 
+  if (isPolicyEffective(state, 'strictCoinTest')) {
+    emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STRICT COIN TEST', 'warn');
+    return false;
+  }
+
   for (const tech of state.techs) {
     if (tech.floorJob?.machineId === machineId && tech.floorJob.kind === 'coin_test') {
       releaseTechAssignments(state, tech);
@@ -275,8 +287,11 @@ export function forceReopenWithoutCoinTest(
     }
   }
 
-  state.cash -= HR_COMPLIANCE_TUNING.coinTestSkipFineCash;
+  const fineMult = getGamingFineMultiplier(state);
+  const cashFine = Math.round(HR_COMPLIANCE_TUNING.coinTestSkipFineCash * fineMult);
+  state.cash -= cashFine;
   state.reputation = clampReputation(state.reputation - HR_COMPLIANCE_TUNING.coinTestSkipRepPenalty);
+  state.gamingMood = clampGamingMood(getGamingMood(state) - GAMING_MOOD_TUNING.violationMoodDrop.moderate);
 
   const nextMachine = {
     ...machine,
@@ -294,7 +309,7 @@ export function forceReopenWithoutCoinTest(
     role: 'inspector',
     authorRole: 'inspector',
     reason: 'GAMING_VIOLATION',
-    note: `Reopened without Coin Test (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`,
+    note: `Reopened without Coin Test (-$${cashFine})`,
   });
   state.machines[idx] = nextMachine;
 
@@ -305,7 +320,7 @@ export function forceReopenWithoutCoinTest(
     category: 'gaming',
     tone: 'error',
     action: 'GAMING FINE',
-    detail: `${nextMachine.id.toUpperCase()} reopened without Coin Test (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`,
+    detail: `${nextMachine.id.toUpperCase()} reopened without Coin Test (-$${cashFine}${fineMult > 1 ? `, ${fineMult}×` : ''})`,
     machineId: nextMachine.id,
   });
   emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'GAMING VIOLATION!', 'error');

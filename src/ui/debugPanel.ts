@@ -24,6 +24,11 @@ export interface DebugPanelCallbacks {
   onPlayersClubDebug?: (mode: 'force' | 'roll') => void;
   onTriggerHardTilt?: (machineId?: string) => void;
   onTriggerJackpotAura?: (machineId?: string) => void;
+  onSetGamingMood?: (mood: number) => void;
+  onTriggerSurpriseAudit?: () => void;
+  onMasterCoreFaults?: () => void;
+  onToggleLeadSuspend?: () => void;
+  onSpawnHappyAnonGuest?: () => void;
 }
 
 export interface DebugPanelController {
@@ -211,11 +216,25 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('JP Aura', () => callbacks.onTriggerJackpotAura?.(cabSelect.value || undefined), 'warn'),
   );
 
+  // 9. Task 32: Policies & Gaming
+  const task32Section = makeSection('Task 32: Policies & Gaming');
+  task32Section.body.classList.add('hud-debug-grid-3');
+  task32Section.body.append(
+    makeDebugBtn('Mood 20', () => callbacks.onSetGamingMood?.(20), 'danger'),
+    makeDebugBtn('Mood 60', () => callbacks.onSetGamingMood?.(60), 'warn'),
+    makeDebugBtn('Mood 90', () => callbacks.onSetGamingMood?.(90), 'ok'),
+    makeDebugBtn('Surprise Audit', () => callbacks.onTriggerSurpriseAudit?.(), 'danger'),
+    makeDebugBtn('Master Faults', () => callbacks.onMasterCoreFaults?.(), 'accent'),
+    makeDebugBtn('Toggle Lead', () => callbacks.onToggleLeadSuspend?.(), 'warn'),
+    makeDebugBtn('Happy Anon', () => callbacks.onSpawnHappyAnonGuest?.(), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
     task30Section.root,
     task31Section.root,
+    task32Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

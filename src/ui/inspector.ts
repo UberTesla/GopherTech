@@ -28,6 +28,9 @@ export interface CabinetInspectorData {
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
   readonly dispatchableStaff: readonly DispatchableStaffItem[];
+  readonly strictCoinTestActive?: boolean;
+  readonly gamingMood?: number;
+  readonly waitingForGaming?: number;
 }
 
 export interface InspectorCallbacks {
@@ -315,6 +318,7 @@ export function createCabinetInspector(
     if (currentMachineId) callbacks.onRunCoinTest?.(currentMachineId);
   });
   forceOpenBtn.addEventListener('click', () => {
+    if (forceOpenBtn.getAttribute('aria-disabled') === 'true') return;
     if (currentMachineId) callbacks.onForceReopen?.(currentMachineId);
   });
   coinTestActions.append(coinTestBtn, forceOpenBtn);
@@ -323,11 +327,13 @@ export function createCabinetInspector(
   // Gaming inspector compliance panel (shown only when AWAITING_INSPECTOR)
   const complianceBox = createEl('div', 'hud-inspector-compliance');
   complianceBox.hidden = true;
-  const complianceHead = createEl('div', 'hud-compliance-head');
+    const complianceHead = createEl('div', 'hud-compliance-head');
   const complianceRing = createTimerRing({ size: 20, showText: false, tone: 'warn', ariaLabel: 'Gaming inspector timer' });
   complianceRing.element.hidden = true;
   const complianceNote = createEl('p', 'hud-compliance-note', '');
-  complianceHead.append(complianceRing.element, complianceNote);
+  const complianceMoodBadge = createEl('span', 'hud-gaming-mood-inline', '');
+  complianceMoodBadge.hidden = true;
+  complianceHead.append(complianceRing.element, complianceNote, complianceMoodBadge);
   const complianceActions = createEl('div', 'hud-compliance-actions');
 
   const standardBoardBtn = createEl('button', 'hud-btn hud-inspector-btn hud-compliance-btn', 'Schedule Standard');
@@ -676,6 +682,10 @@ export function createCabinetInspector(
     const showCoinTest = Boolean(machine.needsCoinTest);
     coinTestBox.hidden = !showCoinTest;
     if (showCoinTest) {
+      const strictBlocked = Boolean(data.strictCoinTestActive);
+      forceOpenBtn.setAttribute('aria-disabled', String(strictBlocked));
+      if (strictBlocked) forceOpenBtn.dataset.tooltip = 'Blocked by Strict Coin Test policy';
+      else delete forceOpenBtn.dataset.tooltip;
       const reasonLabel = machine.coinTestReason ? COIN_TEST_REASON_LABELS[machine.coinTestReason] : 'Compliance';
       if (machine.coinTestQueued) {
         const active = machine.assignedTechId !== null;
@@ -700,6 +710,15 @@ export function createCabinetInspector(
       (machine.state === 'OUT_OF_SERVICE' && machine.oosReason === 'AWAITING_BOARD');
     complianceBox.hidden = !isAwaitingBoard;
     if (isAwaitingBoard) {
+      const gm = data.gamingMood;
+      if (gm !== undefined) {
+        const rounded = Math.round(gm);
+        complianceMoodBadge.hidden = false;
+        complianceMoodBadge.dataset.tier = rounded >= 70 ? 'cooperative' : rounded >= 40 ? 'cautious' : 'annoyed';
+        complianceMoodBadge.textContent = `G:${rounded} · Batch ${data.waitingForGaming ?? 0}`;
+      } else {
+        complianceMoodBadge.hidden = true;
+      }
       if (inspector.status === 'IDLE') {
         complianceRing.element.hidden = true;
         complianceNote.textContent = 'CPU security seal intact. Inspector required to open cage.';

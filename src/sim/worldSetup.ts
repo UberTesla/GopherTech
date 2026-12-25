@@ -1,4 +1,4 @@
-import type { Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
 import { createDefaultPartsInventory } from './parts';
@@ -20,6 +20,13 @@ export interface WorldStatsSnapshot {
   readonly inspectorTimerSec: number;
   readonly inspectorTotalSec: number;
   readonly inspectorVisitType: InspectorVisitType | null;
+  readonly gamingMood: number;
+  readonly gamingMoodTier: GamingMoodTier;
+  readonly waitingForGaming: number;
+  readonly policyUsed: number;
+  readonly policyCapacity: number;
+  readonly policyOverBandwidth: boolean;
+  readonly internalAuditActive: boolean;
 }
 
 export const WORLD_TUNING = {

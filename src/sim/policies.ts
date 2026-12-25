@@ -1,0 +1,446 @@
+import type {
+  FloorPolicies,
+  GamingFineTier,
+  PolicyKey,
+  SimState,
+  SlotTech,
+} from './types';
+import { appendFloorLog, appendTechLog } from './activityLog';
+import { findCabinetInteractionTile } from './cabinets';
+import { FAULTS_BY_ID } from './faults';
+import { emitFloorEvent } from './floorActions';
+import {
+  PATRON_TIER_CONFIG,
+  getPatronHappiness,
+  getPatronTier,
+  offerPlayersClub,
+} from './guests';
+import { issueDiscipline } from './hrCompliance';
+import { appendMealEntry, getStaffInitials } from './meal';
+import { assignTechToMachine, releaseTechAssignments, setMachineOos } from './overrides';
+import { findPath, manhattanDistance } from './pathfinding';
+import { findEntranceTile } from './patron';
+import {
+  AUDIT_TUNING,
+  GAMING_MOOD_TUNING,
+  POLICY_TUNING,
+  clampGamingMood,
+  getConfiguredPolicies,
+  getGamingFineMultiplier,
+  getGamingMood,
+  getPolicyBandwidthSnapshot,
+  isPolicyEffective,
+} from './policyConfig';
+import type { PolicyBandwidthSnapshot } from './policyConfig';
+import { getTaskPriority } from './priorities';
+import { getPromotionEligibility, getTechTier, promoteStaff } from './progression';
+import { clampReputation } from './worldSetup';
+
+export function setFloorPolicy<K extends PolicyKey>(
+  state: SimState,
+  key: K,
+  value: FloorPolicies[K],
+): PolicyBandwidthSnapshot {
+  const next: FloorPolicies = { ...getConfiguredPolicies(state), [key]: value };
+  state.policies = next;
+  if (key === 'autoRestockMode') {
+    state.autoRestockEnabled = value !== 'off';
+  }
+  const snap = getPolicyBandwidthSnapshot(state);
+  appendFloorLog(state, {
+    category: 'system',
+    tone: snap.overBandwidth ? 'warn' : 'info',
+    action: 'POLICY',
+    detail: `${key} → ${String(value)} (Bandwidth ${snap.activeCost}/${snap.capacity}${snap.overBandwidth ? ', over cap!' : ''})`,
+  });
+  return snap;
+}
+
+export function adjustGamingMood(state: SimState, delta: number, reason?: string): number {
+  const next = clampGamingMood(getGamingMood(state) + delta);
+  state.gamingMood = next;
+  if (reason) {
+    appendFloorLog(state, {
+      category: 'gaming',
+      tone: delta < 0 ? 'warn' : 'ok',
+      action: 'GAMING MOOD',
+      detail: `${reason} (${delta >= 0 ? '+' : ''}${Math.round(delta)} → ${Math.round(next)})`,
+    });
+  }
+  return next;
+}
+
+export function applyGamingFine(
+  state: SimState,
+  tier: GamingFineTier,
+  reason: string,
+  machineId?: string,
+  techId?: string,
+): { tier: GamingFineTier; cashFine: number; repHit: number } {
+  const onSite = state.inspector.status === 'ON_SITE';
+  const effectiveTier: GamingFineTier =
+    onSite && (state.inspector.violationsThisVisit ?? 0) >= 1 && tier !== 'major'
+      ? 'major'
+      : tier;
+  const mult = getGamingFineMultiplier(state);
+  const spec = GAMING_MOOD_TUNING.fines[effectiveTier];
+  const cashFine = Math.round(spec.cash * mult);
+  const repHit = spec.rep;
+
+  state.cash -= cashFine;
+  state.reputation = clampReputation(state.reputation - repHit);
+  if (onSite) {
+    state.inspector.violationsThisVisit = (state.inspector.violationsThisVisit ?? 0) + 1;
+  }
+  adjustGamingMood(
+    state,
+    -GAMING_MOOD_TUNING.violationMoodDrop[effectiveTier],
+    `${effectiveTier.toUpperCase()} violation: ${reason}`,
+  );
+
+  const entrance = findEntranceTile(state.grid);
+  let fx = entrance.x;
+  let fy = entrance.y;
+  if (machineId) {
+    const idx = state.machines.findIndex((m) => m.id === machineId);
+    if (idx !== -1) {
+      const m = state.machines[idx];
+      fx = m.pos.x;
+      fy = m.pos.y;
+      appendMealEntry(m, {
+        timestampSec: state.elapsedSec,
+        initials: 'GB',
+        role: 'inspector',
+        authorRole: 'inspector',
+        reason: 'GAMING_FINE',
+        note: `${effectiveTier.toUpperCase()} fine -$${cashFine}: ${reason}`,
+      });
+      if (effectiveTier === 'major') {
+        setMachineOos(state, machineId, 'MANUAL');
+      }
+    }
+  }
+  if (techId) {
+    issueDiscipline(state, techId, reason);
+  }
+
+  appendFloorLog(state, {
+    category: 'gaming',
+    tone: 'error',
+    action: 'GAMING FINE',
+    detail: `${effectiveTier.toUpperCase()} -$${cashFine} (${mult}×) · Rep -${repHit} — ${reason}`,
+    ...(machineId ? { machineId } : {}),
+  });
+  emitFloorEvent(state, fx, fy, `FINE -$${cashFine}`, 'error');
+  return { tier: effectiveTier, cashFine, repHit };
+}
+
+export function runGamingAuditChecks(state: SimState): number {
+  let violations = 0;
+  const isSurprise = Boolean(state.inspector.isSurpriseAudit);
+
+  for (const m of state.machines) {
+    let machineViolations = 0;
+    const mealLog = m.mealLog ?? [];
+    for (const entry of mealLog) {
+      if (entry.missedSignOff && !entry.auditResolved) {
+        entry.auditResolved = true;
+        applyGamingFine(state, 'minor', 'Missing MEAL sign-off found during Gaming audit', m.id);
+        violations += 1;
+        machineViolations += 1;
+      }
+    }
+    if (m.needsCoinTest && m.state === 'IN_USE') {
+      applyGamingFine(state, 'moderate', 'Cabinet in play with uncleared NEEDS_COIN_TEST', m.id);
+      violations += 1;
+      machineViolations += 1;
+    }
+    if (isSurprise && machineViolations === 0 && !m.pendingInstall && !m.pendingRemoval) {
+      appendMealEntry(m, {
+        timestampSec: state.elapsedSec,
+        initials: 'GB',
+        role: 'inspector',
+        authorRole: 'inspector',
+        reason: 'GAMING_AUDIT',
+        note: 'Surprise audit: CLEAN',
+      });
+    }
+  }
+  return violations;
+}
+
+export function triggerSurpriseGamingAudit(state: SimState): boolean {
+  if (state.inspector.status === 'ON_SITE') return false;
+  const entrance = findEntranceTile(state.grid);
+  const mood = getGamingMood(state);
+  const grace =
+    mood < GAMING_MOOD_TUNING.neutralThreshold
+      ? GAMING_MOOD_TUNING.graceTimerAnnoyedSec
+      : GAMING_MOOD_TUNING.graceTimerBaseSec;
+
+  state.inspector.status = 'ON_SITE';
+  state.inspector.visitType = 'STANDARD';
+  state.inspector.etaSec = 0;
+  state.inspector.totalEtaSec = 0;
+  state.inspector.onSiteRemainingSec = GAMING_MOOD_TUNING.surpriseAuditDurationSec;
+  state.inspector.onSiteTotalSec = GAMING_MOOD_TUNING.surpriseAuditDurationSec;
+  state.inspector.x = entrance.x;
+  state.inspector.y = entrance.y;
+  state.inspector.isSurpriseAudit = true;
+  state.inspector.graceRemainingSec = grace;
+  state.inspector.graceViolationIssued = false;
+  state.inspector.sealedClearedThisVisit = 0;
+  state.inspector.violationsThisVisit = 0;
+  state.inspector.auditChecked = true;
+  state.lastGamingVisitSec = state.elapsedSec;
+
+  appendFloorLog(state, {
+    category: 'gaming',
+    tone: 'error',
+    action: 'SURPRISE AUDIT',
+    detail: `Unannounced Gaming inspector arrived (${GAMING_MOOD_TUNING.surpriseAuditDurationSec}s)`,
+  });
+  emitFloorEvent(state, entrance.x, entrance.y, 'SURPRISE AUDIT!', 'error');
+  runGamingAuditChecks(state);
+  return true;
+}
+
+export function recordGamingSealCleared(state: SimState): void {
+  if (state.inspector.status !== 'ON_SITE') return;
+  state.inspector.sealedClearedThisVisit = (state.inspector.sealedClearedThisVisit ?? 0) + 1;
+}
+
+export function runPayForSkillsCheck(state: SimState): number {
+  if (!isPolicyEffective(state, 'payForSkills')) return 0;
+  let promoted = 0;
+  for (const tech of state.techs) {
+    if (tech.suspended || tech.role !== 'green_tech') continue;
+    let tier = getTechTier(tech);
+    while ((tier === '0' || tier === 'I') && getPromotionEligibility(tech).eligible) {
+      if (!promoteStaff(state, tech.id)) break;
+      promoted += 1;
+      tier = getTechTier(tech);
+    }
+  }
+  return promoted;
+}
+
+export function runGamingPriorityCheck(state: SimState): boolean {
+  if (state.inspector.status !== 'ON_SITE') return false;
+  if (!isPolicyEffective(state, 'gamingPriority')) return false;
+
+  const isSenior = (t: SlotTech): boolean =>
+    !t.suspended && (t.role === 'lead_tech' || (t.role === 'green_tech' && getTechTier(t) === 'II'));
+
+  const sealedCab = state.machines.find((m) => {
+    const needsSeal =
+      m.state === 'AWAITING_INSPECTOR' ||
+      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD') ||
+      ((m.state === 'FAULTED' || m.state === 'DIAGNOSING') &&
+        m.activeFaultId !== null &&
+        Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard));
+    if (!needsSeal) return false;
+    const assigned = m.assignedTechId
+      ? state.techs.find((t) => t.id === m.assignedTechId)
+      : undefined;
+    return !assigned || !isSenior(assigned);
+  });
+  if (!sealedCab) return false;
+
+  const candidates = state.techs
+    .filter((t) => {
+      if (!isSenior(t)) return false;
+      if (t.floorJob?.kind === 'internal_audit') return false;
+      if (t.state === 'RESTING' && t.stamina < 25) return false;
+      if (t.override?.kind === 'ASSIGN_MACHINE' && t.override.targetMachineId === sealedCab.id) {
+        return false;
+      }
+      if (t.assignedTicketId) {
+        const ticket = state.tickets.find((tk) => tk.id === t.assignedTicketId);
+        if (ticket && FAULTS_BY_ID[ticket.faultId].requiresGamingBoard) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const rankA = a.role === 'lead_tech' ? 2 : 1;
+      const rankB = b.role === 'lead_tech' ? 2 : 1;
+      if (rankA !== rankB) return rankB - rankA;
+      return (a.state === 'IDLE' ? 0 : 1) - (b.state === 'IDLE' ? 0 : 1);
+    });
+
+  const best = candidates[0];
+  if (!best) return false;
+  if (!assignTechToMachine(state, best.id, sealedCab.id)) return false;
+  appendTechLog(state, best, 'GAMING ESCORT', `Pulled to escort Gaming on ${sealedCab.id.toUpperCase()}`, 'warn', sealedCab.id);
+  return true;
+}
+
+export function runInternalAudit(state: SimState, techId?: string): boolean {
+  if (state.techs.some((t) => t.floorJob?.kind === 'internal_audit')) return false;
+  const isAuditor = (t: SlotTech): boolean =>
+    !t.suspended && (t.role === 'lead_tech' || (t.role === 'green_tech' && getTechTier(t) === 'II'));
+
+  let auditor: SlotTech | undefined;
+  if (techId) {
+    const exact = state.techs.find((t) => t.id === techId);
+    if (!exact || !isAuditor(exact)) return false;
+    auditor = exact;
+  } else {
+    auditor = state.techs
+      .filter((t) => {
+        if (!isAuditor(t)) return false;
+        if (t.assignedTicketId) {
+          const tk = state.tickets.find((x) => x.id === t.assignedTicketId);
+          if (tk && FAULTS_BY_ID[tk.faultId].requiresGamingBoard) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const rankA = a.role === 'lead_tech' ? 2 : 1;
+        const rankB = b.role === 'lead_tech' ? 2 : 1;
+        if (rankA !== rankB) return rankB - rankA;
+        return (a.state === 'IDLE' ? 0 : 1) - (b.state === 'IDLE' ? 0 : 1);
+      })[0];
+  }
+  if (!auditor) return false;
+
+  releaseTechAssignments(state, auditor);
+  auditor.floorJob = { machineId: '', kind: 'internal_audit' };
+  auditor.state = 'REPAIRING';
+  auditor.path = [];
+  auditor.actionRemainingSec = AUDIT_TUNING.durationSec;
+  auditor.actionTotalSec = AUDIT_TUNING.durationSec;
+  appendTechLog(state, auditor, 'INTERNAL AUDIT', `Started floor compliance audit (${AUDIT_TUNING.durationSec}s)`, 'info');
+  emitFloorEvent(state, auditor.pos.x, auditor.pos.y, 'INTERNAL AUDIT', 'warn');
+  return true;
+}
+
+export function completeInternalAudit(
+  state: SimState,
+  tech: SlotTech,
+): { mealFixed: number; coinTestsQueued: number; sealsStaged: number } {
+  let mealFixed = 0;
+  let coinTestsQueued = 0;
+  let sealsStaged = 0;
+  const initials = getStaffInitials(tech);
+
+  for (const m of state.machines) {
+    let cabFixed = 0;
+    for (const entry of m.mealLog ?? []) {
+      if (entry.missedSignOff) {
+        entry.missedSignOff = false;
+        entry.auditResolved = true;
+        mealFixed += 1;
+        cabFixed += 1;
+      }
+    }
+    if (cabFixed > 0) {
+      appendMealEntry(m, {
+        timestampSec: state.elapsedSec,
+        initials,
+        role: tech.role,
+        authorRole: 'green_tech',
+        reason: 'INTERNAL_AUDIT',
+        note: `Self-audit cleared ${cabFixed} MEAL flag(s); internal coaching logged`,
+      });
+    }
+    if (
+      m.needsCoinTest &&
+      !m.coinTestQueued &&
+      !m.pendingInstall &&
+      !m.pendingRemoval &&
+      (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
+    ) {
+      m.coinTestQueued = true;
+      coinTestsQueued += 1;
+    }
+    if (m.state === 'AWAITING_INSPECTOR' && state.inspector.status !== 'ON_SITE') {
+      if (setMachineOos(state, m.id, 'AWAITING_BOARD', tech)) {
+        sealsStaged += 1;
+      }
+    }
+  }
+
+  tech.stamina = Math.max(0, tech.stamina - AUDIT_TUNING.staminaCost);
+  adjustGamingMood(state, AUDIT_TUNING.cleanAuditMoodBonus, 'Clean internal audit buffer');
+  appendTechLog(
+    state,
+    tech,
+    'AUDIT DONE',
+    `Fixed ${mealFixed} MEAL, queued ${coinTestsQueued} coin test(s), staged ${sealsStaged} seal job(s)`,
+    'ok',
+  );
+  emitFloorEvent(state, tech.pos.x, tech.pos.y, 'AUDIT CLEAN!', 'repair');
+  return { mealFixed, coinTestsQueued, sealsStaged };
+}
+
+export function claimNextConvertPlayerJob(tech: SlotTech, state: SimState): boolean {
+  if (tech.role !== 'attendant' || tech.suspended) return false;
+  if (!isPolicyEffective(state, 'autoPitchPlayersClub')) return false;
+  if (getTaskPriority(tech, 'convert_player') <= 0) return false;
+
+  const claimedPatrons = new Set(
+    state.techs
+      .filter((t) => t.id !== tech.id && t.floorJob?.kind === 'convert_player' && t.floorJob.patronId)
+      .map((t) => t.floorJob!.patronId!),
+  );
+
+  const candidates = state.patrons
+    .filter((p) => {
+      if (p.state !== 'PLAYING' || p.isTracked || p.targetMachineId === null) return false;
+      if (claimedPatrons.has(p.id)) return false;
+      if (getPatronHappiness(p) < POLICY_TUNING.autoPitchMinHappiness) return false;
+      if ((p.clubPitchCooldownUntilSec ?? 0) > state.elapsedSec) return false;
+      return state.machines.some((m) => m.id === p.targetMachineId);
+    })
+    .sort((a, b) => {
+      const aRecent = state.elapsedSec - (a.lastPositiveEventSec ?? -999) <= POLICY_TUNING.recentPositiveEventWindowSec ? 1 : 0;
+      const bRecent = state.elapsedSec - (b.lastPositiveEventSec ?? -999) <= POLICY_TUNING.recentPositiveEventWindowSec ? 1 : 0;
+      if (aRecent !== bRecent) return bRecent - aRecent;
+      const tierDiff = PATRON_TIER_CONFIG[getPatronTier(b)].rank - PATRON_TIER_CONFIG[getPatronTier(a)].rank;
+      if (tierDiff !== 0) return tierDiff;
+      return manhattanDistance(tech.pos, { x: a.x, y: a.y }) - manhattanDistance(tech.pos, { x: b.x, y: b.y });
+    });
+
+  const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
+  for (const patron of candidates) {
+    const machine = state.machines.find((m) => m.id === patron.targetMachineId);
+    if (!machine) continue;
+    const adj = findCabinetInteractionTile(state.grid, techTile, machine);
+    if (!adj) continue;
+    const path = findPath(state.grid, techTile, adj);
+    if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
+
+    tech.floorJob = { machineId: machine.id, kind: 'convert_player', patronId: patron.id };
+    tech.path = path;
+    tech.actionRemainingSec = 0;
+    tech.state = 'WALKING_TO_CABINET';
+    return true;
+  }
+  return false;
+}
+
+export function completeConvertPlayerJob(
+  tech: SlotTech,
+  state: SimState,
+  rng: () => number = Math.random,
+): boolean {
+  const patronId = tech.floorJob?.patronId;
+  if (!patronId) return false;
+  const patron = state.patrons.find((p) => p.id === patronId);
+  if (!patron || patron.isTracked || patron.state === 'LEAVING') return false;
+
+  patron.clubPitchCooldownUntilSec = state.elapsedSec + POLICY_TUNING.autoPitchCooldownSec;
+  const res = offerPlayersClub(state, patron.id, rng);
+  appendTechLog(
+    state,
+    tech,
+    'CLUB PITCH',
+    res.joined
+      ? `Enrolled ${res.playerName ?? patron.id} in Players Club`
+      : `Guest declined Players Club (${patron.id})`,
+    res.joined ? 'ok' : 'info',
+    patron.targetMachineId ?? undefined,
+  );
+  return true;
+}

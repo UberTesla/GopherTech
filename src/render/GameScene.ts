@@ -16,6 +16,7 @@ import type { StaffContextResult } from '../sim/guests';
 import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
 import { getStaffInitials } from '../sim/meal';
 import { PART_TYPES } from '../sim/parts';
+import { countWaitingForGaming, getGamingMood, isPolicyEffective } from '../sim/policyConfig';
 import { getEffectiveTaskPriorities } from '../sim/priorities';
 import {
   getPromotionEligibility,
@@ -120,6 +121,9 @@ export interface MachineInspectionSnapshot {
   readonly partsInventory: Readonly<Record<PartType, PartStock>>;
   readonly eligibleDonorIds: readonly string[];
   readonly dispatchableStaff: readonly { id: string; name: string; role: StaffRole; state: TechState }[];
+  readonly strictCoinTestActive?: boolean;
+  readonly gamingMood?: number;
+  readonly waitingForGaming?: number;
 }
 
 export interface CanvasHoverSnapshot {
@@ -171,6 +175,7 @@ export type EntityInspectionSnapshot =
       readonly carriedPart: PartType | null;
       readonly override?: TechOverride;
       readonly currentMachineId: string | null;
+      readonly floorJobKind?: string | null;
       readonly actionRemainingSec: number;
       readonly actionTotalSec: number;
       readonly tipBoostTimer: number;
@@ -277,6 +282,9 @@ export class GameScene extends Phaser.Scene {
   public getSelectedMachineId(): string | null { return this.selectedMachineId; }
   public getSelectedPatronId(): string | null {
     return this.selectedEntity?.kind === 'patron' ? this.selectedEntity.id : null;
+  }
+  public getSelectedTechId(): string | null {
+    return this.selectedEntity?.kind === 'tech' ? this.selectedEntity.id : null;
   }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public setStaffContextCommandHandler(handler?: StaffContextCommandHandler): void { this.onStaffContextCommand = handler; }
@@ -1030,6 +1038,9 @@ export class GameScene extends Phaser.Scene {
       machine, fault, ticket, inspector: this.simState.inspector,
       assignedTechId, assignedTechName, assignedTechMasteryPct,
       partsInventory: this.simState.partsInventory, eligibleDonorIds, dispatchableStaff,
+      strictCoinTestActive: isPolicyEffective(this.simState, 'strictCoinTest'),
+      gamingMood: getGamingMood(this.simState),
+      waitingForGaming: countWaitingForGaming(this.simState),
     });
   }
 
@@ -1077,7 +1088,8 @@ export class GameScene extends Phaser.Scene {
         stamina: tech.stamina,
         carriedPart: tech.carriedPart,
         ...(tech.override ? { override: { ...tech.override } } : {}),
-        currentMachineId: ticket?.machineId ?? tech.floorJob?.machineId ?? null,
+        currentMachineId: ticket?.machineId ?? (tech.floorJob?.machineId || null),
+        floorJobKind: tech.floorJob?.kind ?? null,
         actionRemainingSec: tech.actionRemainingSec,
         actionTotalSec: tech.actionTotalSec ?? 0,
         tipBoostTimer: tech.tipBoostTimer ?? 0,

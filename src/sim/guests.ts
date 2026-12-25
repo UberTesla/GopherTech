@@ -6,6 +6,7 @@ import { assignTechToMachine, releaseTechAssignments } from './overrides';
 import { tryStartBenchRefurb } from './parts';
 import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
 import { sendPatronLeaving } from './patron';
+import { POLICY_TUNING, getEffectiveAutoCompMode } from './policyConfig';
 import { findNearestTilePath, roundPos } from './techHelpers';
 
 export const PATRON_TIER_ORDER: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
@@ -311,6 +312,7 @@ export function issueComp(state: SimState, patronId: string, kind: CompKind): bo
   state.cash -= def.cost;
   patron.happiness = clampHappiness(getPatronHappiness(patron) + def.happinessGain);
   patron.sessionRemainingSec += def.extendSec;
+  patron.lastPositiveEventSec = state.elapsedSec;
   if (def.repGain > 0) {
     state.reputation = Math.max(0, Math.min(100, state.reputation + def.repGain));
   }
@@ -365,10 +367,25 @@ export function kickGuestFromMachine(
   const patron = state.patrons.find((p) => p.id === patronId);
   if (!patron) return true;
 
-  const tierDef = PATRON_TIER_CONFIG[getPatronTier(patron)];
+  const tier = getPatronTier(patron);
+  const tierDef = PATRON_TIER_CONFIG[tier];
   const drop = reason === 'manual' ? tierDef.kickHappinessDrop : Math.round(tierDef.kickHappinessDrop * 0.85);
   patron.happiness = clampHappiness(getPatronHappiness(patron) - drop);
   patron.targetMachineId = null;
+
+  const autoCompMode = getEffectiveAutoCompMode(state);
+  const qualifiesForAutoComp =
+    autoCompMode === 'all' ||
+    (autoCompMode === 'vip' && (tier === 'gold' || tier === 'platinum'));
+  if (qualifiesForAutoComp && state.cash >= POLICY_TUNING.autoCompCashFloor) {
+    const compKind: CompKind =
+      tier === 'bronze'
+        ? 'drink'
+        : state.cash >= COMP_CONFIG.free_play.cost
+          ? 'free_play'
+          : 'drink';
+    issueComp(state, patron.id, compKind);
+  }
 
   if (getPatronHappiness(patron) >= GUEST_TUNING.leaveHappinessThreshold) {
     const targetedIds = new Set(

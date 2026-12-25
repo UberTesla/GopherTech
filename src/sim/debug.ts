@@ -1,6 +1,7 @@
 import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
+  findCabinetInteractionTile,
   getCabinetModel,
   getEffectiveParHoldPct,
   rotateCabinet,
@@ -16,11 +17,15 @@ import {
   kickGuestFromMachine,
   offerPlayersClub,
 } from './guests';
-import { startDiagnosis, triggerFault } from './machine';
+import { reinstateStaff, suspendStaff } from './hrCompliance';
+import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { spawnPatronToIdleMachine } from './patron';
+import { runPayForSkillsCheck, triggerSurpriseGamingAudit } from './policies';
+import { clampGamingMood } from './policyConfig';
+import { getStaffRoleLabel } from './progression';
 import { TECH_TUNING } from './techHelpers';
 import { clampReputation, getCounters, pushEvent } from './worldSetup';
 
@@ -427,4 +432,76 @@ export function debugTriggerJackpotAura(state: SimState, machineId?: string): nu
     : state.machines.find((m) => m.state === 'IN_USE') ?? state.machines[0];
   if (!target) return 0;
   return applyJackpotHappinessAura(state, target.pos);
+}
+
+export function debugSetGamingMood(state: SimState, mood: number): number {
+  const clamped = clampGamingMood(mood);
+  state.gamingMood = clamped;
+  return clamped;
+}
+
+export function debugTriggerSurpriseAudit(state: SimState): boolean {
+  return triggerSurpriseGamingAudit(state);
+}
+
+export function debugMasterCoreFaults(
+  state: SimState,
+  techId?: string,
+): { id: string; name: string; promotedTo: string } | null {
+  const tech =
+    (techId ? state.techs.find((t) => t.id === techId) : undefined) ??
+    state.techs.find((t) => t.role === 'green_tech' && !t.suspended);
+  if (!tech) return null;
+
+  let added = 0;
+  for (const f of FAULT_CATALOG) {
+    if ((tech.knownFaults[f.id] ?? 0) < TECH_TUNING.maxMastery) {
+      tech.knownFaults[f.id] = TECH_TUNING.maxMastery;
+      added += 1;
+      if (added >= 3) break;
+    }
+  }
+  runPayForSkillsCheck(state);
+  return { id: tech.id, name: tech.name, promotedTo: getStaffRoleLabel(tech) };
+}
+
+export function debugToggleLeadSuspend(
+  state: SimState,
+): { id: string; name: string; suspended: boolean } | null {
+  const lead = state.techs.find((t) => t.role === 'lead_tech');
+  if (!lead) return null;
+  if (lead.suspended) {
+    reinstateStaff(state, lead.id);
+  } else {
+    suspendStaff(state, lead.id, 'Debug bandwidth test');
+  }
+  return { id: lead.id, name: lead.name, suspended: Boolean(lead.suspended) };
+}
+
+export function debugSpawnHappyAnonymousGuest(state: SimState): string | null {
+  const counters = getCounters(state);
+  const nextId = `patron-${counters.patron + 1}`;
+  const patron = spawnPatronToIdleMachine(state, nextId, () => 0.5, 'gold');
+  if (!patron) return null;
+  counters.patron += 1;
+  patron.isTracked = false;
+  patron.playerName = undefined;
+  patron.happiness = 85;
+  patron.clubPitchCooldownUntilSec = 0;
+  patron.lastPositiveEventSec = state.elapsedSec;
+  if (patron.targetMachineId) {
+    const idx = state.machines.findIndex((m) => m.id === patron.targetMachineId && m.state === 'IDLE');
+    if (idx !== -1) {
+      const m = state.machines[idx];
+      const front = findCabinetInteractionTile(state.grid, { x: m.pos.x, y: m.pos.y }, m);
+      if (front) {
+        patron.x = front.x;
+        patron.y = front.y;
+      }
+      patron.path = [];
+      patron.state = 'PLAYING';
+      state.machines[idx] = assignPatron(m, patron.id);
+    }
+  }
+  return patron.id;
 }

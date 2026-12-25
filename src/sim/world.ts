@@ -18,6 +18,18 @@ import { createMachine, tickMachine, togglePower } from './machine';
 import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
 import { runBenchAutoRestock, tickPartOrders } from './parts';
+import {
+  runGamingPriorityCheck,
+  runPayForSkillsCheck,
+  triggerSurpriseGamingAudit,
+} from './policies';
+import {
+  GAMING_MOOD_TUNING,
+  countWaitingForGaming,
+  getGamingMood,
+  getGamingMoodTier,
+  getPolicyBandwidthSnapshot,
+} from './policyConfig';
 import { getEffectiveTaskPriorities } from './priorities';
 import { spawnPatronToIdleMachine, tickPatrons } from './patron';
 import { TECH_TUNING, createTech, grantTipBoost, tickTech } from './tech';
@@ -157,23 +169,62 @@ export {
   DEBUG_CONFIG,
   debugAdjustCash,
   debugDeliverPartOrders,
+  debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
   debugSetGamingInspector,
+  debugSetGamingMood,
   debugSetPartsStock,
   debugSetPatronHappiness,
   debugSetReputation,
   debugSimulateVariance,
+  debugSpawnHappyAnonymousGuest,
   debugSpawnPatronByTier,
   debugStaffAction,
   debugToggleCoinTest,
+  debugToggleLeadSuspend,
   debugTriggerFault,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
   debugTriggerStumped,
+  debugTriggerSurpriseAudit,
   getDebugSnapshot,
 } from './debug';
+export {
+  AUDIT_TUNING,
+  DEFAULT_FLOOR_POLICIES,
+  GAMING_MOOD_TUNING,
+  POLICY_KEYS,
+  POLICY_TUNING,
+  clampGamingMood,
+  countWaitingForGaming,
+  getConfiguredPolicies,
+  getEffectiveAutoCompMode,
+  getEffectiveAutoRestockMode,
+  getGamingFineMultiplier,
+  getGamingMood,
+  getGamingMoodTier,
+  getPolicyBandwidthSnapshot,
+  getPolicyCapacity,
+  getSinglePolicyCost,
+  isPolicyEffective,
+} from './policyConfig';
+export type { PolicyBandwidthSnapshot } from './policyConfig';
+export {
+  adjustGamingMood,
+  applyGamingFine,
+  claimNextConvertPlayerJob,
+  completeConvertPlayerJob,
+  completeInternalAudit,
+  recordGamingSealCleared,
+  runGamingAuditChecks,
+  runGamingPriorityCheck,
+  runInternalAudit,
+  runPayForSkillsCheck,
+  setFloorPolicy,
+  triggerSurpriseGamingAudit,
+} from './policies';
 export type {
   DebugGamingMode,
   DebugPartsMode,
@@ -262,6 +313,25 @@ export function tickWorld(
   tickPartOrders(state, dtSec);
   // Bench Tech automatic Standard replenishment when below par levels
   runBenchAutoRestock(state);
+  // Policy automation: Pay for Skills auto-promotion and Gaming escort priority
+  runPayForSkillsCheck(state);
+  runGamingPriorityCheck(state);
+  // Periodic unannounced Gaming audit roll when inspector is IDLE
+  const auditInterval = GAMING_MOOD_TUNING.surpriseAuditCheckIntervalSec;
+  if (
+    state.inspector.status === 'IDLE' &&
+    state.machines.length > 0 &&
+    Math.floor(state.elapsedSec / auditInterval) > Math.floor(prevElapsed / auditInterval)
+  ) {
+    const mood = getGamingMood(state);
+    const chance =
+      mood < GAMING_MOOD_TUNING.neutralThreshold
+        ? GAMING_MOOD_TUNING.surpriseAuditAnnoyedChance
+        : GAMING_MOOD_TUNING.surpriseAuditBaseChance;
+    if (rng() < chance) {
+      triggerSurpriseGamingAudit(state);
+    }
+  }
 
   // Advance machines, collect revenue, queue fault tickets, apply abandonment penalties
   for (let i = 0; i < state.machines.length; i += 1) {
@@ -306,6 +376,7 @@ export function tickWorld(
     if (result.winPopupAmount && result.winPopupAmount > 0) {
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.winHappinessGain);
+        seatedPatron.lastPositiveEventSec = state.elapsedSec;
         appendPatronLog(
           state,
           seatedPatron,
@@ -322,6 +393,7 @@ export function tickWorld(
       result.machine.needsPayout = lowCash;
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.jackpotHappinessGain);
+        seatedPatron.lastPositiveEventSec = state.elapsedSec;
         appendPatronLog(
           state,
           seatedPatron,
@@ -744,5 +816,12 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
           ? state.inspector.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec
           : 0,
     inspectorVisitType: state.inspector.visitType,
+    gamingMood: getGamingMood(state),
+    gamingMoodTier: getGamingMoodTier(getGamingMood(state)),
+    waitingForGaming: countWaitingForGaming(state),
+    policyUsed: getPolicyBandwidthSnapshot(state).activeCost,
+    policyCapacity: getPolicyBandwidthSnapshot(state).capacity,
+    policyOverBandwidth: getPolicyBandwidthSnapshot(state).overBandwidth,
+    internalAuditActive: state.techs.some((t) => t.floorJob?.kind === 'internal_audit'),
   };
 }

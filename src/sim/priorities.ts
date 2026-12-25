@@ -5,6 +5,7 @@ export const TASK_CATEGORIES: readonly TaskCategory[] = [
   'MALFUNCTIONS',
   'INSTALLS',
   'CUSTOMER_SERVICE',
+  'convert_player',
   'BENCH_REPAIR',
   'ORDERS',
 ];
@@ -23,6 +24,7 @@ export const TASK_CATEGORY_LABELS: Readonly<Record<TaskCategory, string>> = {
   MALFUNCTIONS: 'Malfunctions',
   INSTALLS: 'Installs',
   CUSTOMER_SERVICE: 'Customer Service',
+  convert_player: 'Convert Player',
   BENCH_REPAIR: 'Bench Repair',
   ORDERS: 'Auto-Orders',
 };
@@ -31,15 +33,16 @@ export const TASK_CATEGORY_SHORT: Readonly<Record<TaskCategory, string>> = {
   MALFUNCTIONS: 'Malf',
   INSTALLS: 'Inst',
   CUSTOMER_SERVICE: 'Svc',
+  convert_player: 'Club',
   BENCH_REPAIR: 'Bench',
   ORDERS: 'Ord',
 };
 
 export const DEFAULT_TASK_PRIORITIES: Readonly<Record<StaffRole, Readonly<Record<TaskCategory, number>>>> = {
-  attendant: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 1, BENCH_REPAIR: 0, ORDERS: 0 },
-  green_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, BENCH_REPAIR: 0, ORDERS: 0 },
-  lead_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, BENCH_REPAIR: 0, ORDERS: 0 },
-  bench_tech: { MALFUNCTIONS: 3, INSTALLS: 0, CUSTOMER_SERVICE: 0, BENCH_REPAIR: 1, ORDERS: 2 },
+  attendant: { MALFUNCTIONS: 0, INSTALLS: 0, CUSTOMER_SERVICE: 1, convert_player: 2, BENCH_REPAIR: 0, ORDERS: 0 },
+  green_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
+  lead_tech: { MALFUNCTIONS: 1, INSTALLS: 2, CUSTOMER_SERVICE: 3, convert_player: 0, BENCH_REPAIR: 0, ORDERS: 0 },
+  bench_tech: { MALFUNCTIONS: 3, INSTALLS: 0, CUSTOMER_SERVICE: 0, convert_player: 0, BENCH_REPAIR: 1, ORDERS: 2 },
 };
 
 export const DEFAULT_PART_PAR_LEVELS: Readonly<Record<PartType, number>> = {
@@ -65,7 +68,7 @@ export function clampPriorityLevel(level: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 export function getRelevantTaskCategories(role: StaffRole): readonly TaskCategory[] {
-  if (role === 'attendant') return ['CUSTOMER_SERVICE'];
+  if (role === 'attendant') return ['CUSTOMER_SERVICE', 'convert_player'];
   if (role === 'bench_tech') return ['BENCH_REPAIR', 'ORDERS', 'MALFUNCTIONS', 'INSTALLS'];
   return ['MALFUNCTIONS', 'INSTALLS', 'CUSTOMER_SERVICE'];
 }
@@ -85,6 +88,7 @@ export function normalizeTaskPriorities(
     MALFUNCTIONS: 0,
     INSTALLS: 0,
     CUSTOMER_SERVICE: 0,
+    convert_player: 0,
     BENCH_REPAIR: 0,
     ORDERS: 0,
   };
@@ -145,6 +149,7 @@ function writeActiveOrder(tech: SlotTech, activeOrder: readonly TaskCategory[]):
     MALFUNCTIONS: 0,
     INSTALLS: 0,
     CUSTOMER_SERVICE: 0,
+    convert_player: 0,
     BENCH_REPAIR: 0,
     ORDERS: 0,
   };
@@ -268,5 +273,13 @@ export function setPartParLevel(
 
 export function setAutoRestockEnabled(state: SimState, enabled: boolean): boolean {
   state.autoRestockEnabled = enabled;
+  if (state.policies) {
+    state.policies = {
+      ...state.policies,
+      autoRestockMode: enabled
+        ? (state.policies.autoRestockMode === 'off' ? 'standard' : state.policies.autoRestockMode)
+        : 'off',
+    };
+  }
   return enabled;
 }

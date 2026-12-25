@@ -5,6 +5,8 @@ import { emitFloorEvent } from './floorActions';
 import { autoClearOosForInspector } from './overrides';
 import { findNearestWalkableAdjacent } from './pathfinding';
 import { findEntranceTile } from './patron';
+import { adjustGamingMood, applyGamingFine, runGamingAuditChecks } from './policies';
+import { GAMING_MOOD_TUNING, getGamingMood } from './policyConfig';
 
 export const COMPLIANCE_TUNING = {
   standardFee: 0,
@@ -83,6 +85,14 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     if (state.cash < fee) return false;
     state.cash -= fee;
     attributeBoardFee(state, fee);
+    if (
+      state.lastGamingVisitSec !== undefined &&
+      state.elapsedSec - state.lastGamingVisitSec < GAMING_MOOD_TUNING.rapidCallCooldownSec
+    ) {
+      adjustGamingMood(state, -GAMING_MOOD_TUNING.spamPenalty, 'Rapid repeat Gaming call');
+      emitFloorEvent(state, entrance.x, entrance.y, 'GAMING ANNOYED', 'warn');
+    }
+    state.lastGamingVisitSec = state.elapsedSec;
     inspector.status = 'SCHEDULED';
     inspector.visitType = type;
     inspector.etaSec =
@@ -90,6 +100,11 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     inspector.totalEtaSec = inspector.etaSec;
     inspector.onSiteRemainingSec = 0;
     inspector.onSiteTotalSec = 0;
+    inspector.isSurpriseAudit = false;
+    inspector.auditChecked = false;
+    inspector.graceViolationIssued = false;
+    inspector.sealedClearedThisVisit = 0;
+    inspector.violationsThisVisit = 0;
     appendFloorLog(state, {
       category: 'gaming',
       tone: 'warn',
@@ -100,7 +115,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
       state,
       entrance.x,
       entrance.y,
-      type === 'EMERGENCY' ? 'EMERGENCY BOARD' : 'BOARD SCHEDULED',
+      type === 'EMERGENCY' ? 'EMERGENCY GAMING' : 'GAMING SCHEDULED',
       'warn',
     );
     return true;
@@ -115,7 +130,7 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
       inspector.visitType = 'EMERGENCY';
       inspector.etaSec = Math.min(inspector.etaSec, COMPLIANCE_TUNING.emergencyEtaSec);
       inspector.totalEtaSec = COMPLIANCE_TUNING.emergencyEtaSec;
-      emitFloorEvent(state, entrance.x, entrance.y, 'BOARD UPGRADED', 'warn');
+      emitFloorEvent(state, entrance.x, entrance.y, 'GAMING UPGRADED', 'warn');
       return true;
     }
     return false;
@@ -142,14 +157,44 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
   return true;
 }
 
+function isAnyTechEscortingGaming(state: SimState): boolean {
+  if (isSealedActiveMachine(state)) return true;
+  return state.techs.some((t) => {
+    if (t.suspended || t.assignedTicketId === null) return false;
+    const ticket = state.tickets.find((tk) => tk.id === t.assignedTicketId && tk.status !== 'RESOLVED');
+    if (!ticket) return false;
+    return Boolean(FAULTS_BY_ID[ticket.faultId].requiresGamingBoard);
+  });
+}
+
+function hasMachineAwaitingGaming(state: SimState): boolean {
+  return state.machines.some(
+    (m) =>
+      m.state === 'AWAITING_INSPECTOR' ||
+      (m.state === 'OUT_OF_SERVICE' && m.oosReason === 'AWAITING_BOARD'),
+  );
+}
+
 export function tickInspector(state: SimState, dtSec: number): void {
   const inspector = state.inspector;
-  if (dtSec <= 0 || inspector.status === 'IDLE') return;
+  if (dtSec <= 0) return;
+
+  if (inspector.status === 'IDLE') {
+    const mood = getGamingMood(state);
+    if (mood < GAMING_MOOD_TUNING.calmTargetMood) {
+      state.gamingMood = Math.min(
+        GAMING_MOOD_TUNING.calmTargetMood,
+        mood + GAMING_MOOD_TUNING.calmDriftPerSec * dtSec,
+      );
+    }
+    return;
+  }
 
   if (inspector.status === 'SCHEDULED') {
     inspector.etaSec = Math.max(0, inspector.etaSec - dtSec);
     if (inspector.etaSec <= COMPLIANCE_TUNING.timerEpsilonSec) {
       const anchor = getInspectorAnchor(state);
+      const mood = getGamingMood(state);
       inspector.status = 'ON_SITE';
       inspector.etaSec = 0;
       inspector.totalEtaSec = 0;
@@ -157,7 +202,16 @@ export function tickInspector(state: SimState, dtSec: number): void {
       inspector.onSiteTotalSec = COMPLIANCE_TUNING.onSiteVisitSec;
       inspector.x = anchor.x;
       inspector.y = anchor.y;
-      emitFloorEvent(state, anchor.x, anchor.y, 'BOARD ON-SITE', 'warn');
+      inspector.isSurpriseAudit = false;
+      inspector.graceRemainingSec =
+        mood < GAMING_MOOD_TUNING.neutralThreshold
+          ? GAMING_MOOD_TUNING.graceTimerAnnoyedSec
+          : GAMING_MOOD_TUNING.graceTimerBaseSec;
+      inspector.graceViolationIssued = false;
+      inspector.sealedClearedThisVisit = 0;
+      inspector.violationsThisVisit = 0;
+      inspector.auditChecked = false;
+      emitFloorEvent(state, anchor.x, anchor.y, 'GAMING ON-SITE', 'warn');
       appendFloorLog(state, {
         category: 'gaming',
         tone: 'warn',
@@ -173,6 +227,24 @@ export function tickInspector(state: SimState, dtSec: number): void {
   inspector.x = anchor.x;
   inspector.y = anchor.y;
 
+  if (!inspector.auditChecked) {
+    inspector.auditChecked = true;
+    runGamingAuditChecks(state);
+  }
+
+  if (hasMachineAwaitingGaming(state) && !isAnyTechEscortingGaming(state) && !inspector.graceViolationIssued) {
+    const nextGrace = Math.max(
+      0,
+      (inspector.graceRemainingSec ?? GAMING_MOOD_TUNING.graceTimerBaseSec) - dtSec,
+    );
+    inspector.graceRemainingSec = nextGrace;
+    if (nextGrace <= COMPLIANCE_TUNING.timerEpsilonSec) {
+      inspector.graceViolationIssued = true;
+      adjustGamingMood(state, -GAMING_MOOD_TUNING.unescortedMoodDrop, 'Inspector unescorted past grace timer');
+      applyGamingFine(state, 'minor', 'Left Gaming inspector waiting past grace timer');
+    }
+  }
+
   inspector.onSiteRemainingSec = Math.max(0, inspector.onSiteRemainingSec - dtSec);
   if (inspector.onSiteRemainingSec <= COMPLIANCE_TUNING.timerEpsilonSec) {
     if (isSealedActiveMachine(state)) {
@@ -181,6 +253,20 @@ export function tickInspector(state: SimState, dtSec: number): void {
     }
     const departX = inspector.x;
     const departY = inspector.y;
+    const cleared = inspector.sealedClearedThisVisit ?? 0;
+    const violations = inspector.violationsThisVisit ?? 0;
+    const wasSurprise = Boolean(inspector.isSurpriseAudit);
+
+    state.lastGamingVisitSec = state.elapsedSec;
+    if (cleared >= 2) {
+      const bonus = (cleared - 1) * GAMING_MOOD_TUNING.batchBonusPerExtraCab;
+      adjustGamingMood(state, bonus, `Batched ${cleared} sealed jobs in one visit`);
+      emitFloorEvent(state, departX, departY, 'BATCH BONUS!', 'repair');
+    }
+    if (violations === 0 && (cleared >= 1 || wasSurprise)) {
+      adjustGamingMood(state, GAMING_MOOD_TUNING.cleanVisitBonus, 'Clean Gaming visit');
+    }
+
     inspector.status = 'IDLE';
     inspector.etaSec = 0;
     inspector.totalEtaSec = 0;
@@ -189,12 +275,18 @@ export function tickInspector(state: SimState, dtSec: number): void {
     inspector.visitType = null;
     inspector.x = undefined;
     inspector.y = undefined;
+    inspector.isSurpriseAudit = undefined;
+    inspector.graceRemainingSec = undefined;
+    inspector.graceViolationIssued = undefined;
+    inspector.sealedClearedThisVisit = undefined;
+    inspector.violationsThisVisit = undefined;
+    inspector.auditChecked = undefined;
     appendFloorLog(state, {
       category: 'gaming',
       tone: 'info',
       action: 'GAMING',
       detail: 'Inspector departed floor',
     });
-    emitFloorEvent(state, departX, departY, 'BOARD DEPARTED', 'warn');
+    emitFloorEvent(state, departX, departY, 'GAMING DEPARTED', 'warn');
   }
 }
