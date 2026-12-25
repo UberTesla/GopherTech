@@ -7,6 +7,7 @@ import {
   getBreakRoomRecoveryMultiplier,
   getHandPayDurationMultiplier,
   getMainCagePayoutBuffer,
+  getRelevantFaultsForRole,
   getRoomsSnapshot,
   hasRoom,
   hireTech,
@@ -209,5 +210,19 @@ describe('Task 35: Casino Rooms & Support Staff', () => {
 
     // Ensure tickWorld runs cleanly with support roles present
     tickWorld(state, 0.2, () => 0.5);
+  });
+
+  it('scopes relevant fault mastery tasks cleanly by staff role', () => {
+    expect(getRelevantFaultsForRole('attendant').map((f) => f.id)).toEqual([
+      'TITO_PAPER_OUT',
+      'TITO_JAM',
+      'BILL_VAL_JAM',
+    ]);
+    expect(getRelevantFaultsForRole('green_tech')).toHaveLength(10);
+    expect(getRelevantFaultsForRole('lead_tech')).toHaveLength(10);
+    expect(getRelevantFaultsForRole('bench_tech')).toHaveLength(10);
+    expect(getRelevantFaultsForRole('cage_cashier')).toEqual([]);
+    expect(getRelevantFaultsForRole('cocktail_server')).toEqual([]);
+    expect(getRelevantFaultsForRole('club_host')).toEqual([]);
   });
 });

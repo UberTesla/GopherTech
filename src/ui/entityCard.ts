@@ -1,7 +1,7 @@
 import './entityCard.css';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
-import { FAULT_CATALOG } from '../sim/faults';
+import { FAULT_CATALOG, getRelevantFaultsForRole } from '../sim/faults';
 import { COMP_CONFIG, COMP_KINDS } from '../sim/guests';
 import type { CompKind, FaultId, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
 import { createActivityLogView } from './activityLogView';
@@ -401,11 +401,13 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         ? `OFF-SHIFT (${entity.assignedShift.toUpperCase()})`
         : entity.floorJobKind === 'internal_audit'
           ? 'Running Internal Audit'
-          : entity.floorJobKind === 'convert_player'
+          : entity.floorJobKind === 'convert_player' || entity.floorJobKind === 'host_pitch'
             ? 'Pitching Players Club'
-            : entity.tipBoostTimer > 0
-              ? 'TIP BOOST!'
-              : entity.state.replaceAll('_', ' ');
+            : entity.floorJobKind === 'serve_drink'
+              ? 'Serving Drink'
+              : entity.tipBoostTimer > 0
+                ? 'TIP BOOST!'
+                : entity.state.replaceAll('_', ' ');
       const machinePart = entity.currentMachineId ? ` · ${entity.currentMachineId.toUpperCase()}` : '';
       const partCarry = entity.carriedPart ? ` · Carrying ${entity.carriedPart.replaceAll('_', ' ')}` : '';
       techTaskEl.textContent = `${taskBase}${machinePart}${partCarry}`;
@@ -417,9 +419,16 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
 
       techPrioList.update(entity.role, entity.taskPriorities, entity.maxPrioritySlots);
 
+      const relevantFaults = getRelevantFaultsForRole(entity.role);
+      const relevantSet = new Set(relevantFaults.map((f) => f.id));
+      techMasteryDetails.hidden = relevantFaults.length === 0;
+
       let masteredCount = 0;
       for (const f of FAULT_CATALOG) {
         const pill = techMasteryPills.get(f.id)!;
+        const isRelevant = relevantSet.has(f.id);
+        pill.hidden = !isRelevant;
+        if (!isRelevant) continue;
         const val = entity.role === 'lead_tech' || entity.role === 'bench_tech'
           ? 100
           : Math.round(entity.knownFaults[f.id] ?? 0);
@@ -441,7 +450,9 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
           ? 'Mastery (All)'
           : entity.role === 'bench_tech'
             ? 'Bench Mastery (All)'
-            : `Mastery (${masteredCount}/${FAULT_CATALOG.length})`;
+            : entity.role === 'attendant'
+              ? `Service Mastery (${masteredCount}/${relevantFaults.length})`
+              : `Mastery (${masteredCount}/${relevantFaults.length})`;
 
       techOverrideEl.hidden = !entity.override;
       if (entity.override) {

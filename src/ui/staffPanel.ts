@@ -1,5 +1,6 @@
 import './staffPanel.css';
-import { FAULT_CATALOG } from '../sim/faults';
+import { FAULT_CATALOG, getRelevantFaultsForRole } from '../sim/faults';
+import { getRelevantTaskCategories } from '../sim/priorities';
 import { STAFF_SHIFT_OPTIONS } from '../sim/shiftConfig';
 import { TECH_TUNING } from '../sim/tech';
 import type { FaultId, StaffRole, StaffShiftAssignment, TaskCategory, TechState } from '../sim/types';
@@ -93,7 +94,9 @@ interface StaffRowRefs {
   staminaBar: HTMLProgressElement;
   staminaVal: HTMLSpanElement;
   wageEl: HTMLSpanElement;
+  details: HTMLDetailsElement;
   summaryEl: HTMLElement;
+  masteryGrid: HTMLDivElement;
   pills: Map<FaultId, HTMLSpanElement>;
   prioList: PriorityListController;
   promoRow: HTMLDivElement;
@@ -219,14 +222,14 @@ export function createStaffPanel(
       onMove: (cat, dir) => callbacks.onMoveTaskPriority?.(member.id, cat, dir),
       onToggle: (cat) => callbacks.onToggleTaskPriority?.(member.id, cat),
     });
-    const grid = createEl('div', 'hud-staff-mastery-grid');
+    const masteryGrid = createEl('div', 'hud-staff-mastery-grid');
     const pills = new Map<FaultId, HTMLSpanElement>();
     for (const f of FAULT_CATALOG) {
       const pill = createEl('span', 'hud-mastery-pill', SHORT_FAULT_NAMES[f.id]);
       pills.set(f.id, pill);
-      grid.append(pill);
+      masteryGrid.append(pill);
     }
-    details.append(summaryEl, prioList.element, grid);
+    details.append(summaryEl, prioList.element, masteryGrid);
 
     const overrideRow = createEl('div', 'hud-staff-override-row');
     overrideRow.hidden = true;
@@ -283,7 +286,7 @@ export function createStaffPanel(
     shiftWrap.append(shiftSelect);
 
     const ref: StaffRowRefs = {
-      row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, summaryEl, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
+      row, focusBtn, nameEl, roleEl, loyalEl, warnBadgeEl, stateEl, tipRing, overrideRow, overrideBadge, autoBtn, staminaBar, staminaVal, wageEl, details, summaryEl, masteryGrid, pills, prioList, promoRow, promoteBtn, promoteBenchBtn, hrRow, hrBadge, pairBtn, clearDiscBtn, suspendBtn, restBtn, fireBtn, shiftSelect,
       fireArmed: false, fireTimer: undefined, currentState: member.state,
       isSuspended: false, isPaired: false, canPair: false, firstMentorId: null, canFire: true,
       disputeRiskPct: 0, settlementCash: 0,
@@ -449,10 +452,22 @@ export function createStaffPanel(
       ref.staminaBar.dataset.tone = pct < 25 ? 'low' : pct < 55 ? 'warn' : 'ok';
       ref.staminaVal.textContent = `${pct}%`;
 
+      const relevantFaults = getRelevantFaultsForRole(member.role);
+      const relevantTasks = getRelevantTaskCategories(member.role);
+      const relevantSet = new Set(relevantFaults.map((f) => f.id));
+      ref.details.hidden = relevantFaults.length === 0 && relevantTasks.length === 0;
+      ref.masteryGrid.hidden = relevantFaults.length === 0;
+
       let masteredCount = 0;
       for (const f of FAULT_CATALOG) {
         const pill = ref.pills.get(f.id)!;
-        const val = member.role === 'lead_tech' ? 100 : Math.round(member.knownFaults[f.id] ?? 0);
+        const isRelevant = relevantSet.has(f.id);
+        pill.hidden = !isRelevant;
+        if (!isRelevant) continue;
+        const val =
+          member.role === 'lead_tech' || member.role === 'bench_tech'
+            ? 100
+            : Math.round(member.knownFaults[f.id] ?? 0);
         if (val >= 100) {
           masteredCount += 1;
           pill.dataset.level = 'mastered';
@@ -472,8 +487,10 @@ export function createStaffPanel(
       ref.summaryEl.textContent = member.role === 'lead_tech'
         ? 'Mastery (All) · Tasks'
         : member.role === 'bench_tech'
-          ? 'Bench · Tasks'
-          : `Mastery (${masteredCount}/${FAULT_CATALOG.length}) · Tasks`;
+          ? 'Bench Mastery (All) · Tasks'
+          : member.role === 'attendant'
+            ? `Service Mastery (${masteredCount}/${relevantFaults.length}) · Tasks`
+            : `Mastery (${masteredCount}/${relevantFaults.length}) · Tasks`;
 
       ref.overrideRow.hidden = !member.override;
       if (member.override) {

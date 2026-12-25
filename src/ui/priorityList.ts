@@ -100,6 +100,8 @@ export function createPriorityList(callbacks: PriorityListCallbacks): PriorityLi
   ): void {
     const normalized = getEffectiveTaskPriorities({ role, taskPriorities: { ...taskPriorities } });
     const ordered = getOrderedTaskCategories({ role, taskPriorities: normalized });
+    wrap.hidden = ordered.length === 0;
+    if (ordered.length === 0) return;
     const orderedSet = new Set(ordered);
     const activeCount = ordered.filter((cat) => normalized[cat] > 0).length;
     const cap = Math.max(1, Math.floor(maxSlots));

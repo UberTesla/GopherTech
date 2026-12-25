@@ -80,7 +80,7 @@ export type { FineLogInput, FloorLogInput } from './activityLog';
 export { AUDIT_LOG_TUNING, appendAuditReport } from './auditLog';
 export type { AppendAuditReportInput } from './auditLog';
 export { COMPLIANCE_TUNING, canDismissInspectorEarly, dismissInspectorEarly, scheduleInspector } from './compliance';
-export { isFaultMastered } from './faults';
+export { getRelevantFaultsForRole, isFaultMastered } from './faults';
 import {
   getPromotionEligibility,
   getStaffFullName,

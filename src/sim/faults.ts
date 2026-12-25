@@ -1,4 +1,4 @@
-import type { FaultDef, FaultId, SlotTech } from './types';
+import type { FaultDef, FaultId, SlotTech, StaffRole } from './types';
 
 export const FAULT_TIMING_CONFIG = {
   statDivisor: 200,
@@ -83,4 +83,14 @@ export function isFaultMastered(
 ): boolean {
   if (tech.role === 'lead_tech' || tech.role === 'bench_tech') return true;
   return (tech.knownFaults[faultId] ?? 0) >= FAULT_TIMING_CONFIG.masteryThreshold;
+}
+
+const ATTENDANT_FAULTS: readonly FaultDef[] = FAULT_CATALOG.filter(
+  (f) => f.initialRole === 'attendant',
+);
+
+export function getRelevantFaultsForRole(role: StaffRole): readonly FaultDef[] {
+  if (role === 'attendant') return ATTENDANT_FAULTS;
+  if (role === 'cage_cashier' || role === 'cocktail_server' || role === 'club_host') return [];
+  return FAULT_CATALOG;
 }
