@@ -73,10 +73,19 @@ export function spawnPatronToIdleMachine(
   );
   if (openMachines.length === 0) return null;
 
-  const tier: PatronTier = forcedTier ?? 'bronze';
+  const activeEventId = state.activeEvent && state.activeEvent.remainingSec > 0 ? state.activeEvent.id : null;
+  let tier: PatronTier = forcedTier ?? 'bronze';
+  if (forcedTier === undefined && activeEventId === 'VIP_SURGE') {
+    const r = Math.max(0, Math.min(0.9999, rng()));
+    tier = r < 0.25 ? 'platinum' : r < 0.85 ? 'gold' : 'silver';
+  } else if (forcedTier === undefined && activeEventId === 'HEAT_WAVE') {
+    const r = Math.max(0, Math.min(0.9999, rng()));
+    tier = r < 0.55 ? 'bronze' : r < 0.9 ? 'silver' : 'gold';
+  }
   const tierDef = PATRON_TIER_CONFIG[tier];
   const shiftMod = getShiftModifier(getEffectiveShiftState(state).current);
-  const pool = forcedTier !== undefined
+  const preferByTier = forcedTier !== undefined || activeEventId === 'VIP_SURGE';
+  const pool = preferByTier
     ? (() => {
         const preferred = openMachines.filter((m) =>
           tierDef.preferredModels.includes(m.modelId ?? 'video'),

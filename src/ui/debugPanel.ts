@@ -3,7 +3,7 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import type { FaultId, FloorEventId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -37,6 +37,10 @@ export interface DebugPanelCallbacks {
   onSetPrioritySlotCap?: (mode: PrioritySlotCapMode) => void;
   onLogSampleDiscipline?: (kind: 'verbal' | 'written' | 'internal_audit') => void;
   onIssueGamingFine?: (tier: GamingFineTier, machineId?: string) => void;
+  onTriggerFloorEvent?: (id: FloorEventId) => void;
+  onClearFloorEvent?: () => void;
+  onSeedMetricsHistory?: () => void;
+  onClearMetricsHistory?: () => void;
 }
 
 export interface DebugPanelController {
@@ -288,6 +292,20 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Log Audit Coach', () => callbacks.onLogSampleDiscipline?.('internal_audit'), 'accent'),
   );
 
+  // 11. Task 34: Events & Charts
+  const task34Section = makeSection('Task 34: Events & Charts');
+  task34Section.body.classList.add('hud-debug-grid-3');
+  task34Section.body.append(
+    makeDebugBtn('⚡ Flicker', () => callbacks.onTriggerFloorEvent?.('POWER_FLICKER'), 'danger'),
+    makeDebugBtn('☀ Heat Wave', () => callbacks.onTriggerFloorEvent?.('HEAT_WAVE'), 'warn'),
+    makeDebugBtn('📦 Parts Surge', () => callbacks.onTriggerFloorEvent?.('PARTS_SURGE'), 'warn'),
+    makeDebugBtn('💎 VIP Surge', () => callbacks.onTriggerFloorEvent?.('VIP_SURGE'), 'ok'),
+    makeDebugBtn('🛡 Audit Wave', () => callbacks.onTriggerFloorEvent?.('AUDIT_WAVE'), 'danger'),
+    makeDebugBtn('Clear Event', () => callbacks.onClearFloorEvent?.()),
+    makeDebugBtn('Seed 40 Stats', () => callbacks.onSeedMetricsHistory?.(), 'accent'),
+    makeDebugBtn('Clear Stats', () => callbacks.onClearMetricsHistory?.()),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -295,6 +313,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task31Section.root,
     task32Section.root,
     task33Section.root,
+    task34Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

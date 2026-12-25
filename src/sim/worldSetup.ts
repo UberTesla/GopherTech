@@ -1,4 +1,4 @@
-import type { GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { ActiveFloorEvent, GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
 import { createDefaultPartsInventory } from './parts';
@@ -35,6 +35,8 @@ export interface WorldStatsSnapshot {
   readonly pendingCoinTests: number;
   readonly suppressGamingAlert: boolean;
   readonly maxPrioritySlots: number;
+  readonly activeEvent: ActiveFloorEvent | null;
+  readonly partPriceMultiplier: number;
 }
 
 export const WORLD_TUNING = {

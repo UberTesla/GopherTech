@@ -1,7 +1,9 @@
 import type { CabinetModelId, CompKind, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
+import { getEffectiveDrinkCompBonus } from './floorEventConfig';
 import { runCoinTest } from './hrCompliance';
+import { recordOpsMetric } from './metrics';
 import { assignTechToMachine, releaseTechAssignments } from './overrides';
 import { tryStartBenchRefurb } from './parts';
 import { findNearestWalkableAdjacent, findPath, isInBounds, isWalkableTile, manhattanDistance } from './pathfinding';
@@ -275,12 +277,14 @@ export function offerPlayersClub(
 
   const happiness = getPatronHappiness(patron);
   const chance = getPlayersClubJoinChance(happiness);
+  recordOpsMetric(state, 'clubPitches', 1);
   if (rng() < chance) {
     const name = generateGuestName(state.patrons, rng);
     patron.isTracked = true;
     patron.playerName = name;
     patron.happiness = clampHappiness(happiness + GUEST_TUNING.clubAcceptHappinessGain);
     recordShiftMetric(state, 'clubSignUps', 1);
+    recordOpsMetric(state, 'clubSignups', 1);
     appendPatronLog(state, patron, 'CLUB JOIN', `Enrolled in Players Club as ${name}`, 'ok');
     emitGuestEvent(state, patron.x, patron.y, 'CLUB JOINED!', 'repair');
     return { joined: true, playerName: name };
@@ -305,6 +309,7 @@ export function enrollGuestOnHandPay(
   patron.isTracked = true;
   patron.playerName = name;
   recordShiftMetric(state, 'clubSignUps', 1);
+  recordOpsMetric(state, 'clubSignups', 1);
   return name;
 }
 
@@ -332,8 +337,12 @@ export function issueComp(state: SimState, patronId: string, kind: CompKind): bo
   if (!check.ok) return false;
 
   const def = COMP_CONFIG[kind];
+  const bonusHappiness = kind === 'drink' ? getEffectiveDrinkCompBonus(state) : 0;
+  const totalGain = def.happinessGain + bonusHappiness;
   state.cash -= def.cost;
-  patron.happiness = clampHappiness(getPatronHappiness(patron) + def.happinessGain);
+  recordOpsMetric(state, 'compsIssued', 1);
+  recordOpsMetric(state, 'compCostTotal', def.cost);
+  patron.happiness = clampHappiness(getPatronHappiness(patron) + totalGain);
   patron.sessionRemainingSec += def.extendSec;
   patron.lastPositiveEventSec = state.elapsedSec;
   if (def.repGain > 0) {
@@ -343,7 +352,7 @@ export function issueComp(state: SimState, patronId: string, kind: CompKind): bo
     state,
     patron,
     'COMP',
-    `Received ${def.label} comp (-$${def.cost}, +${def.happinessGain} mood)`,
+    `Received ${def.label} comp (-$${def.cost}, +${totalGain} mood)`,
     'ok',
   );
   emitGuestEvent(state, patron.x, patron.y, `COMP: ${def.label.toUpperCase()}`, 'repair');

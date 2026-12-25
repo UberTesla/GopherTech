@@ -232,6 +232,41 @@ body {
   color: #ddd6fe;
 }
 
+.hud-event-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.55);
+  color: #fef3c7;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-event-chip[data-event='POWER_FLICKER'],
+.hud-event-chip[data-event='AUDIT_WAVE'] {
+  border-color: var(--hud-danger);
+  background: rgba(127, 29, 29, 0.6);
+  color: #fee2e2;
+}
+
+.hud-event-chip[data-event='VIP_SURGE'] {
+  border-color: #fbbf24;
+  background: rgba(113, 63, 18, 0.65);
+  color: #fef08a;
+}
+
+.hud-event-chip[data-event='PARTS_SURGE'] {
+  border-color: #f97316;
+  background: rgba(124, 45, 18, 0.6);
+  color: #ffedd5;
+}
+
 .hud-version-pill {
   display: inline-flex;
   align-items: center;

@@ -1,7 +1,9 @@
 import './analyticsPanel.css';
+import type { OpsKpiSummary } from '../sim/metrics';
 import { SHIFT_LABELS } from '../sim/shiftConfig';
-import type { ShiftRecapEntry } from '../sim/types';
+import type { MetricsSnapshot, ShiftRecapEntry } from '../sim/types';
 import type { MachineAnalyticsRow, MachineAnalyticsSnapshot } from '../sim/world';
+import { createOpsChartsView } from './opsChartsView';
 
 export type AnalyticsSortMode = 'uptime' | 'profit_desc' | 'profit_asc' | 'repeat';
 
@@ -14,6 +16,8 @@ export interface AnalyticsPanelController {
   update: (
     analytics: MachineAnalyticsSnapshot,
     shiftRecaps?: readonly ShiftRecapEntry[],
+    metricsHistory?: readonly MetricsSnapshot[],
+    opsKpis?: OpsKpiSummary,
   ) => { flaggedCount: number; donorCount: number };
 }
 
@@ -87,6 +91,26 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   root.setAttribute('aria-label', 'Floor analytics leaderboard');
   root.addEventListener('pointerdown', (e) => e.stopPropagation());
 
+  // Sub-tab switcher: Cabinets vs Charts & KPIs
+  const subTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const cabinetsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Cabinets');
+  const chartsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Charts & KPIs');
+  cabinetsTabBtn.type = chartsTabBtn.type = 'button';
+
+  const cabinetsPane = createEl('div', 'hud-analytics-panel');
+  const chartsView = createOpsChartsView();
+
+  const selectSubTab = (tab: 'cabinets' | 'charts'): void => {
+    cabinetsTabBtn.setAttribute('aria-pressed', String(tab === 'cabinets'));
+    chartsTabBtn.setAttribute('aria-pressed', String(tab === 'charts'));
+    cabinetsPane.hidden = tab !== 'cabinets';
+    chartsView.element.hidden = tab !== 'charts';
+  };
+  cabinetsTabBtn.addEventListener('click', () => selectSubTab('cabinets'));
+  chartsTabBtn.addEventListener('click', () => selectSubTab('charts'));
+  subTabs.append(cabinetsTabBtn, chartsTabBtn);
+  selectSubTab('cabinets');
+
   // Top summary strip
   const summaryStrip = createEl('div', 'hud-analytics-summary');
   const mkSummaryCell = (label: string): { box: HTMLDivElement; val: HTMLSpanElement } => {
@@ -148,7 +172,8 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   recapList.setAttribute('role', 'list');
   recapDetails.append(recapSummary, recapList);
 
-  root.append(summaryStrip, sortBar, list, recapDetails);
+  cabinetsPane.append(summaryStrip, sortBar, list, recapDetails);
+  root.append(subTabs, cabinetsPane, chartsView.element);
 
   function createRowRefs(machineId: string): AnalyticsRowRefs {
     const li = document.createElement('li');
@@ -268,6 +293,8 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
   function update(
     analytics: MachineAnalyticsSnapshot,
     shiftRecaps: readonly ShiftRecapEntry[] = [],
+    metricsHistory: readonly MetricsSnapshot[] = [],
+    opsKpis?: OpsKpiSummary,
   ): { flaggedCount: number; donorCount: number } {
     lastSnapshot = analytics;
     const { summary } = analytics;
@@ -285,6 +312,9 @@ export function createAnalyticsPanel(callbacks: AnalyticsPanelCallbacks): Analyt
     donorsCell.val.dataset.tone = summary.donorCount > 0 ? 'donor' : '';
 
     renderRows(analytics);
+    if (opsKpis) {
+      chartsView.update(metricsHistory, opsKpis);
+    }
 
     const recapSig = shiftRecaps
       .map((r) => `${r.day}:${r.shift}:${r.actualWin}:${r.theoWin}:${r.payrollPaid}:${r.faultsCleared}:${r.gamingFines}:${r.clubSignUps}`)

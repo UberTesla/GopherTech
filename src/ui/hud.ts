@@ -3,8 +3,10 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
+import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
+import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, DisciplineEntry, FloorPolicies, GridPos, InspectorVisitType, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, StaffRole, StaffShiftAssignment, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, getGamingFineMultiplier, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -122,6 +124,8 @@ export interface HudController {
     canDismissGaming?: { ok: boolean; reason?: string },
     shiftRecaps?: readonly ShiftRecapEntry[],
     disciplineLog?: readonly DisciplineEntry[],
+    metricsHistory?: readonly MetricsSnapshot[],
+    opsKpis?: OpsKpiSummary,
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -139,7 +143,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.33.13';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.34.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -208,6 +212,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   shiftChip.append(shiftRing.element, shiftChipText);
   shiftChip.dataset.tooltip = 'Day Shift';
 
+  const eventChip = createEl('span', 'hud-event-chip');
+  const eventRing = createTimerRing({ size: 16, showText: false, tone: 'warn', ariaLabel: 'Active floor event timer' });
+  const eventChipText = createEl('span', 'hud-event-chip-text', '');
+  eventChip.append(eventRing.element, eventChipText);
+  eventChip.hidden = true;
+
   const versionPill = createEl('span', 'hud-version-pill');
   versionPill.dataset.tooltip = `GopherTech v${APP_VERSION} (${APP_COMMIT})`;
   versionPill.setAttribute('aria-label', `Version ${APP_VERSION}, commit ${APP_COMMIT}`);
@@ -216,7 +226,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
   );
 
-  topBar.append(statsWrap, shiftChip, boardChip, gamingMoodChip, versionPill);
+  topBar.append(statsWrap, shiftChip, eventChip, boardChip, gamingMoodChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -678,6 +688,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     canDismissGaming?: { ok: boolean; reason?: string },
     shiftRecaps?: readonly ShiftRecapEntry[],
     disciplineLog?: readonly DisciplineEntry[],
+    metricsHistory?: readonly MetricsSnapshot[],
+    opsKpis?: OpsKpiSummary,
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -714,6 +726,22 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     );
     shiftChip.dataset.tooltip = `${shiftMod.label} · ${Math.ceil(shiftRemaining)}s remaining`;
 
+    if (snapshot.activeEvent) {
+      const ev = snapshot.activeEvent;
+      const def = FLOOR_EVENT_DEFS[ev.id];
+      const rem = Math.max(0, Math.ceil(ev.remainingSec));
+      const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+      const ss = String(rem % 60).padStart(2, '0');
+      eventChip.hidden = false;
+      eventChip.dataset.event = ev.id;
+      const ringTone = ev.id === 'POWER_FLICKER' || ev.id === 'AUDIT_WAVE' ? 'purple' : ev.id === 'VIP_SURGE' ? 'gold' : 'warn';
+      eventRing.update(ev.remainingSec, Math.max(1, ev.durationSec), ringTone);
+      eventChipText.textContent = `${def.icon} ${ev.name.toUpperCase()} • ${mm}:${ss}`;
+      eventChip.dataset.tooltip = ev.summary;
+    } else {
+      eventChip.hidden = true;
+    }
+
     const moodVal = Math.round(snapshot.gamingMood);
     const fineMult = getGamingFineMultiplier({ gamingMood: snapshot.gamingMood });
     const tierTitle =
@@ -729,13 +757,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     gamingMoodChip.dataset.tooltip = `Gaming Rep: ${moodVal} (${tierTitle} · ${fineMult}× fines) · ${snapshot.waitingForGaming} waiting to batch`;
 
     const tSummary = ticketQueue.update(tickets);
-    const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
+    const pSummary = partsInventory
+      ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock, snapshot.partPriceMultiplier)
+      : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff, snapshot.maxPrioritySlots) : { count: snapshot.techCount, tiredCount: 0 };
     const discEntries = disciplineLog ?? [];
     disciplineLogView.update(discEntries, staff ?? []);
     staffRosterTabBtn.textContent = `Roster (${sSummary.count})`;
     staffDiscTabBtn.textContent = `Discipline (${discEntries.length})`;
-    const aSummary = analytics ? analyticsPanel.update(analytics, shiftRecaps) : { flaggedCount: 0, donorCount: 0 };
+    const aSummary = analytics
+      ? analyticsPanel.update(analytics, shiftRecaps, metricsHistory ?? [], opsKpis)
+      : { flaggedCount: 0, donorCount: 0 };
     floorLogView.update(activityLog ?? []);
     if (policies) {
       policiesPanel.update(

@@ -1,6 +1,8 @@
 import type { ShiftName, ShiftRecapEntry, SimState, SlotTech, StaffShiftAssignment } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
 import { emitFloorEvent } from './floorActions';
+import { rollShiftFloorEvent } from './floorEvents';
+import { sampleMetricsSnapshot } from './metrics';
 import { findEntranceTile } from './patron';
 import { runInternalAudit } from './policies';
 import { getPolicyBandwidthSnapshot, isPolicyEffective } from './policyConfig';
@@ -46,9 +48,14 @@ export function setStaffShift(
   return true;
 }
 
-export function transitionToShift(state: SimState, targetShift?: ShiftName): ShiftRecapEntry {
+export function transitionToShift(
+  state: SimState,
+  targetShift?: ShiftName,
+  rng: () => number = Math.random,
+): ShiftRecapEntry {
   const current = getEffectiveShiftState(state);
   const accum = state.shiftAccum ?? createEmptyShiftAccum();
+  sampleMetricsSnapshot(state);
   const recap: ShiftRecapEntry = {
     day: current.day,
     shift: current.current,
@@ -123,16 +130,24 @@ export function transitionToShift(state: SimState, targetShift?: ShiftName): Shi
     runInternalAudit(state);
   }
 
+  if (targetShift === undefined) {
+    rollShiftFloorEvent(state, rng);
+  }
+
   return recap;
 }
 
-export function tickShift(state: SimState, dtSec: number): boolean {
+export function tickShift(
+  state: SimState,
+  dtSec: number,
+  rng: () => number = Math.random,
+): boolean {
   if (dtSec <= 0) return false;
   const current = getEffectiveShiftState(state);
   state.shiftState = current;
   current.shiftElapsedSec += dtSec;
   if (current.shiftElapsedSec >= current.shiftDurationSec) {
-    transitionToShift(state);
+    transitionToShift(state, undefined, rng);
     return true;
   }
   return false;

@@ -3,8 +3,10 @@ import { appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { getEffectivePartPriceMultiplier, getEffectiveStandardOrderEtaMultiplier } from './floorEventConfig';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
+import { recordOpsMetric } from './metrics';
 import { autoClearOosForPart } from './overrides';
 import { findEntranceTile } from './patron';
 import { getEffectiveAutoRestockMode } from './policyConfig';
@@ -63,10 +65,16 @@ export function createDefaultPartsInventory(): Record<PartType, PartStock> {
   };
 }
 
-export function getPartOrderCost(partType: PartType, qty: number, rush: boolean): number {
-  const unit = rush
+export function getPartOrderCost(
+  partType: PartType,
+  qty: number,
+  rush: boolean,
+  priceMultiplier = 1,
+): number {
+  const baseUnit = rush
     ? Math.round(PART_COSTS[partType] * PARTS_TUNING.rushCostMultiplier)
     : PART_COSTS[partType];
+  const unit = priceMultiplier === 1 ? baseUnit : Math.round(baseUnit * priceMultiplier);
   return unit * qty;
 }
 
@@ -95,10 +103,12 @@ export function orderPart(
   eventText?: string,
 ): PartOrder | null {
   if (!Number.isInteger(qty) || qty < 1) return null;
-  const cost = getPartOrderCost(partType, qty, rush);
+  const priceMult = getEffectivePartPriceMultiplier(state);
+  const cost = getPartOrderCost(partType, qty, rush, priceMult);
   if (state.cash < cost) return null;
 
   state.cash -= cost;
+  recordOpsMetric(state, 'partsOrdered', qty);
   const existing = state.partOrders.find((o) => o.partType === partType && o.rush === rush);
   if (existing) {
     const prevCost = existing.cost ?? getPartOrderCost(existing.partType, existing.qty, existing.rush);
@@ -115,7 +125,10 @@ export function orderPart(
     return existing;
   }
 
-  const etaSec = rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec;
+  const etaMult = rush ? 1 : getEffectiveStandardOrderEtaMultiplier(state);
+  const etaSec = Math.round(
+    (rush ? PARTS_TUNING.rushEtaSec : PARTS_TUNING.standardEtaSec) * etaMult,
+  );
   let id: string;
   do {
     orderCounter += 1;
@@ -358,6 +371,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       if (tech.actionRemainingSec > PARTS_TUNING.timerEpsilonSec) return tech;
 
       state.partsInventory[part].good += 1;
+      recordOpsMetric(state, 'partsRefurbed', 1);
       appendTechLog(state, tech, 'REFURBISHED', `Refurbished 1× ${part.replaceAll('_', ' ')} core`, 'ok');
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REFURBISHED!', 'repair');
       autoClearOosForPart(state, part);

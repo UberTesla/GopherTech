@@ -1,4 +1,4 @@
-import type { CabinetFacing, FaultId, GamingFineTier, InspectorStatus, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
+import type { ActiveFloorEvent, CabinetFacing, FaultId, FloorEventId, GamingFineTier, InspectorStatus, MetricsSnapshot, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -12,6 +12,8 @@ import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { appendDisciplineEntry } from './disciplineLog';
 import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { clearActiveFloorEvent, triggerGlobalEvent } from './floorEvents';
+import { clearMetricsHistory, seedSampleMetricsHistory } from './metrics';
 import {
   applyJackpotHappinessAura,
   clampHappiness,
@@ -594,4 +596,20 @@ export function debugIssueGamingFine(
   techId?: string,
 ): { tier: GamingFineTier; cashFine: number; repHit: number } {
   return applyGamingFine(state, tier, `Debug ${tier} Gaming fine`, machineId, techId);
+}
+
+export function debugTriggerFloorEvent(state: SimState, id: FloorEventId): ActiveFloorEvent {
+  return triggerGlobalEvent(state, id);
+}
+
+export function debugClearFloorEvent(state: SimState): boolean {
+  return clearActiveFloorEvent(state);
+}
+
+export function debugSeedMetricsHistory(state: SimState, count = 40): MetricsSnapshot[] {
+  return seedSampleMetricsHistory(state, count);
+}
+
+export function debugClearMetricsHistory(state: SimState): void {
+  clearMetricsHistory(state);
 }

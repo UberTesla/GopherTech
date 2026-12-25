@@ -5,6 +5,8 @@ import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMast
 import { kickGuestFromMachine } from './guests';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
 import { claimNextCoinTestJob, claimNextFloorJob, claimNextHandPayJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
+import { getPowerFlickerCoinTestChance } from './floorEventConfig';
+import { recordOpsMetric } from './metrics';
 import {
   MEAL_TUNING,
   appendMealEntry,
@@ -688,6 +690,7 @@ export function tickTech(
         if (breakChance > 0 && rng() < breakChance) {
           tech.carriedPart = null;
           tech.partBreakCount = (tech.partBreakCount ?? 0) + 1;
+          recordOpsMetric(state, 'misdiagnosisBreakages', 1);
           if (!isConsumablePart(part)) state.partsInventory[part].broken += 1;
           grantFaultMastery(tech, fault.id, PARTS_TUNING.tuitionXpBoost);
           if (tech.role === 'green_tech' && getTechTier(tech) === '0') {
@@ -748,10 +751,17 @@ export function tickTech(
       if (fault.id === 'RAM_CLEAR_TILT') {
         rebootMachine.needsCoinTest = true;
         rebootMachine.coinTestReason = 'RAM_CLEAR';
+      } else if (!rebootMachine.needsCoinTest) {
+        const flickerCoinChance = getPowerFlickerCoinTestChance(state);
+        if (flickerCoinChance > 0 && rng() < flickerCoinChance) {
+          rebootMachine.needsCoinTest = true;
+          rebootMachine.coinTestReason = 'SECURE_SETTING';
+        }
       }
       state.machines[ctx.machineIndex] = rebootMachine;
       ctx.ticket.status = 'RESOLVED';
       tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
+      recordOpsMetric(state, 'totalRepairs', 1);
       appendTechLog(
         state,
         tech,

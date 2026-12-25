@@ -42,6 +42,7 @@ export interface PartsPanelController {
     orders: readonly PartOrder[],
     cageCountOnFloor?: number,
     restock?: PartsRestockSnapshot,
+    priceMultiplier?: number,
   ) => { outCount: number; orderCount: number; coreCount: number };
 }
 
@@ -73,6 +74,7 @@ export function createPartsPanel(
   const embedded = Boolean(options.embedded);
   let expanded = embedded;
   let selectedQty: (typeof ORDER_MULTIPLIERS)[number] = 1;
+  let currentPriceMult = 1;
   const orderRows = new Map<string, OrderRowRefs>();
 
   const area = createEl('div', 'hud-parts-area');
@@ -142,8 +144,17 @@ export function createPartsPanel(
     for (const part of PART_TYPES) {
       const ref = rowRefs.get(part);
       if (!ref) continue;
-      ref.orderBtn.textContent = `Order $${getPartOrderCost(part, selectedQty, false).toLocaleString()}`;
-      ref.rushBtn.textContent = `Rush $${getPartOrderCost(part, selectedQty, true).toLocaleString()}`;
+      const surgeTag = currentPriceMult > 1 ? ' !' : '';
+      ref.orderBtn.textContent = `Order $${getPartOrderCost(part, selectedQty, false, currentPriceMult).toLocaleString()}${surgeTag}`;
+      ref.rushBtn.textContent = `Rush $${getPartOrderCost(part, selectedQty, true, currentPriceMult).toLocaleString()}${surgeTag}`;
+      if (currentPriceMult > 1) {
+        const tip = `Parts Surge active (${currentPriceMult.toFixed(1)}× vendor pricing)`;
+        ref.orderBtn.dataset.tooltip = tip;
+        ref.rushBtn.dataset.tooltip = tip;
+      } else {
+        delete ref.orderBtn.dataset.tooltip;
+        delete ref.rushBtn.dataset.tooltip;
+      }
     }
   };
 
@@ -252,7 +263,12 @@ export function createPartsPanel(
     orders: readonly PartOrder[],
     cageCountOnFloor = 1,
     restock?: PartsRestockSnapshot,
+    priceMultiplier = 1,
   ): { outCount: number; orderCount: number; coreCount: number } {
+    if (priceMultiplier !== currentPriceMult) {
+      currentPriceMult = priceMultiplier;
+      syncOrderButtonLabels();
+    }
     if (restock) {
       restockEnabled = restock.enabled;
       restockToggle.textContent = restock.enabled ? 'ON' : 'OFF';

@@ -3,6 +3,8 @@ import { appendFloorLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { getEffectiveGraceTimerMultiplier } from './floorEventConfig';
+import { recordGamingWaitSample } from './metrics';
 import { autoClearOosForInspector } from './overrides';
 import { findEntranceTile } from './patron';
 import { adjustGamingMood, applyGamingFine, runGamingAuditChecks } from './policies';
@@ -285,6 +287,12 @@ export function tickInspector(state: SimState, dtSec: number): void {
     if (inspector.etaSec <= COMPLIANCE_TUNING.timerEpsilonSec) {
       const anchor = getInspectorAnchor(state);
       const mood = getGamingMood(state);
+      const waitedSec =
+        inspector.totalEtaSec ??
+        (inspector.visitType === 'EMERGENCY'
+          ? COMPLIANCE_TUNING.emergencyEtaSec
+          : COMPLIANCE_TUNING.standardEtaSec);
+      recordGamingWaitSample(state, waitedSec);
       inspector.status = 'ON_SITE';
       inspector.etaSec = 0;
       inspector.totalEtaSec = 0;
@@ -293,10 +301,14 @@ export function tickInspector(state: SimState, dtSec: number): void {
       inspector.x = anchor.x;
       inspector.y = anchor.y;
       inspector.isSurpriseAudit = false;
-      inspector.graceRemainingSec =
+      const baseGrace =
         mood < GAMING_MOOD_TUNING.neutralThreshold
           ? GAMING_MOOD_TUNING.graceTimerAnnoyedSec
           : GAMING_MOOD_TUNING.graceTimerBaseSec;
+      inspector.graceRemainingSec = Math.max(
+        5,
+        Math.round(baseGrace * getEffectiveGraceTimerMultiplier(state)),
+      );
       inspector.graceViolationIssued = false;
       inspector.sealedClearedThisVisit = 0;
       inspector.violationsThisVisit = 0;

@@ -15,7 +15,14 @@ import { COMPLIANCE_TUNING, tickInspector } from './compliance';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, unpairTech } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
+import {
+  getActiveFloorEventModifiers,
+  getEffectivePartPriceMultiplier,
+  getEffectiveSurpriseAuditMultiplier,
+} from './floorEventConfig';
+import { tickGlobalEvent } from './floorEvents';
 import { createMachine, tickMachine, togglePower } from './machine';
+import { maybeSampleMetrics, recordMttrSample } from './metrics';
 import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
 import { runBenchAutoRestock, tickPartOrders } from './parts';
@@ -192,6 +199,8 @@ export {
   DEBUG_CONFIG,
   debugAdjustCash,
   debugAdvanceShift,
+  debugClearFloorEvent,
+  debugClearMetricsHistory,
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
@@ -200,6 +209,7 @@ export {
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
+  debugSeedMetricsHistory,
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
@@ -214,6 +224,7 @@ export {
   debugToggleCoinTest,
   debugToggleLeadSuspend,
   debugTriggerFault,
+  debugTriggerFloorEvent,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
@@ -283,6 +294,39 @@ export {
   tickShift,
   transitionToShift,
 } from './shifts';
+export {
+  FLOOR_EVENT_DEFS,
+  FLOOR_EVENT_IDS,
+  FLOOR_EVENT_TUNING,
+  getActiveFloorEventModifiers,
+  getEffectiveDrinkCompBonus,
+  getEffectiveGraceTimerMultiplier,
+  getEffectivePartPriceMultiplier,
+  getEffectiveStandardOrderEtaMultiplier,
+  getEffectiveSurpriseAuditMultiplier,
+  getPowerFlickerCoinTestChance,
+} from './floorEventConfig';
+export type { FloorEventDef, FloorEventModifiers } from './floorEventConfig';
+export {
+  clearActiveFloorEvent,
+  rollShiftFloorEvent,
+  tickGlobalEvent,
+  triggerGlobalEvent,
+} from './floorEvents';
+export {
+  METRICS_TUNING,
+  clearMetricsHistory,
+  computeOpsKpis,
+  createEmptyOpsAccum,
+  ensureOpsAccum,
+  maybeSampleMetrics,
+  recordGamingWaitSample,
+  recordMttrSample,
+  recordOpsMetric,
+  sampleMetricsSnapshot,
+  seedSampleMetricsHistory,
+} from './metrics';
+export type { OpsKpiSummary } from './metrics';
 export type {
   DebugGamingMode,
   DebugPartsMode,
@@ -353,12 +397,15 @@ export function tickWorld(
   state.elapsedSec += dtSec;
   const counters = getCounters(state);
 
-  // Advance 3-shift clock & handle handoffs
-  tickShift(state, dtSec);
+  // Advance global floor event timer & 3-shift clock
+  tickGlobalEvent(state, dtSec);
+  tickShift(state, dtSec, rng);
   const shiftMod = getShiftModifier(getEffectiveShiftState(state).current);
+  const eventMod = getActiveFloorEventModifiers(state);
 
-  // Spawn patrons at the entrance doorway scaled by current shift traffic
-  const spawnInterval = WORLD_TUNING.patronSpawnIntervalSec / shiftMod.spawnRateMult;
+  // Spawn patrons at the entrance doorway scaled by shift & active event traffic
+  const spawnInterval =
+    WORLD_TUNING.patronSpawnIntervalSec / (shiftMod.spawnRateMult * eventMod.spawnRateMult);
   const spawnTicks =
     Math.floor(state.elapsedSec / spawnInterval) -
     Math.floor(prevElapsed / spawnInterval);
@@ -389,10 +436,11 @@ export function tickWorld(
     Math.floor(state.elapsedSec / auditInterval) > Math.floor(prevElapsed / auditInterval)
   ) {
     const mood = getGamingMood(state);
-    const chance =
+    const baseAuditChance =
       mood < GAMING_MOOD_TUNING.neutralThreshold
         ? GAMING_MOOD_TUNING.surpriseAuditAnnoyedChance
         : GAMING_MOOD_TUNING.surpriseAuditBaseChance;
+    const chance = Math.min(1, baseAuditChance * getEffectiveSurpriseAuditMultiplier(state));
     if (rng() < chance) {
       triggerSurpriseGamingAudit(state);
     }
@@ -405,15 +453,18 @@ export function tickWorld(
       ? state.patrons.find((p) => p.id === preMachine.patronId)
       : undefined;
     const betMult = getPatronBetMultiplier(seatedPatron);
-    const impMult = getPatronImpatienceMultiplier(seatedPatron);
+    const impMult = getPatronImpatienceMultiplier(seatedPatron) * eventMod.impatienceMult;
     const result = tickMachine(
       preMachine,
       dtSec,
       rng,
-      betMult * shiftMod.coinInMult,
+      betMult * shiftMod.coinInMult * eventMod.coinInMult,
       impMult,
       state.economyBalance ?? PAR_HOLD_TUNING.defaultEconomyBalance,
-      { faultRateMult: shiftMod.faultRateMult, jackpotChanceMult: shiftMod.jackpotChanceMult },
+      {
+        faultRateMult: shiftMod.faultRateMult,
+        jackpotChanceMult: shiftMod.jackpotChanceMult * eventMod.jackpotChanceMult,
+      },
     );
     const ms = result.machine.state;
     if (seatedPatron) {
@@ -585,12 +636,16 @@ export function tickWorld(
       state.cash += WORLD_TUNING.repairBonusCash;
       state.reputation = clampReputation(state.reputation + WORLD_TUNING.repairReputationBonus);
       recordShiftMetric(state, 'faultsCleared', 1);
+      recordMttrSample(state, Math.max(0, state.elapsedSec - ticket.createdAtSec));
       const machine = state.machines.find((m) => m.id === ticket.machineId);
       if (machine) {
         pushEvent(state, machine.pos.x, machine.pos.y, 'FIXED', 'repair');
       }
     }
   }
+
+  // Periodic operations KPI / chart snapshot sampling
+  maybeSampleMetrics(state);
 
   // Periodic tech payroll deduction
   const wageTicks =
@@ -918,5 +973,10 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       isPolicyEffective(state, 'autoBatchGaming') &&
       countWaitingForGaming(state) < POLICY_TUNING.autoBatchGamingAlertThreshold,
     maxPrioritySlots: getMaxPrioritySlots(state),
+    activeEvent:
+      state.activeEvent && state.activeEvent.remainingSec > 0
+        ? { ...state.activeEvent }
+        : null,
+    partPriceMultiplier: getEffectivePartPriceMultiplier(state),
   };
 }

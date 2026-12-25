@@ -10,6 +10,7 @@ import { findCabinetInteractionTile } from './cabinets';
 import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { getEffectiveGraceTimerMultiplier } from './floorEventConfig';
 import {
   PATRON_TIER_CONFIG,
   getPatronHappiness,
@@ -188,10 +189,11 @@ export function triggerSurpriseGamingAudit(state: SimState): boolean {
   if (state.inspector.status === 'ON_SITE') return false;
   const entrance = findEntranceTile(state.grid);
   const mood = getGamingMood(state);
-  const grace =
+  const baseGrace =
     mood < GAMING_MOOD_TUNING.neutralThreshold
       ? GAMING_MOOD_TUNING.graceTimerAnnoyedSec
       : GAMING_MOOD_TUNING.graceTimerBaseSec;
+  const grace = Math.max(5, Math.round(baseGrace * getEffectiveGraceTimerMultiplier(state)));
 
   state.inspector.status = 'ON_SITE';
   state.inspector.visitType = 'STANDARD';

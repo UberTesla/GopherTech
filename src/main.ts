@@ -14,9 +14,12 @@ import {
   commandStaffContextually,
   completeDiagnosticRepair,
   completeManualDiagnosis,
+  computeOpsKpis,
   countPartsCages,
   debugAdjustCash,
   debugAdvanceShift,
+  debugClearFloorEvent,
+  debugClearMetricsHistory,
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
   debugIssueGamingFine,
@@ -25,6 +28,7 @@ import {
   debugMasterCoreFaults,
   debugPlayersClubAction,
   debugRotateCabinet,
+  debugSeedMetricsHistory,
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
@@ -40,6 +44,7 @@ import {
   debugToggleCoinTest,
   debugToggleLeadSuspend,
   debugTriggerFault,
+  debugTriggerFloorEvent,
   debugTriggerHardTilt,
   debugTriggerJackpot,
   debugTriggerJackpotAura,
@@ -648,6 +653,26 @@ export const hud = initHud({
         `[DEBUG] ${res.tier.toUpperCase()} Gaming fine: -$${res.cashFine}, Rep -${res.repHit}${targetCab ? ` (${targetCab.toUpperCase()})` : ''}`,
       );
     },
+    onTriggerFloorEvent: (id) => {
+      const ev = debugTriggerFloorEvent(gameScene.getSimState(), id);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Started event: ${ev.name} (${ev.durationSec}s)`);
+    },
+    onClearFloorEvent: () => {
+      const ok = debugClearFloorEvent(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(ok ? '[DEBUG] Cleared active global event' : '[DEBUG] No active event');
+    },
+    onSeedMetricsHistory: () => {
+      const seeded = debugSeedMetricsHistory(gameScene.getSimState(), 40);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Seeded ${seeded.length} sample metrics snapshots`);
+    },
+    onClearMetricsHistory: () => {
+      debugClearMetricsHistory(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce('[DEBUG] Cleared metrics history');
+    },
   },
 });
 
@@ -678,6 +703,8 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
     canDismissInspectorEarly(state),
     state.shiftRecaps ?? [],
     state.disciplineLog ?? [],
+    state.metricsHistory ?? [],
+    computeOpsKpis(state),
   );
 });
 

@@ -287,6 +287,56 @@ export type ShiftName = 'day' | 'swing' | 'graveyard';
 
 export type StaffShiftAssignment = ShiftName | 'flex';
 
+export type FloorEventId =
+  | 'POWER_FLICKER'
+  | 'HEAT_WAVE'
+  | 'PARTS_SURGE'
+  | 'VIP_SURGE'
+  | 'AUDIT_WAVE';
+
+export interface ActiveFloorEvent {
+  readonly id: FloorEventId;
+  readonly name: string;
+  remainingSec: number;
+  readonly durationSec: number;
+  readonly summary: string;
+}
+
+export interface MetricsSnapshot {
+  readonly t: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly cash: number;
+  readonly theoWin: number;
+  readonly actualWin: number;
+  readonly uptimePct: number;
+  readonly avgHappiness: number;
+  readonly openTickets: number;
+  readonly avgMttr: number;
+  readonly gamingWait: number;
+  readonly compsIssued: number;
+  readonly partsOrdered: number;
+  readonly partsRefurbed: number;
+  readonly clubSignups: number;
+  readonly clubPitches: number;
+  readonly misdiagnosisBreakages: number;
+}
+
+export interface OpsMetricsAccum {
+  mttrTotalSec: number;
+  mttrCount: number;
+  gamingWaitTotalSec: number;
+  gamingWaitCount: number;
+  compsIssued: number;
+  compCostTotal: number;
+  partsOrdered: number;
+  partsRefurbed: number;
+  clubSignups: number;
+  clubPitches: number;
+  misdiagnosisBreakages: number;
+  totalRepairs: number;
+}
+
 export interface ShiftState {
   current: ShiftName;
   day: number;
@@ -497,5 +547,10 @@ export interface SimState {
   shiftAccum?: ShiftAccumulators;
   activityLog?: ActivityLogEntry[];
   disciplineLog?: DisciplineEntry[];
+  activeEvent?: ActiveFloorEvent;
+  lastEventDay?: number;
+  metricsHistory?: MetricsSnapshot[];
+  opsAccum?: OpsMetricsAccum;
+  lastMetricsSampleSec?: number;
   inspector: InspectorState;
 }
