@@ -26,6 +26,7 @@ import {
 import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import type {
+  ActivityLogEntry,
   CompKind,
   DisciplineLevel,
   FaultDef,
@@ -173,6 +174,7 @@ export type EntityInspectionSnapshot =
       readonly actionRemainingSec: number;
       readonly actionTotalSec: number;
       readonly tipBoostTimer: number;
+      readonly activityLog: readonly ActivityLogEntry[];
     }
   | {
       readonly kind: 'patron';
@@ -190,6 +192,7 @@ export type EntityInspectionSnapshot =
       readonly patience: number;
       readonly seatedMachineId: string | null;
       readonly sessionRemainingSec: number;
+      readonly activityLog: readonly ActivityLogEntry[];
     }
   | {
       readonly kind: 'inspector';
@@ -1078,6 +1081,7 @@ export class GameScene extends Phaser.Scene {
         actionRemainingSec: tech.actionRemainingSec,
         actionTotalSec: tech.actionTotalSec ?? 0,
         tipBoostTimer: tech.tipBoostTimer ?? 0,
+        activityLog: tech.activityLog ?? [],
       });
       return;
     }
@@ -1110,6 +1114,7 @@ export class GameScene extends Phaser.Scene {
         patience: patron.patience,
         seatedMachineId: patron.targetMachineId,
         sessionRemainingSec: patron.sessionRemainingSec,
+        activityLog: patron.activityLog ?? [],
       });
       return;
     }

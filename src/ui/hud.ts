@@ -3,9 +3,10 @@ import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
 import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
-import type { CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, CabinetFacing, CabinetModelId, CompKind, DiagnosticSession, GridPos, InspectorVisitType, OosReason, PartOrder, PartStock, PartType, SimSpeed, StaffRole, TaskCategory, Ticket } from '../sim/types';
 import { BUILD_COSTS, CABINET_MODELS, HIRE_COSTS, WORLD_TUNING, rotateFacing } from '../sim/world';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
 import { createControlStrip } from './controlStrip';
 import { createDebugPanel } from './debugPanel';
@@ -108,6 +109,7 @@ export interface HudController {
     debug?: DebugSnapshot,
     cageCountOnFloor?: number,
     restock?: PartsRestockSnapshot,
+    activityLog?: readonly ActivityLogEntry[],
   ) => void;
   updateInspector: (data: CabinetInspectorData | null) => void;
   updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
@@ -125,7 +127,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.31.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -295,6 +297,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       callbacks.onFocusMachine?.(id);
     },
   });
+  const floorLogView = createActivityLogView({
+    showFilters: true,
+    emptyText: 'No floor events recorded yet.',
+  });
 
   // Drawer 1: Build
   const buildDrawer = drawers.createDrawer('hud-drawer-build', 'Build');
@@ -355,26 +361,30 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
   staffDrawer.body.append(hireGrid, staffPanel.element);
 
-  // Drawer 3: Ops (Tickets / Parts / Analytics)
+  // Drawer 3: Ops (Tickets / Parts / Analytics / Log)
   const opsDrawer = drawers.createDrawer('hud-drawer-ops', 'Operations');
-  const opsTabs = createEl('div', 'hud-drawer-tabs');
+  const opsTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-4');
   const ticketsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Tickets (0)');
   const partsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Parts');
   const analyticsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Analytics');
-  ticketsTabBtn.type = partsTabBtn.type = analyticsTabBtn.type = 'button';
-  const selectOpsTab = (tab: 'tickets' | 'parts' | 'analytics'): void => {
+  const logTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Log');
+  ticketsTabBtn.type = partsTabBtn.type = analyticsTabBtn.type = logTabBtn.type = 'button';
+  const selectOpsTab = (tab: 'tickets' | 'parts' | 'analytics' | 'log'): void => {
     ticketsTabBtn.setAttribute('aria-pressed', String(tab === 'tickets'));
     partsTabBtn.setAttribute('aria-pressed', String(tab === 'parts'));
     analyticsTabBtn.setAttribute('aria-pressed', String(tab === 'analytics'));
+    logTabBtn.setAttribute('aria-pressed', String(tab === 'log'));
     ticketQueue.element.hidden = tab !== 'tickets';
     partsPanel.element.hidden = tab !== 'parts';
     analyticsPanel.element.hidden = tab !== 'analytics';
+    floorLogView.element.hidden = tab !== 'log';
   };
   ticketsTabBtn.addEventListener('click', () => selectOpsTab('tickets'));
   partsTabBtn.addEventListener('click', () => selectOpsTab('parts'));
   analyticsTabBtn.addEventListener('click', () => selectOpsTab('analytics'));
-  opsTabs.append(ticketsTabBtn, partsTabBtn, analyticsTabBtn);
-  opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element);
+  logTabBtn.addEventListener('click', () => selectOpsTab('log'));
+  opsTabs.append(ticketsTabBtn, partsTabBtn, analyticsTabBtn, logTabBtn);
+  opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element, floorLogView.element);
   selectOpsTab('tickets');
 
   // Cabinet Inspector & live status banner
@@ -569,6 +579,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     debug?: DebugSnapshot,
     cageCountOnFloor?: number,
     restock?: PartsRestockSnapshot,
+    activityLog?: readonly ActivityLogEntry[],
   ): void {
     cashStat.valueEl.textContent = currencyFmt.format(snapshot.cash);
     repStat.valueEl.textContent = String(Math.round(snapshot.reputation));
@@ -598,6 +609,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     const pSummary = partsInventory ? partsPanel.update(partsInventory, partOrders ?? [], cageCountOnFloor ?? 1, restock) : { outCount: 0, orderCount: 0, coreCount: 0 };
     const sSummary = staff ? staffPanel.update(staff) : { count: snapshot.techCount, tiredCount: 0 };
     const aSummary = analytics ? analyticsPanel.update(analytics) : { flaggedCount: 0, donorCount: 0 };
+    floorLogView.update(activityLog ?? []);
 
     ticketsTabBtn.textContent = `Tickets (${tSummary.openCount})`;
     partsTabBtn.textContent = pSummary.outCount > 0

@@ -1,4 +1,5 @@
 import type { InspectorState, InspectorVisitType, SimState } from './types';
+import { appendFloorLog } from './activityLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { autoClearOosForInspector } from './overrides';
@@ -89,6 +90,12 @@ export function scheduleInspector(state: SimState, type: InspectorVisitType): bo
     inspector.totalEtaSec = inspector.etaSec;
     inspector.onSiteRemainingSec = 0;
     inspector.onSiteTotalSec = 0;
+    appendFloorLog(state, {
+      category: 'gaming',
+      tone: 'warn',
+      action: 'GAMING',
+      detail: `${type === 'EMERGENCY' ? 'Emergency' : 'Standard'} inspector scheduled (ETA ${inspector.etaSec}s${fee > 0 ? `, -$${fee}` : ''})`,
+    });
     emitFloorEvent(
       state,
       entrance.x,
@@ -151,6 +158,12 @@ export function tickInspector(state: SimState, dtSec: number): void {
       inspector.x = anchor.x;
       inspector.y = anchor.y;
       emitFloorEvent(state, anchor.x, anchor.y, 'BOARD ON-SITE', 'warn');
+      appendFloorLog(state, {
+        category: 'gaming',
+        tone: 'warn',
+        action: 'GAMING',
+        detail: `Inspector arrived ON-SITE (${COMPLIANCE_TUNING.onSiteVisitSec}s window)`,
+      });
       autoClearOosForInspector(state);
     }
     return;
@@ -176,6 +189,12 @@ export function tickInspector(state: SimState, dtSec: number): void {
     inspector.visitType = null;
     inspector.x = undefined;
     inspector.y = undefined;
+    appendFloorLog(state, {
+      category: 'gaming',
+      tone: 'info',
+      action: 'GAMING',
+      detail: 'Inspector departed floor',
+    });
     emitFloorEvent(state, departX, departY, 'BOARD DEPARTED', 'warn');
   }
 }

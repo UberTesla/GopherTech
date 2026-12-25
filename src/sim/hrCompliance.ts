@@ -1,4 +1,5 @@
 import type { DisciplineLevel, SimState, SlotTech } from './types';
+import { appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
@@ -41,11 +42,16 @@ export function unpairTech(state: SimState, techId: string): void {
   const tech = state.techs.find((t) => t.id === techId);
   const partnerId = tech?.pairedWithTechId;
   if (tech) tech.pairedWithTechId = undefined;
+  let partnerName: string | undefined;
   if (partnerId) {
     const partner = state.techs.find((t) => t.id === partnerId);
     if (partner && partner.pairedWithTechId === techId) {
       partner.pairedWithTechId = undefined;
+      partnerName = partner.name;
     }
+  }
+  if (tech && partnerName) {
+    appendTechLog(state, tech, 'UNPAIRED', `Shadow pairing ended with ${partnerName}`, 'info');
   }
   for (const other of state.techs) {
     if (other.pairedWithTechId === techId) {
@@ -65,6 +71,8 @@ export function pairTechs(state: SimState, traineeId: string, mentorId: string):
   unpairTech(state, mentorId);
   trainee.pairedWithTechId = mentorId;
   mentor.pairedWithTechId = traineeId;
+  appendTechLog(state, trainee, 'PAIRED', `Shadowing mentor ${mentor.name}`, 'ok');
+  appendTechLog(state, mentor, 'PAIRED', `Mentoring trainee ${trainee.name}`, 'ok');
   emitFloorEvent(state, trainee.pos.x, trainee.pos.y, 'PAIRED!', 'repair');
   return true;
 }
@@ -103,7 +111,8 @@ export function issueDiscipline(
 
   // Rookie Protection: Tech 0 gets mandatory shadowing instead of write-ups
   if (tech.role === 'green_tech' && getTechTier(tech) === '0') {
-    recordRookieShadowNeed(tech);
+    const req = recordRookieShadowNeed(tech);
+    appendTechLog(state, tech, 'SHADOW', `${reason} (shadow req: ${req})`, 'warn');
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'NEEDS SHADOW', 'warn');
     return 0;
   }
@@ -117,6 +126,7 @@ export function issueDiscipline(
     reason,
     timestampSec: state.elapsedSec,
   });
+  appendTechLog(state, tech, 'DISCIPLINE', `L${next} ${DISCIPLINE_LABELS[next]}: ${reason}`, 'error');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'DISCIPLINE!', 'warn');
   return next;
 }
@@ -128,6 +138,7 @@ export function clearDisciplineStep(state: SimState, techId: string): Discipline
   if (current <= 0) return 0;
   const next = (current - 1) as DisciplineLevel;
   tech.disciplineLevel = next;
+  appendTechLog(state, tech, 'COACHED', `Cleared discipline to L${next} (${DISCIPLINE_LABELS[next]})`, 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'COACHED', 'repair');
   return next;
 }
@@ -142,6 +153,7 @@ export function suspendStaff(state: SimState, techId: string, reason = 'Suspende
   tech.state = 'IDLE';
   tech.suspended = true;
   tech.suspendedReason = reason;
+  appendTechLog(state, tech, 'SUSPENDED', reason, 'warn');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'SUSPENDED', 'warn');
   return true;
 }
@@ -153,6 +165,7 @@ export function reinstateStaff(state: SimState, techId: string): boolean {
   tech.suspended = false;
   tech.suspendedReason = undefined;
   tech.state = 'IDLE';
+  appendTechLog(state, tech, 'REINSTATED', 'Returned to active roster', 'ok');
   emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REINSTATED', 'repair');
   return true;
 }
@@ -242,6 +255,7 @@ export function completeCoinTest(state: SimState, machineId: string, tech: SlotT
   tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
 
   state.machines[idx] = nextMachine;
+  appendTechLog(state, tech, 'COIN TEST OK', `${nextMachine.id.toUpperCase()} — ${mealNote}`, 'ok', nextMachine.id);
   emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
   return true;
 }
@@ -288,6 +302,13 @@ export function forceReopenWithoutCoinTest(
   if (techId !== undefined) {
     issueDiscipline(state, techId, 'Skipped mandatory Coin Test');
   }
+  appendFloorLog(state, {
+    category: 'gaming',
+    tone: 'error',
+    action: 'GAMING FINE',
+    detail: `${nextMachine.id.toUpperCase()} reopened without Coin Test (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`,
+    machineId: nextMachine.id,
+  });
   emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'GAMING VIOLATION!', 'error');
   return true;
 }

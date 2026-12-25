@@ -238,6 +238,27 @@ export type TaskCategory =
   | 'BENCH_REPAIR'
   | 'ORDERS';
 
+export type ActivityLogCategory =
+  | 'staff'
+  | 'guest'
+  | 'cabinet'
+  | 'parts'
+  | 'gaming'
+  | 'economy'
+  | 'system';
+
+export type ActivityLogTone = 'info' | 'ok' | 'warn' | 'error';
+
+export interface ActivityLogEntry {
+  timestampSec: number;
+  category: ActivityLogCategory;
+  tone: ActivityLogTone;
+  action: string;
+  detail: string;
+  subjectId?: string;
+  machineId?: string;
+}
+
 export interface SlotTech {
   id: string;
   name: string;
@@ -271,6 +292,7 @@ export interface SlotTech {
   suspended?: boolean;
   suspendedReason?: string;
   taskPriorities?: Record<TaskCategory, number>;
+  activityLog?: ActivityLogEntry[];
   knownFaults: Partial<Record<FaultId, number>>;
 }
 
@@ -295,6 +317,7 @@ export interface Patron {
   playerName?: string;
   trackedCoinIn?: number;
   trackedNetWin?: number;
+  activityLog?: ActivityLogEntry[];
 }
 
 export type SimEventKind = 'cash' | 'repair' | 'warn' | 'error';
@@ -356,5 +379,6 @@ export interface SimState {
   partOrders: PartOrder[];
   partParLevels?: Partial<Record<PartType, number>>;
   autoRestockEnabled?: boolean;
+  activityLog?: ActivityLogEntry[];
   inspector: InspectorState;
 }

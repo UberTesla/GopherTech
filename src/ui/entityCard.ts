@@ -3,6 +3,7 @@ import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { COMPLIANCE_TUNING } from '../sim/compliance';
 import { COMP_CONFIG, COMP_KINDS } from '../sim/guests';
 import type { CompKind, GridPos, InspectorVisitType, TaskCategory } from '../sim/types';
+import { createActivityLogView } from './activityLogView';
 import { createPriorityList } from './priorityList';
 import { createTimerRing } from './timerRing';
 
@@ -159,13 +160,18 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
     onToggle: (cat) => { if (currentTechId) callbacks.onToggleTaskPriority?.(currentTechId, cat); },
   });
 
+  const techLogDetails = createEl('details', 'hud-entity-log-details');
+  const techLogSummary = createEl('summary', 'hud-entity-log-summary', 'Log (0)');
+  const techLogView = createActivityLogView({ emptyText: 'No staff activity recorded yet.' });
+  techLogDetails.append(techLogSummary, techLogView.element);
+
   const techContextHint = createEl(
     'p',
     'hud-entity-line',
     'Click floor to move · break room to rest · tilted cab to assign',
   );
   techActions.append(techPromoteBtn, techPromoteBenchBtn, techRestBtn, techSuspendBtn, techPairBtn, techClearDiscBtn, techAutoBtn, techCabBtn, techLocateBtn, techRosterBtn);
-  techPane.append(techTaskEl, techContextHint, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions);
+  techPane.append(techTaskEl, techContextHint, techOverrideEl, techHrEl, techStaminaWrap, techPrioList.element, techActions, techLogDetails);
 
   // --- Guest / Patron Pane ---
   const patronPane = createEl('div', 'hud-entity-pane');
@@ -215,8 +221,13 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   patronKickBtn.addEventListener('click', () => {
     if (currentPatronMachineId) callbacks.onKickGuest?.(currentPatronMachineId);
   });
+  const patronLogDetails = createEl('details', 'hud-entity-log-details');
+  const patronLogSummary = createEl('summary', 'hud-entity-log-summary', 'Log (0)');
+  const patronLogView = createActivityLogView({ emptyText: 'No guest activity recorded yet.' });
+  patronLogDetails.append(patronLogSummary, patronLogView.element);
+
   patronActions.append(patronCabBtn, patronKickBtn);
-  patronPane.append(patronMoodWrap, patronTrackedEl, patronSeatEl, patronClubBtn, patronCompRow, patronActions);
+  patronPane.append(patronMoodWrap, patronTrackedEl, patronSeatEl, patronClubBtn, patronCompRow, patronActions, patronLogDetails);
 
   // --- Gaming Inspector Pane ---
   const inspectorPane = createEl('div', 'hud-entity-pane');
@@ -362,6 +373,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
       techAutoBtn.hidden = !entity.override;
       techCabBtn.hidden = entity.currentMachineId === null;
       techRestBtn.textContent = currentTechResting ? 'Recall' : 'Rest';
+      techLogSummary.textContent = `Log (${entity.activityLog.length})`;
+      techLogView.update(entity.activityLog);
       return;
     }
 
@@ -398,6 +411,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
         : 'Walking the floor';
       patronCabBtn.hidden = entity.seatedMachineId === null;
       patronKickBtn.hidden = entity.seatedMachineId === null || entity.state !== 'PLAYING';
+      patronLogSummary.textContent = `Log (${entity.activityLog.length})`;
+      patronLogView.update(entity.activityLog);
       return;
     }
 

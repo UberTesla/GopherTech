@@ -153,6 +153,10 @@
   grid-template-columns: repeat(2, 1fr);
 }
 
+.hud-drawer-tabs-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .hud-control-strip {
   pointer-events: auto;
   display: inline-flex;

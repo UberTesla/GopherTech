@@ -1,4 +1,5 @@
 import type { CabinetFacing, CabinetModelId, Grid, GridPos, Machine, SimEventKind, SimState, SlotTech } from './types';
+import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import {
   GUEST_TUNING,
   applyJackpotHappinessAura,
@@ -279,6 +280,13 @@ export function setCabinetParHold(
     note: `${note} (Coin Test req)`,
   });
   state.machines[idx] = updated;
+  appendFloorLog(state, {
+    category: 'cabinet',
+    tone: 'warn',
+    action: 'PAR CHANGE',
+    detail: `${updated.id.toUpperCase()} ${note} (Coin Test req)`,
+    machineId: updated.id,
+  });
   emitCabinetEvent(state, updated.pos.x, updated.pos.y, note, 'warn');
   return true;
 }
@@ -319,6 +327,13 @@ export function triggerJackpotLockup(
     faultRollElapsedSec: 0,
   };
   state.machines[idx] = updated;
+  appendFloorLog(state, {
+    category: 'cabinet',
+    tone: lowCash ? 'warn' : 'ok',
+    action: 'JACKPOT',
+    detail: `${updated.id.toUpperCase()} lockup $${payout.toLocaleString()}${lowCash ? ' (low cash)' : ''}`,
+    machineId: updated.id,
+  });
   emitCabinetEvent(
     state,
     updated.pos.x,
@@ -370,6 +385,14 @@ export function completeHandPay(
     const patron = state.patrons.find((p) => p.id === machine.patronId && p.state !== 'LEAVING');
     if (patron) {
       patron.happiness = clampHappiness(getPatronHappiness(patron) + GUEST_TUNING.fastHandPayBonus);
+      appendPatronLog(
+        state,
+        patron,
+        'HAND-PAY',
+        `Paid $${payout.toLocaleString()} jackpot on ${machine.id.toUpperCase()} by ${tech.name}`,
+        'ok',
+        machine.id,
+      );
       applyJackpotHappinessAura(state, machine.pos, patron.id);
       sendPatronLeaving(patron, state.grid);
     }
@@ -377,6 +400,14 @@ export function completeHandPay(
     applyJackpotHappinessAura(state, machine.pos);
   }
 
+  appendTechLog(
+    state,
+    tech,
+    'HAND-PAY',
+    `Completed $${payout.toLocaleString()} hand-pay on ${machine.id.toUpperCase()}`,
+    'ok',
+    machine.id,
+  );
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
     initials: getStaffInitials(tech),

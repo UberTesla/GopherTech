@@ -1,4 +1,5 @@
 import type { CabinetModelId, CompKind, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
+import { appendPatronLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
 import { runCoinTest } from './hrCompliance';
 import { assignTechToMachine, releaseTechAssignments } from './overrides';
@@ -257,11 +258,13 @@ export function offerPlayersClub(
     patron.isTracked = true;
     patron.playerName = name;
     patron.happiness = clampHappiness(happiness + GUEST_TUNING.clubAcceptHappinessGain);
+    appendPatronLog(state, patron, 'CLUB JOIN', `Enrolled in Players Club as ${name}`, 'ok');
     emitGuestEvent(state, patron.x, patron.y, 'CLUB JOINED!', 'repair');
     return { joined: true, playerName: name };
   }
 
   patron.happiness = clampHappiness(happiness - GUEST_TUNING.clubDeclineHappinessDrop);
+  appendPatronLog(state, patron, 'CLUB DECLINE', `Declined Players Club (mood ${Math.round(patron.happiness)}%)`, 'warn');
   emitGuestEvent(state, patron.x, patron.y, 'DECLINED', 'warn');
   return { joined: false, reason: 'Guest declined — boost happiness first' };
 }
@@ -311,6 +314,13 @@ export function issueComp(state: SimState, patronId: string, kind: CompKind): bo
   if (def.repGain > 0) {
     state.reputation = Math.max(0, Math.min(100, state.reputation + def.repGain));
   }
+  appendPatronLog(
+    state,
+    patron,
+    'COMP',
+    `Received ${def.label} comp (-$${def.cost}, +${def.happinessGain} mood)`,
+    'ok',
+  );
   emitGuestEvent(state, patron.x, patron.y, `COMP: ${def.label.toUpperCase()}`, 'repair');
   return true;
 }
@@ -385,11 +395,27 @@ export function kickGuestFromMachine(
       patron.state = 'WALKING_TO_CABINET';
       patron.targetMachineId = candidate.id;
       patron.path = path;
+      appendPatronLog(
+        state,
+        patron,
+        reason === 'manual' ? 'SEAT CLEARED' : 'EJECTED',
+        `Moved off ${machineId.toUpperCase()} → re-seating at ${candidate.id.toUpperCase()}`,
+        'warn',
+        candidate.id,
+      );
       emitGuestEvent(state, patron.x, patron.y, 'RE-SEATING', 'warn');
       return true;
     }
   }
 
+  appendPatronLog(
+    state,
+    patron,
+    reason === 'manual' ? 'SEAT CLEARED' : 'EJECTED',
+    `Ejected from ${machineId.toUpperCase()} (${reason === 'manual' ? 'manual' : 'hard tilt'}) & leaving`,
+    'warn',
+    machineId,
+  );
   sendPatronLeaving(patron, state.grid);
   emitGuestEvent(state, patron.x, patron.y, reason === 'manual' ? 'SEAT CLEARED' : 'TILT EJECT', 'warn');
   return true;
@@ -415,6 +441,7 @@ export function moveStaffToTile(state: SimState, techId: string, x: number, y: n
   tech.path = path;
   tech.actionRemainingSec = 0;
   tech.state = 'WALKING_TO_CABINET';
+  appendTechLog(state, tech, 'STAGED', `Moving to tile (${x}, ${y})`, 'info');
   emitGuestEvent(state, x, y, 'MOVING HERE', 'repair');
   return true;
 }
@@ -458,6 +485,7 @@ export function commandStaffContextually(
     tech.override = { kind: 'FORCE_REST' };
     tech.path = path;
     tech.state = 'RESTING';
+    appendTechLog(state, tech, 'BREAK', 'Directed to break room', 'info');
     emitGuestEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
     return { ok: true, action: 'rest', message: `Sent ${tech.name} to break room` };
   }
@@ -483,6 +511,7 @@ export function commandStaffContextually(
       tech.path = path;
       tech.actionRemainingSec = 0;
       tech.state = 'WALKING_TO_CABINET';
+      appendTechLog(state, tech, 'HAND-PAY', `Dispatched for hand-pay on ${cabLabel}`, 'info', machine.id);
       emitGuestEvent(state, machine.pos.x, machine.pos.y, 'HAND-PAY', 'repair');
       return { ok: true, action: 'hand_pay', message: `Dispatched ${tech.name} for hand-pay on ${cabLabel}` };
     }

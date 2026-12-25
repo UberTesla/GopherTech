@@ -1,4 +1,5 @@
 import type { Grid, GridPos, Patron, PatronTier, SimState } from './types';
+import { appendPatronLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import {
   GUEST_TUNING,
@@ -106,6 +107,14 @@ export function spawnPatronToIdleMachine(
     trackedNetWin: 0,
   };
   state.patrons.push(patron);
+  appendPatronLog(
+    state,
+    patron,
+    'ARRIVED',
+    `Walked in targeting ${targetMachine.id.toUpperCase()}`,
+    'info',
+    targetMachine.id,
+  );
   return patron;
 }
 
@@ -126,6 +135,14 @@ export function tickPatrons(state: SimState, dtSec: number): void {
           if (machine && machine.state === 'IDLE' && !machine.needsCoinTest) {
             state.machines[machineIdx] = assignPatron(machine, patron.id);
             patron.state = 'PLAYING';
+            appendPatronLog(
+              state,
+              patron,
+              'SEATED',
+              `Started playing ${machine.id.toUpperCase()}`,
+              'info',
+              machine.id,
+            );
           } else {
             sendPatronLeaving(patron, state.grid);
           }

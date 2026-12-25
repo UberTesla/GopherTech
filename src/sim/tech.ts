@@ -1,4 +1,5 @@
 import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './types';
+import { appendFloorLog, appendTechLog } from './activityLog';
 import { PAR_HOLD_TUNING, completeHandPay, findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { kickGuestFromMachine } from './guests';
@@ -461,6 +462,7 @@ export function tickTech(
         ticket.escalated = true;
         ticket.escalatedByTechId = tech.id;
         if (techTier === '0') recordRookieShadowNeed(tech, 1);
+        appendTechLog(state, tech, 'STUMPED', `Escalated ${ticket.faultId} on ${machine.id.toUpperCase()}`, 'warn', machine.id);
         emitFloorEvent(state, machine.pos.x, machine.pos.y, 'STUMPED!', 'warn');
         return tech;
       }
@@ -565,11 +567,18 @@ export function tickTech(
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
         tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
-        if (job.kind === 'install') completeMachineInstall(state, job.machineId);
-        else if (job.kind === 'remove') completeMachineRemoval(state, job.machineId);
-        else if (job.kind === 'hand_pay') completeHandPay(state, job.machineId, tech);
+        if (job.kind === 'install') {
+          completeMachineInstall(state, job.machineId);
+          appendTechLog(state, tech, 'INSTALLED', `Installed ${job.machineId.toUpperCase()} (Coin Test req)`, 'ok', job.machineId);
+        } else if (job.kind === 'remove') {
+          completeMachineRemoval(state, job.machineId);
+          appendTechLog(state, tech, 'REMOVED', `Removed ${job.machineId.toUpperCase()} to storage`, 'info', job.machineId);
+        } else if (job.kind === 'hand_pay') completeHandPay(state, job.machineId, tech);
         else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech);
-        else restoreDonorMachine(state, job.machineId);
+        else {
+          restoreDonorMachine(state, job.machineId);
+          appendTechLog(state, tech, 'RESTORED', `Restored donor ${job.machineId.toUpperCase()}`, 'ok', job.machineId);
+        }
         resetTechToIdle(tech);
         return tech;
       }
@@ -616,6 +625,14 @@ export function tickTech(
             timestampSec: state.elapsedSec, initials: getMealInitialsForTech(state, tech),
             role: tech.role, reason: 'PART_BREAK', faultId: fault.id, note: 'Tuition tax breakage',
           });
+          appendTechLog(
+            state,
+            tech,
+            'PART BREAK',
+            `Broke ${part.replaceAll('_', ' ')} on ${ctx.machine.id.toUpperCase()} (-$${partCost})`,
+            'error',
+            ctx.machine.id,
+          );
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TUITION TAX!', 'error');
           state.machines[ctx.machineIndex] = { ...ctx.machine, state: 'AWAITING_PART' };
           tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
@@ -659,10 +676,19 @@ export function tickTech(
       state.machines[ctx.machineIndex] = rebootMachine;
       ctx.ticket.status = 'RESOLVED';
       tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
+      appendTechLog(
+        state,
+        tech,
+        'REPAIRED',
+        `Fixed ${fault.id} on ${ctx.machine.id.toUpperCase()}`,
+        'ok',
+        ctx.machine.id,
+      );
       if (ctx.ticket.escalatedByTechId && ctx.ticket.escalatedByTechId !== tech.id) {
         const trainee = state.techs.find((t) => t.id === ctx.ticket.escalatedByTechId);
         if (trainee) {
           grantFaultMastery(trainee, fault.id, TECH_TUNING.leadTeachXp);
+          appendTechLog(state, trainee, 'TRAINED', `Learned ${fault.id} from ${tech.name}`, 'ok', ctx.machine.id);
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TRAINED!', 'repair');
         }
       }
@@ -716,6 +742,13 @@ export function completeManualDiagnosis(state: SimState, machineId: string): boo
   appendMealEntry(machine, {
     timestampSec: state.elapsedSec, initials: 'OP', role: 'player',
     reason: 'PLAYER_DIAG', faultId: fault.id, note: 'Manual floor check',
+  });
+  appendFloorLog(state, {
+    category: 'cabinet',
+    tone: 'ok',
+    action: 'DIAG',
+    detail: `Manual diagnosis completed on ${machine.id.toUpperCase()} (${fault.id})`,
+    machineId: machine.id,
   });
 
   ticket.needsEscalation = false;

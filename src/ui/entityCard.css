@@ -197,6 +197,32 @@
 .hud-entity-warn-btn { border-color: var(--hud-warn); color: #fde68a; }
 .hud-entity-ok-btn { border-color: var(--hud-ok); color: #dcfce7; }
 
+.hud-entity-log-details {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hud-border);
+}
+
+.hud-entity-log-summary {
+  cursor: pointer;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--hud-muted);
+  user-select: none;
+}
+
+.hud-entity-log-details[open] > .hud-entity-log-summary {
+  color: var(--hud-text);
+  margin-bottom: 4px;
+}
+
+.hud-entity-log-details .hud-log-list {
+  max-block-size: 160px;
+}
+
 @media (max-width: 599px) {
   .hud-entity-card {
     inline-size: 100%;

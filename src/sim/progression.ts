@@ -1,4 +1,5 @@
 import type { SimState, SlotTech, StaffRoleBadge, TechTier } from './types';
+import { appendTechLog } from './activityLog';
 import { FAULT_CATALOG, FAULT_TIMING_CONFIG } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { getStaffInitials } from './meal';
@@ -297,6 +298,7 @@ export function promoteStaff(
     tech.taskPriorities = undefined;
     tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages['0'] * PROMOTION_TUNING.loyaltyWageDiscount);
     tech.promotedFromWithin = true;
+    appendTechLog(state, tech, 'PROMOTED', `Promoted ATT → Tech 0 ($${tech.wagePerHour}/hr)`, 'ok');
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
     return true;
   }
@@ -309,6 +311,7 @@ export function promoteStaff(
       tech.speed = clampStat(tech.speed + PROMOTION_TUNING.tierSpeedStep.I);
       tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages.I * PROMOTION_TUNING.loyaltyWageDiscount);
       tech.promotedFromWithin = true;
+      appendTechLog(state, tech, 'PROMOTED', `Promoted Tech 0 → Tech I ($${tech.wagePerHour}/hr)`, 'ok');
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
       return true;
     }
@@ -319,6 +322,7 @@ export function promoteStaff(
       tech.speed = clampStat(tech.speed + PROMOTION_TUNING.tierSpeedStep.II);
       tech.wagePerHour = Math.round(PROMOTION_TUNING.tierWages.II * PROMOTION_TUNING.loyaltyWageDiscount);
       tech.promotedFromWithin = true;
+      appendTechLog(state, tech, 'PROMOTED', `Promoted Tech I → Tech II ($${tech.wagePerHour}/hr)`, 'ok');
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
       return true;
     }
@@ -336,6 +340,7 @@ export function promoteStaff(
     tech.speed = clampStat(tech.speed + (branch === 'lead' ? PROMOTION_TUNING.tierSpeedStep.lead : PROMOTION_TUNING.tierSpeedStep.bench));
     tech.wagePerHour = Math.round(ROLE_DEFAULTS[nextRole].wagePerHour * PROMOTION_TUNING.loyaltyWageDiscount);
     tech.promotedFromWithin = true;
+    appendTechLog(state, tech, 'PROMOTED', `Promoted Tech II → ${branch === 'lead' ? 'Lead Tech' : 'Bench Tech'} ($${tech.wagePerHour}/hr)`, 'ok');
     emitFloorEvent(state, tech.pos.x, tech.pos.y, 'PROMOTED!', 'repair');
     return true;
   }

@@ -514,6 +514,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
         (t) => t.role === 'bench_tech' && !t.suspended && getTaskPriority(t, 'ORDERS') > 0,
       ),
     },
+    state.activityLog ?? [],
   );
 });
 

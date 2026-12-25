@@ -1,4 +1,5 @@
 import type { CabinetFacing, CabinetModelId, DisciplineLevel, FaultId, SimSpeed, SimState, StaffRole, StaffRoleBadge, TaskCategory, TechOverride, TechState, TechTier, SlotTech } from './types';
+import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { CABINET_MODELS, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
   GUEST_TUNING,
@@ -33,6 +34,14 @@ import {
 import type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
 export { BUILD_COSTS, HIRE_COSTS, WORLD_TUNING, createDefaultWorld } from './worldSetup';
 export type { PlaceableTileType, WorldStatsSnapshot } from './worldSetup';
+export {
+  ACTIVITY_LOG_TUNING,
+  appendFloorLog,
+  appendPatronLog,
+  appendTechLog,
+  formatLogTimestamp,
+} from './activityLog';
+export type { FloorLogInput } from './activityLog';
 export { COMPLIANCE_TUNING, scheduleInspector } from './compliance';
 export { isFaultMastered } from './faults';
 import {
@@ -297,6 +306,14 @@ export function tickWorld(
     if (result.winPopupAmount && result.winPopupAmount > 0) {
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.winHappinessGain);
+        appendPatronLog(
+          state,
+          seatedPatron,
+          'WIN',
+          `Won $${result.winPopupAmount.toLocaleString()} on ${result.machine.id.toUpperCase()}`,
+          'ok',
+          result.machine.id,
+        );
       }
       pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${result.winPopupAmount.toLocaleString()}!`, 'cash');
     }
@@ -305,6 +322,22 @@ export function tickWorld(
       result.machine.needsPayout = lowCash;
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.jackpotHappinessGain);
+        appendPatronLog(
+          state,
+          seatedPatron,
+          'JACKPOT',
+          `Hit $${result.jackpotHitAmount.toLocaleString()} jackpot on ${result.machine.id.toUpperCase()}${lowCash ? ' (low cash)' : ''}`,
+          lowCash ? 'warn' : 'ok',
+          result.machine.id,
+        );
+      } else {
+        appendFloorLog(state, {
+          category: 'cabinet',
+          tone: lowCash ? 'warn' : 'ok',
+          action: 'JACKPOT',
+          detail: `${result.machine.id.toUpperCase()} hit $${result.jackpotHitAmount.toLocaleString()}${lowCash ? ' (low cash)' : ''}`,
+          machineId: result.machine.id,
+        });
       }
       applyJackpotHappinessAura(state, result.machine.pos, seatedPatron?.id);
       pushEvent(
@@ -364,6 +397,24 @@ export function tickWorld(
 
     if (result.patronAbandoned) {
       state.reputation = clampReputation(state.reputation - WORLD_TUNING.patronAbandonedRepPenalty);
+      if (seatedPatron) {
+        appendPatronLog(
+          state,
+          seatedPatron,
+          'LEFT ANGRY',
+          `Abandoned ${result.machine.id.toUpperCase()} (Rep -${WORLD_TUNING.patronAbandonedRepPenalty})`,
+          'error',
+          result.machine.id,
+        );
+      } else {
+        appendFloorLog(state, {
+          category: 'guest',
+          tone: 'error',
+          action: 'LEFT ANGRY',
+          detail: `Guest abandoned ${result.machine.id.toUpperCase()}`,
+          machineId: result.machine.id,
+        });
+      }
       pushEvent(state, result.machine.pos.x, result.machine.pos.y, 'LEFT ANGRY', 'error');
     }
   }
@@ -471,15 +522,34 @@ export function placeTile(
     tile.type = 'cabinet';
     tile.walkable = false;
     tile.entityId = machine.id;
+    appendFloorLog(state, {
+      category: 'cabinet',
+      tone: 'info',
+      action: 'BUILD',
+      detail: `Queued ${CABINET_MODELS[modelId].label} ${machine.id.toUpperCase()} at (${x}, ${y})`,
+      machineId: machine.id,
+    });
     pushEvent(state, x, y, 'INSTALL QUEUED', 'warn');
   } else if (type === 'parts_cage') {
     tile.type = 'parts_cage';
     tile.walkable = false;
     tile.entityId = null;
+    appendFloorLog(state, {
+      category: 'parts',
+      tone: 'info',
+      action: 'BUILD',
+      detail: `Placed Parts Cage at (${x}, ${y})`,
+    });
   } else {
     tile.type = 'break_room';
     tile.walkable = true;
     tile.entityId = null;
+    appendFloorLog(state, {
+      category: 'system',
+      tone: 'info',
+      action: 'BUILD',
+      detail: `Placed Break Room at (${x}, ${y})`,
+    });
   }
 
   return true;
@@ -507,6 +577,7 @@ export function hireTech(state: SimState, name: string, role: StaffRole = 'green
     ...(role === 'green_tech' ? { techTier: '0' as const } : {}),
   });
   state.techs.push(tech);
+  appendTechLog(state, tech, 'HIRED', `Joined as ${role.replace('_', ' ')} (-$${cost})`, 'ok');
   return tech;
 }
 
@@ -580,6 +651,7 @@ export function fireTech(state: SimState, techId: string): boolean {
   unpairTech(state, techId);
   const [tech] = state.techs.splice(idx, 1);
   releaseTechAssignments(state, tech);
+  appendTechLog(state, tech, 'DISMISSED', 'Removed from floor roster', 'warn');
   pushEvent(state, tech.pos.x, tech.pos.y, 'DISMISSED', 'warn');
   return true;
 }
@@ -595,6 +667,7 @@ export function sendTechToRest(state: SimState, techId: string): boolean {
   tech.override = { kind: 'FORCE_REST' };
   tech.path = path;
   tech.state = 'RESTING';
+  appendTechLog(state, tech, 'BREAK', 'Sent to break room', 'info');
   pushEvent(state, tech.pos.x, tech.pos.y, 'ON BREAK', 'warn');
   return true;
 }

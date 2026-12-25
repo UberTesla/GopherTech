@@ -1,4 +1,5 @@
 import type { Grid, GridPos, Machine, PartOrder, PartStock, PartType, SimState, SlotTech } from './types';
+import { appendFloorLog, appendTechLog } from './activityLog';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
@@ -102,6 +103,12 @@ export function orderPart(
     existing.qty += qty;
     existing.cost = prevCost + cost;
     const cage = findPartsCageTile(state.grid);
+    appendFloorLog(state, {
+      category: 'parts',
+      tone: 'info',
+      action: eventText === 'AUTO-ORDER' ? 'AUTO-ORDER' : 'ORDER',
+      detail: `+${qty} ${partType.replaceAll('_', ' ')} (${rush ? 'Rush' : 'Std'}, -$${cost})`,
+    });
     emitFloorEvent(state, cage.x, cage.y, eventText ?? (rush ? 'RUSH ORDER' : 'PART ORDERED'), 'warn');
     return existing;
   }
@@ -124,6 +131,12 @@ export function orderPart(
   state.partOrders.push(order);
 
   const cage = findPartsCageTile(state.grid);
+  appendFloorLog(state, {
+    category: 'parts',
+    tone: 'info',
+    action: eventText === 'AUTO-ORDER' ? 'AUTO-ORDER' : 'ORDER',
+    detail: `${qty}× ${partType.replaceAll('_', ' ')} (${rush ? 'Rush' : 'Std'}, -$${cost})`,
+  });
   emitFloorEvent(state, cage.x, cage.y, eventText ?? (rush ? 'RUSH ORDER' : 'PART ORDERED'), 'warn');
   return order;
 }
@@ -137,6 +150,12 @@ export function cancelPartOrder(state: SimState, orderId: string): boolean {
   state.cash += refund;
 
   const cage = findPartsCageTile(state.grid);
+  appendFloorLog(state, {
+    category: 'parts',
+    tone: 'warn',
+    action: 'CANCEL ORDER',
+    detail: `Cancelled ${order.qty}× ${order.partType.replaceAll('_', ' ')} (+$${refund})`,
+  });
   emitFloorEvent(state, cage.x, cage.y, 'ORDER CANCELLED', 'warn');
   return true;
 }
@@ -150,6 +169,12 @@ export function tickPartOrders(state: SimState, dtSec: number): void {
     order.etaSec = Math.max(0, order.etaSec - dtSec);
     if (order.etaSec <= PARTS_TUNING.timerEpsilonSec) {
       state.partsInventory[order.partType].good += order.qty;
+      appendFloorLog(state, {
+        category: 'parts',
+        tone: 'ok',
+        action: 'DELIVERED',
+        detail: `${order.qty}× ${order.partType.replaceAll('_', ' ')} arrived`,
+      });
       emitFloorEvent(state, cage.x, cage.y, 'PARTS ARRIVED', 'repair');
       autoClearOosForPart(state, order.partType);
     } else {
@@ -168,6 +193,12 @@ export function recycleBrokenPart(state: SimState, partType: PartType, qty = 1):
   const credit = getPartSalvageValue(partType) * qty;
   state.cash += credit;
   const cage = findPartsCageTile(state.grid);
+  appendFloorLog(state, {
+    category: 'parts',
+    tone: 'ok',
+    action: 'RECYCLED',
+    detail: `${qty}× ${partType.replaceAll('_', ' ')} core (+$${credit})`,
+  });
   emitFloorEvent(state, cage.x, cage.y, `RECYCLED +$${credit}`, 'cash');
   return true;
 }
@@ -293,6 +324,7 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
       if (tech.actionRemainingSec > PARTS_TUNING.timerEpsilonSec) return tech;
 
       state.partsInventory[part].good += 1;
+      appendTechLog(state, tech, 'REFURBISHED', `Refurbished 1× ${part.replaceAll('_', ' ')} core`, 'ok');
       emitFloorEvent(state, tech.pos.x, tech.pos.y, 'REFURBISHED!', 'repair');
       autoClearOosForPart(state, part);
       tech.refurbPart = null;
