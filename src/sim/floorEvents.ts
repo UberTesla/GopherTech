@@ -127,25 +127,18 @@ export function triggerGlobalEvent(
   const def = FLOOR_EVENT_DEFS[id];
   const shift = getEffectiveShiftState(state);
   const list = ensureActiveEventsList(state);
-  const existing = list.find((e) => e.id === id);
-  let active: ActiveFloorEvent;
-  let refreshed = false;
-
-  if (existing) {
-    existing.name = def.name;
-    existing.remainingSec = def.durationSec;
-    existing.durationSec = def.durationSec;
-    existing.summary = def.summary;
-    active = existing;
-    refreshed = true;
+  const existingIdx = list.findIndex((e) => e.id === id);
+  const refreshed = existingIdx !== -1;
+  const active: ActiveFloorEvent = {
+    id: def.id,
+    name: def.name,
+    remainingSec: def.durationSec,
+    durationSec: def.durationSec,
+    summary: def.summary,
+  };
+  if (refreshed) {
+    list[existingIdx] = active;
   } else {
-    active = {
-      id: def.id,
-      name: def.name,
-      remainingSec: def.durationSec,
-      durationSec: def.durationSec,
-      summary: def.summary,
-    };
     list.push(active);
   }
   syncActiveEvents(state, list);

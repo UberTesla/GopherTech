@@ -18,7 +18,7 @@ import {
   getEffectiveSurpriseAuditMultiplier,
   getPartOrderCost,
   getPowerFlickerCoinTestChance,
-  getWorldStatsSnapshot,
+  getStatsSnapshot,
   maybeSampleMetrics,
   orderPart,
   rollShiftFloorEvent,
@@ -123,7 +123,7 @@ describe('Task 34: Global floor events', () => {
       'VIP_SURGE',
       'PARTS_SURGE',
     ]);
-    const snap = getWorldStatsSnapshot(state);
+    const snap = getStatsSnapshot(state);
     expect(snap.activeEvents).toHaveLength(3);
     expect(snap.activeEvent?.id).toBe('HEAT_WAVE');
 
