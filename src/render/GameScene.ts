@@ -145,6 +145,7 @@ export interface MachineInspectionSnapshot {
   readonly waitingForGaming?: number;
   readonly canDismissGaming?: boolean;
   readonly dismissGamingReason?: string;
+  readonly debugRevealHiddenCause?: boolean;
 }
 
 export interface CanvasHoverSnapshot {
