@@ -373,7 +373,7 @@ export function completeDiagnosticRepair(
       t.floorJob = null;
       t.path = [];
       t.actionRemainingSec = 0;
-      if (overriddenHere) t.override = undefined;
+      if (t.override?.kind === 'ASSIGN_MACHINE') t.override = undefined;
     }
   }
 

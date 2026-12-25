@@ -123,7 +123,7 @@ export const GUEST_TUNING = {
   parHappinessDriftPerSec: 0.18,
   clubDeclineHappinessDrop: 6,
   clubAcceptHappinessGain: 8,
-  moveStaffHoldSec: 18,
+  moveStaffHoldSec: 0,
   maxEvents: 40,
 } as const;
 
@@ -433,6 +433,13 @@ export function moveStaffToTile(state: SimState, techId: string, x: number, y: n
   if (path.length === 0 && (techTile.x !== x || techTile.y !== y)) return false;
 
   releaseTechAssignments(state, tech);
+  if (path.length === 0) {
+    tech.override = undefined;
+    tech.state = 'IDLE';
+    appendTechLog(state, tech, 'STAGED', `Already at tile (${x}, ${y})`, 'info');
+    emitGuestEvent(state, x, y, 'MOVING HERE', 'repair');
+    return true;
+  }
   tech.override = {
     kind: 'MOVE_TO_TILE',
     targetPos: { x, y },
@@ -511,6 +518,7 @@ export function commandStaffContextually(
       tech.path = path;
       tech.actionRemainingSec = 0;
       tech.state = 'WALKING_TO_CABINET';
+      tech.override = { kind: 'ASSIGN_MACHINE', targetMachineId: machine.id };
       appendTechLog(state, tech, 'HAND-PAY', `Dispatched for hand-pay on ${cabLabel}`, 'info', machine.id);
       emitGuestEvent(state, machine.pos.x, machine.pos.y, 'HAND-PAY', 'repair');
       return { ok: true, action: 'hand_pay', message: `Dispatched ${tech.name} for hand-pay on ${cabLabel}` };

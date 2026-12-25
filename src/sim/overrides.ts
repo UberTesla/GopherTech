@@ -62,9 +62,7 @@ export function releaseTechAssignments(state: SimState, tech: SlotTech): void {
   tech.refurbPart = null;
   tech.path = [];
   tech.actionRemainingSec = 0;
-  if (tech.override?.kind === 'ASSIGN_MACHINE') {
-    tech.override = undefined;
-  }
+  tech.override = undefined;
 }
 
 export function setMachineOos(

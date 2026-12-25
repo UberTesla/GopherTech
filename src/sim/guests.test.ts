@@ -132,22 +132,79 @@ describe('Task 31: guest tiers, happiness, comps, Players Club, kick & move staf
     expect(state.machines[cab3Idx].patronId).toBeNull();
   });
 
-  it('validates walkable tiles for moveStaffToTile and holds tech before resuming claiming', () => {
+  it('validates walkable tiles for moveStaffToTile and expires override immediately on arrival to resume claiming', () => {
     const state = createDefaultWorld();
     const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    state.techs = [lead];
     // (4, 5) is cab-1 (not walkable)
     expect(moveStaffToTile(state, lead.id, 4, 5)).toBe(false);
     expect(moveStaffToTile(state, lead.id, 10, 10)).toBe(true);
     expect(lead.override?.kind).toBe('MOVE_TO_TILE');
-    expect(lead.override?.holdRemainingSec).toBe(GUEST_TUNING.moveStaffHoldSec);
+    expect(lead.override?.holdRemainingSec).toBe(0);
 
-    // Walk until arrival & staging clears after holdRemainingSec
+    // Queue a faulted cabinet; lead should ignore it while walking, clear override on arrival, and claim it on next tick
+    const cabIdx = state.machines.findIndex((m) => m.id === 'cab-1');
+    state.machines[cabIdx] = triggerFault(state.machines[cabIdx], 'DOOR_OPEN_TILT');
+
+    let arrivedIdle = false;
     for (let step = 0; step < 300; step += 1) {
       tickWorld(state, 0.1, () => 0.99);
-      if (!lead.override) break;
+      if (lead.state === 'IDLE' && !lead.override) {
+        arrivedIdle = true;
+        expect(Math.round(lead.pos.x)).toBe(10);
+        expect(Math.round(lead.pos.y)).toBe(10);
+        break;
+      }
     }
-    expect(Math.round(lead.pos.x)).toBe(10);
-    expect(Math.round(lead.pos.y)).toBe(10);
+    expect(arrivedIdle).toBe(true);
+    expect(lead.override).toBeUndefined();
+
+    tickWorld(state, 0.1, () => 0.99);
+    expect(lead.state).toBe('WALKING_TO_CABINET');
+    expect(lead.assignedTicketId).not.toBeNull();
+  });
+
+  it('replaces MOVE_TO_TILE with contextual hand_pay/coin_test overrides and expires on completion', () => {
+    const state = createDefaultWorld();
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    state.techs = [lead];
+    state.cash = 5000;
+
+    // Move -> Hand-pay
+    expect(moveStaffToTile(state, lead.id, 10, 10)).toBe(true);
+    expect(lead.override?.kind).toBe('MOVE_TO_TILE');
+    expect(triggerJackpotLockup(state, 'cab-4', 1200)).toBe(true);
+    const cab4 = state.machines.find((m) => m.id === 'cab-4')!;
+    const jpRes = commandStaffContextually(state, lead.id, cab4.pos);
+    expect(jpRes.ok && jpRes.action).toBe('hand_pay');
+    expect(lead.override).toEqual({ kind: 'ASSIGN_MACHINE', targetMachineId: 'cab-4' });
+
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (state.machines.find((m) => m.id === 'cab-4')?.state === 'IDLE') break;
+    }
+    expect(state.machines.find((m) => m.id === 'cab-4')?.state).toBe('IDLE');
+    expect(lead.override).toBeUndefined();
+
+    // Move -> Coin test
+    expect(moveStaffToTile(state, lead.id, 10, 10)).toBe(true);
+    expect(lead.override?.kind).toBe('MOVE_TO_TILE');
+    const cab3Idx = state.machines.findIndex((m) => m.id === 'cab-3');
+    state.machines[cab3Idx] = {
+      ...state.machines[cab3Idx],
+      needsCoinTest: true,
+      coinTestQueued: false,
+      coinTestReason: 'SECURE_SETTING',
+    };
+    const ctRes = commandStaffContextually(state, lead.id, state.machines[cab3Idx].pos);
+    expect(ctRes.ok && ctRes.action).toBe('coin_test');
+    expect(lead.override).toEqual({ kind: 'ASSIGN_MACHINE', targetMachineId: 'cab-3' });
+
+    for (let step = 0; step < 400; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines.find((m) => m.id === 'cab-3')?.needsCoinTest) break;
+    }
+    expect(state.machines.find((m) => m.id === 'cab-3')?.needsCoinTest).toBe(false);
     expect(lead.override).toBeUndefined();
   });
 

@@ -108,7 +108,9 @@ function setTechActionTimer(tech: SlotTech, sec: number): void {
 
 function resetTechToIdle(tech: SlotTech): void {
   tech.state = 'IDLE'; tech.assignedTicketId = null; tech.floorJob = null; tech.path = []; setTechActionTimer(tech, 0);
-  if (tech.override?.kind === 'ASSIGN_MACHINE') tech.override = undefined;
+  if (tech.override?.kind === 'ASSIGN_MACHINE' || tech.override?.kind === 'MOVE_TO_TILE') {
+    tech.override = undefined;
+  }
 }
 
 function findTicketAndMachine(
@@ -245,12 +247,16 @@ export function tickTech(
 
   switch (tech.state) {
     case 'IDLE': {
-      if (tech.override?.kind === 'MOVE_TO_TILE') {
-        const remaining = (tech.override.holdRemainingSec ?? 0) - dtSec;
-        if (remaining > TECH_TUNING.timerEpsilonSec) {
-          tech.override.holdRemainingSec = remaining;
-          return tech;
-        }
+      if (
+        tech.override?.kind === 'MOVE_TO_TILE' ||
+        tech.override?.kind === 'ASSIGN_MACHINE' ||
+        tech.override?.kind === 'FORCE_REST'
+      ) {
+        tech.override = undefined;
+      } else if (
+        tech.override?.kind === 'RETURN_TO_FLOOR' &&
+        tech.stamina >= TECH_TUNING.lowStaminaThreshold
+      ) {
         tech.override = undefined;
       }
       if (tech.stamina < TECH_TUNING.lowStaminaThreshold && tech.override?.kind !== 'RETURN_TO_FLOOR') {
@@ -312,6 +318,7 @@ export function tickTech(
       if (tech.path.length > 0) return tech;
 
       if (tech.override?.kind === 'MOVE_TO_TILE') {
+        tech.override = undefined;
         tech.state = 'IDLE';
         return tech;
       }

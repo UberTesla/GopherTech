@@ -234,7 +234,7 @@ export function tryStartBenchRefurb(tech: SlotTech, state: SimState): boolean {
   if (part === null) return false;
   if (isAdjacentToPartsCage(state.grid, tech.pos)) {
     if (startBenchRefurb(tech, state, part)) {
-      if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
+      tech.override = undefined;
       return true;
     }
     return false;
@@ -244,7 +244,7 @@ export function tryStartBenchRefurb(tech: SlotTech, state: SimState): boolean {
   tech.refurbPart = part;
   tech.path = path;
   tech.state = 'WALKING_TO_PARTS';
-  if (tech.override?.kind === 'RETURN_TO_FLOOR') tech.override = undefined;
+  tech.override = undefined;
   return true;
 }
 
@@ -281,6 +281,18 @@ export function tickBenchTech(tech: SlotTech, dtSec: number, state: SimState): S
 
   switch (tech.state) {
     case 'IDLE': {
+      if (
+        tech.override?.kind === 'MOVE_TO_TILE' ||
+        tech.override?.kind === 'ASSIGN_MACHINE' ||
+        tech.override?.kind === 'FORCE_REST'
+      ) {
+        tech.override = undefined;
+      } else if (
+        tech.override?.kind === 'RETURN_TO_FLOOR' &&
+        tech.stamina >= TECH_TUNING.lowStaminaThreshold
+      ) {
+        tech.override = undefined;
+      }
       if (tech.stamina < TECH_TUNING.lowStaminaThreshold && tech.override?.kind !== 'RETURN_TO_FLOOR') {
         const path = findNearestTilePath(state.grid, tech.pos, 'break_room', false);
         if (path !== null) {

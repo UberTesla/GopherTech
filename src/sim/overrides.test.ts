@@ -136,4 +136,40 @@ describe('Out-of-Service state and staff action overrides', () => {
     expect(lead.state).toBe('WALKING_TO_CABINET');
     expect(lead.override).toEqual({ kind: 'ASSIGN_MACHINE', targetMachineId: 'cab-1' });
   });
+
+  it('expires ASSIGN_MACHINE once tilt is repaired and claims next queued ticket, and expires RETURN_TO_FLOOR above low stamina', () => {
+    const state = createDefaultWorld();
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    state.techs = [lead];
+    lead.stamina = 90;
+
+    // RETURN_TO_FLOOR expires immediately on tick when stamina >= lowStaminaThreshold
+    expect(sendTechToRest(state, lead.id)).toBe(true);
+    expect(recallTechToFloor(state, lead.id)).toBe(true);
+    expect(lead.override).toEqual({ kind: 'RETURN_TO_FLOOR' });
+    tickWorld(state, 0.1, () => 0.99);
+    expect(lead.override).toBeUndefined();
+
+    // ASSIGN_MACHINE expires once cab-1 is repaired, and lead immediately picks up cab-2
+    const cab1Idx = state.machines.findIndex((m) => m.id === 'cab-1');
+    const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
+    state.machines[cab1Idx] = triggerFault(state.machines[cab1Idx], 'DOOR_OPEN_TILT');
+    state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'DOOR_OPEN_TILT');
+    expect(assignTechToMachine(state, lead.id, 'cab-1')).toBe(true);
+    expect(lead.override).toEqual({ kind: 'ASSIGN_MACHINE', targetMachineId: 'cab-1' });
+
+    for (let step = 0; step < 500; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      const cab1 = state.machines.find((m) => m.id === 'cab-1')!;
+      if (cab1.state === 'REBOOTING' || cab1.state === 'IDLE') break;
+    }
+    expect(lead.override).toBeUndefined();
+    expect(['REBOOTING', 'IDLE']).toContain(state.machines.find((m) => m.id === 'cab-1')!.state);
+
+    tickWorld(state, 0.1, () => 0.99);
+    expect(lead.assignedTicketId).not.toBeNull();
+    const ticket = state.tickets.find((t) => t.id === lead.assignedTicketId)!;
+    expect(ticket.machineId).toBe('cab-2');
+    expect(lead.override).toBeUndefined();
+  });
 });

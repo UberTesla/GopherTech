@@ -193,9 +193,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
       if (adj !== null) {
         const path = findPath(state.grid, techTile, adj);
         if (path.length > 0 || (techTile.x === adj.x && techTile.y === adj.y)) {
-          if (tech.assignedTicketId !== null || tech.floorJob !== null) {
-            releaseTechAssignments(state, tech);
-          }
+          releaseTechAssignments(state, tech);
           if (updated.assignedTechId !== null && updated.assignedTechId !== tech.id) {
             const other = state.techs.find((t) => t.id === updated.assignedTechId);
             if (other && other.floorJob?.machineId === machineId && other.floorJob.kind === 'coin_test') {
@@ -208,6 +206,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
           tech.path = path;
           tech.actionRemainingSec = 0;
           tech.state = 'WALKING_TO_CABINET';
+          tech.override = { kind: 'ASSIGN_MACHINE', targetMachineId: machineId };
         }
       }
     }
