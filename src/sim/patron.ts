@@ -1,12 +1,14 @@
 import type { Grid, GridPos, Patron, PatronTier, SimState } from './types';
-import { appendPatronLog } from './activityLog';
+import { appendPatronLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import {
   GUEST_TUNING,
   PATRON_TIER_CONFIG,
+  getPatronDisplayName,
 } from './guests';
 import { assignPatron } from './machine';
 import { findPath } from './pathfinding';
+import { getOnDutyRoomStaff } from './roomConfig';
 import { getEffectiveShiftState, getShiftModifier } from './shiftConfig';
 
 export const PATRON_TUNING = {
@@ -194,6 +196,17 @@ export function tickPatrons(state: SimState, dtSec: number): void {
               faultRollElapsedSec: 0,
               frustrationSec: 0,
             };
+            const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
+            if (cashier) {
+              appendTechLog(
+                state,
+                cashier,
+                'TITO CASH-OUT',
+                `Redeemed voucher for ${getPatronDisplayName(patron)} (${machine.id.toUpperCase()})`,
+                'ok',
+                machine.id,
+              );
+            }
             sendPatronLeaving(patron, state.grid);
           }
         }

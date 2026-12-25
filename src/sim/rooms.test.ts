@@ -22,6 +22,7 @@ import {
 } from './world';
 import { completeHandPay } from './cabinets';
 import { getPatronHappiness } from './guests';
+import { tickPatrons } from './patron';
 import { createTech } from './techHelpers';
 import { claimNextTicket } from './tech';
 
@@ -224,5 +225,89 @@ describe('Task 35: Casino Rooms & Support Staff', () => {
     expect(getRelevantFaultsForRole('cage_cashier')).toEqual([]);
     expect(getRelevantFaultsForRole('cocktail_server')).toEqual([]);
     expect(getRelevantFaultsForRole('club_host')).toEqual([]);
+  });
+
+  it('logs club_host pitches (even roaming without desk) and passive desk enrollments', () => {
+    const state = createDefaultWorld();
+    const host = hireTech(state, 'Avery Price', 'club_host')!;
+    const cab = state.machines[0];
+    state.patrons.push({
+      id: 'p-host-1',
+      x: cab.pos.x,
+      y: cab.pos.y,
+      state: 'PLAYING',
+      targetMachineId: cab.id,
+      path: [],
+      patience: 100,
+      sessionRemainingSec: 120,
+      tier: 'bronze',
+      happiness: 90,
+      isTracked: false,
+    });
+
+    // Works without players_club_desk unlocked
+    tickSupportStaff(host, 0.5, state, () => 0);
+    expect(host.floorJob?.kind).toBe('host_pitch');
+    for (let i = 0; i < 40 && host.floorJob !== null; i += 1) {
+      tickSupportStaff(host, 0.5, state, () => 0);
+    }
+    expect(host.activityLog?.some((e) => e.action === 'CLUB PITCH')).toBe(true);
+
+    // Passive desk enrollment also logs DESK ENROLL on the on-duty club_host
+    expect(unlockRoom(state, 'players_club_desk').ok).toBe(true);
+    state.patrons.push({
+      id: 'p-host-2',
+      x: cab.pos.x,
+      y: cab.pos.y,
+      state: 'PLAYING',
+      targetMachineId: cab.id,
+      path: [],
+      patience: 100,
+      sessionRemainingSec: 120,
+      tier: 'bronze',
+      happiness: 90,
+      isTracked: false,
+    });
+    tickRoomEffects(state, 5, () => 0);
+    expect(host.activityLog?.some((e) => e.action === 'DESK ENROLL')).toBe(true);
+  });
+
+  it('logs cage_cashier ON POST, PREP PAYOUT, VERIFIED PAYOUT, and TITO CASH-OUT', () => {
+    const state = createDefaultWorld();
+    expect(unlockRoom(state, 'main_cage').ok).toBe(true);
+    const cashier = hireTech(state, 'Morgan Sato', 'cage_cashier')!;
+
+    // Walk cashier to main_cage and log ON POST
+    for (let i = 0; i < 60; i += 1) {
+      tickSupportStaff(cashier, 0.5, state, () => 0.5);
+      if (cashier.activityLog?.some((e) => e.action === 'ON POST')) break;
+    }
+    expect(cashier.activityLog?.some((e) => e.action === 'ON POST')).toBe(true);
+
+    // Jackpot lockup & hand-pay log PREP PAYOUT + VERIFIED PAYOUT
+    const cab = state.machines[0];
+    expect(triggerJackpotLockup(state, cab.id, 1500)).toBe(true);
+    expect(cashier.activityLog?.some((e) => e.action === 'PREP PAYOUT')).toBe(true);
+    const att = state.techs.find((t) => t.role === 'attendant')!;
+    expect(completeHandPay(state, cab.id, att)).toBe(true);
+    expect(cashier.activityLog?.some((e) => e.action === 'VERIFIED PAYOUT')).toBe(true);
+
+    // Patron session completion logs TITO CASH-OUT
+    state.machines[0] = { ...state.machines[0], state: 'IN_USE', patronId: 'p-cashout' };
+    state.patrons.push({
+      id: 'p-cashout',
+      x: cab.pos.x,
+      y: cab.pos.y,
+      state: 'PLAYING',
+      targetMachineId: cab.id,
+      path: [],
+      patience: 100,
+      sessionRemainingSec: 0.1,
+      tier: 'bronze',
+      happiness: 80,
+      isTracked: false,
+    });
+    tickPatrons(state, 1);
+    expect(cashier.activityLog?.some((e) => e.action === 'TITO CASH-OUT')).toBe(true);
   });
 });

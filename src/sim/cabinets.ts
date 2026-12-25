@@ -12,7 +12,7 @@ import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath, isInBounds, isWalkableTile } from './pathfinding';
 import { sendPatronLeaving } from './patron';
-import { getMainCagePayoutBuffer } from './roomConfig';
+import { getMainCagePayoutBuffer, getOnDutyRoomStaff } from './roomConfig';
 import { recordShiftMetric } from './shiftConfig';
 import { grantTipBoost } from './techHelpers';
 
@@ -355,6 +355,17 @@ export function triggerJackpotLockup(
     faultRollElapsedSec: 0,
   };
   state.machines[idx] = updated;
+  const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
+  if (cashier) {
+    appendTechLog(
+      state,
+      cashier,
+      'PREP PAYOUT',
+      `Prepared $${payout.toLocaleString()} hand-pay tray for ${updated.id.toUpperCase()}`,
+      'info',
+      updated.id,
+    );
+  }
   appendFloorLog(state, {
     category: 'cabinet',
     tone: lowCash ? 'warn' : 'ok',
@@ -437,6 +448,17 @@ export function completeHandPay(
     'ok',
     machine.id,
   );
+  const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
+  if (cashier) {
+    appendTechLog(
+      state,
+      cashier,
+      'VERIFIED PAYOUT',
+      `Verified $${payout.toLocaleString()} hand-pay on ${updated.id.toUpperCase()} (faster clear)`,
+      'ok',
+      updated.id,
+    );
+  }
   appendMealEntry(updated, {
     timestampSec: state.elapsedSec,
     initials: getStaffInitials(tech),

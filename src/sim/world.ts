@@ -385,6 +385,7 @@ export {
   getBreakRoomRecoveryMultiplier,
   getHandPayDurationMultiplier,
   getMainCagePayoutBuffer,
+  getOnDutyRoomStaff,
   getRoom,
   hasRoom,
   isRoomStaffed,

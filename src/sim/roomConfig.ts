@@ -1,4 +1,4 @@
-import type { CasinoRoom, CasinoRoomId, SimState, StaffRole } from './types';
+import type { CasinoRoom, CasinoRoomId, SimState, SlotTech, StaffRole } from './types';
 import { isTechOnDuty } from './shiftConfig';
 
 export const CASINO_ROOM_IDS: readonly CasinoRoomId[] = [
@@ -145,6 +145,16 @@ export function countRoomStaff(
     }
   }
   return count;
+}
+
+export function getOnDutyRoomStaff(
+  state: Pick<SimState, 'techs' | 'shiftState' | 'rooms'>,
+  roomId: CasinoRoomId,
+): SlotTech[] {
+  if (!hasRoom(state, roomId)) return [];
+  const role = CASINO_ROOM_DEFS[roomId].staffRole;
+  if (role === null) return [];
+  return state.techs.filter((tech) => tech.role === role && isTechOnDuty(state, tech));
 }
 
 export function isRoomStaffed(

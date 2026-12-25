@@ -9,7 +9,7 @@ import {
   CASINO_ROOM_DEFS,
   CASINO_ROOM_IDS,
   ROOM_TUNING,
-  countRoomStaff,
+  getOnDutyRoomStaff,
   getRoom,
   hasRoom,
   isRoomStaffed,
@@ -291,7 +291,8 @@ export function tickRoomEffects(state: SimState, dtSec: number, rng: () => numbe
   // Players Club Desk passive enrollment (works even without Club Host, stronger with host)
   const clubDesk = getRoom(state, 'players_club_desk');
   if (clubDesk) {
-    const hostCount = countRoomStaff(state, 'players_club_desk');
+    const hosts = getOnDutyRoomStaff(state, 'players_club_desk');
+    const hostCount = hosts.length;
     const chance = (hostCount > 0
       ? ROOM_TUNING.clubDeskPassiveChancePerSec * 2.2
       : ROOM_TUNING.clubDeskPassiveChancePerSec) * dtSec;
@@ -299,7 +300,19 @@ export function tickRoomEffects(state: SimState, dtSec: number, rng: () => numbe
       const candidate = pickClubDeskCandidate(state, getRoomAnchor(clubDesk));
       if (candidate) {
         candidate.clubPitchCooldownUntilSec = state.elapsedSec + ROOM_TUNING.clubDeskPitchCooldownSec;
-        offerPlayersClub(state, candidate.id, rng, hostCount > 0 ? ROOM_TUNING.clubHostBonusChance : 0);
+        const res = offerPlayersClub(state, candidate.id, rng, hostCount > 0 ? ROOM_TUNING.clubHostBonusChance : 0);
+        if (hosts[0]) {
+          appendTechLog(
+            state,
+            hosts[0],
+            res.joined ? 'DESK ENROLL' : 'DESK PITCH',
+            res.joined
+              ? `Enrolled ${res.playerName ?? candidate.id} at Club Desk`
+              : `Guest declined Club Desk pitch (${candidate.id})`,
+            res.joined ? 'ok' : 'info',
+            candidate.targetMachineId ?? undefined,
+          );
+        }
       }
     }
   }
@@ -416,7 +429,22 @@ export function tickSupportStaff(
           tryDeliverPassiveDrink(state, patron, tech);
         } else {
           patron.clubPitchCooldownUntilSec = state.elapsedSec + ROOM_TUNING.clubDeskPitchCooldownSec;
-          offerPlayersClub(state, patron.id, rng, ROOM_TUNING.clubHostBonusChance);
+          const res = offerPlayersClub(
+            state,
+            patron.id,
+            rng,
+            hasRoom(state, 'players_club_desk') ? ROOM_TUNING.clubHostBonusChance : 0,
+          );
+          appendTechLog(
+            state,
+            tech,
+            'CLUB PITCH',
+            res.joined
+              ? `Enrolled ${res.playerName ?? patron.id} in Players Club`
+              : `Guest declined Players Club (${patron.id})`,
+            res.joined ? 'ok' : 'info',
+            patron.targetMachineId ?? undefined,
+          );
         }
       }
       return;
@@ -428,6 +456,17 @@ export function tickSupportStaff(
     const arrived = advanceAlongPath(tech, dtSec);
     if (arrived) {
       tech.state = 'IDLE';
+      const stationId: CasinoRoomId | null =
+        tech.role === 'cage_cashier'
+          ? 'main_cage'
+          : tech.role === 'cocktail_server'
+            ? 'service_bar'
+            : tech.role === 'club_host'
+              ? 'players_club_desk'
+              : null;
+      if (stationId && hasRoom(state, stationId)) {
+        appendTechLog(state, tech, 'ON POST', `Stationed at ${CASINO_ROOM_DEFS[stationId].label}`, 'info');
+      }
     }
     return;
   }
@@ -465,7 +504,6 @@ export function tickSupportStaff(
 
   if (tech.role === 'club_host') {
     const desk = getRoom(state, 'players_club_desk');
-    if (!desk) return;
     const candidate = pickClubDeskCandidate(state, tech.pos);
     if (candidate && candidate.targetMachineId) {
       const machine = state.machines.find((m) => m.id === candidate.targetMachineId);
@@ -482,6 +520,8 @@ export function tickSupportStaff(
       }
       return;
     }
-    sendSupportToRoom(tech, state, desk);
+    if (desk) {
+      sendSupportToRoom(tech, state, desk);
+    }
   }
 }

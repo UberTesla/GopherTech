@@ -407,7 +407,13 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
               ? 'Serving Drink'
               : entity.tipBoostTimer > 0
                 ? 'TIP BOOST!'
-                : entity.state.replaceAll('_', ' ');
+                : entity.state === 'IDLE' && entity.role === 'cage_cashier'
+                  ? 'Staffing Main Cage'
+                  : entity.state === 'IDLE' && entity.role === 'club_host'
+                    ? 'Staffing Club Desk'
+                    : entity.state === 'IDLE' && entity.role === 'cocktail_server'
+                      ? 'Tending Service Bar'
+                      : entity.state.replaceAll('_', ' ');
       const machinePart = entity.currentMachineId ? ` · ${entity.currentMachineId.toUpperCase()}` : '';
       const partCarry = entity.carriedPart ? ` · Carrying ${entity.carriedPart.replaceAll('_', ' ')}` : '';
       techTaskEl.textContent = `${taskBase}${machinePart}${partCarry}`;
