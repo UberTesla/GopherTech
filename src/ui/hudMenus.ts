@@ -52,6 +52,7 @@ export class DrawerManager {
     el.id = id;
     el.setAttribute('aria-label', title);
     el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
     if (SUPPORTS_POPOVER) {
       el.setAttribute('popover', 'auto');

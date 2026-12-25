@@ -61,6 +61,7 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
   card.setAttribute('aria-label', 'Entity details');
   card.hidden = true;
   card.addEventListener('pointerdown', (e) => e.stopPropagation());
+  card.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
   // Header
   const header = createEl('div', 'hud-entity-header');

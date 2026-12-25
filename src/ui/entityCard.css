@@ -1,6 +1,7 @@
 .hud-entity-card {
   pointer-events: auto;
   inline-size: min(320px, 100%);
+  max-block-size: calc(100dvh - 134px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -9,6 +10,7 @@
   border-radius: 12px;
   background: var(--hud-bg);
   backdrop-filter: blur(8px);
+  overflow: hidden;
 }
 
 .hud-entity-card[hidden],
@@ -17,6 +19,7 @@
 }
 
 .hud-entity-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -73,9 +76,16 @@
 }
 
 .hud-entity-pane {
+  flex: 1 1 auto;
+  min-block-size: 0;
   display: flex;
   flex-direction: column;
   gap: 7px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  padding-inline-end: 2px;
 }
 
 .hud-entity-line {
@@ -170,8 +180,7 @@
 @media (max-width: 599px) {
   .hud-entity-card {
     inline-size: 100%;
-    max-block-size: 42dvh;
-    overflow-y: auto;
+    max-block-size: 50dvh;
   }
 }
 
@@ -185,7 +194,6 @@
       calc(8px + env(safe-area-inset-left, 0px));
     inline-size: clamp(256px, 35vw, 316px);
     max-block-size: calc(100dvh - 110px);
-    overflow-y: auto;
     z-index: 20;
   }
 }
@@ -200,7 +208,6 @@
       calc(14px + env(safe-area-inset-left, 0px));
     inline-size: clamp(300px, 23vw, 356px);
     max-block-size: calc(100dvh - 134px);
-    overflow-y: auto;
     z-index: 20;
   }
 }
