@@ -194,6 +194,7 @@ export {
   debugAdvanceShift,
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
+  debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
   debugMasterCoreFaults,

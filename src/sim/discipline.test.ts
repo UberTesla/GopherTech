@@ -6,6 +6,7 @@ import {
   clearDisciplineStep,
   completeInternalAudit,
   createDefaultWorld,
+  debugIssueGamingFine,
   formatDottedInitials,
   getActiveTaskOrder,
   getEffectivePrioritySlotCap,
@@ -166,5 +167,29 @@ describe('Structured discipline log', () => {
     expect(state.disciplineLog![DISCIPLINE_LOG_TUNING.maxEntries - 1].reason).toBe(
       `Entry ${DISCIPLINE_LOG_TUNING.maxEntries + overflow - 1}`,
     );
+  });
+
+  it('issues debug Gaming fines and logs cash, rep, MEAL, activity, and discipline entries', () => {
+    const state = createDefaultWorld();
+    const green = state.techs.find((t) => t.role === 'green_tech')!;
+    green.techTier = 'I';
+    const cab = state.machines[0];
+    const cashBefore = state.cash;
+    const repBefore = state.reputation;
+
+    const res = debugIssueGamingFine(state, 'moderate', cab.id, green.id);
+    expect(res.tier).toBe('moderate');
+    expect(res.cashFine).toBeGreaterThan(0);
+    expect(res.repHit).toBeGreaterThan(0);
+    expect(state.cash).toBe(cashBefore - res.cashFine);
+    expect(state.reputation).toBe(repBefore - res.repHit);
+
+    expect(state.activityLog?.some((e) => e.action === 'GAMING FINE' && e.machineId === cab.id)).toBe(true);
+    expect(cab.mealLog.some((e) => e.reason === 'GAMING_FINE')).toBe(true);
+    expect(
+      state.disciplineLog?.some(
+        (e) => e.staffId === green.id && e.issuedBy === 'gaming' && e.action === 'verbal',
+      ),
+    ).toBe(true);
   });
 });

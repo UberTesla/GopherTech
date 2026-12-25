@@ -3,7 +3,7 @@ import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { FAULT_CATALOG } from '../sim/faults';
-import type { FaultId, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
+import type { FaultId, GamingFineTier, PatronTier, PrioritySlotCapMode, ShiftName } from '../sim/types';
 import { FAULT_META } from './inspector';
 
 export interface DebugPanelCallbacks {
@@ -36,6 +36,7 @@ export interface DebugPanelCallbacks {
   onFlagMultipleCoinTests?: () => void;
   onSetPrioritySlotCap?: (mode: PrioritySlotCapMode) => void;
   onLogSampleDiscipline?: (kind: 'verbal' | 'written' | 'internal_audit') => void;
+  onIssueGamingFine?: (tier: GamingFineTier, machineId?: string) => void;
 }
 
 export interface DebugPanelController {
@@ -265,6 +266,9 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Master Faults', () => callbacks.onMasterCoreFaults?.(), 'accent'),
     makeDebugBtn('Toggle Lead', () => callbacks.onToggleLeadSuspend?.(), 'warn'),
     makeDebugBtn('Happy Anon', () => callbacks.onSpawnHappyAnonGuest?.(), 'ok'),
+    makeDebugBtn('Fine: Minor', () => callbacks.onIssueGamingFine?.('minor', cabSelect.value || undefined), 'warn'),
+    makeDebugBtn('Fine: Mod', () => callbacks.onIssueGamingFine?.('moderate', cabSelect.value || undefined), 'danger'),
+    makeDebugBtn('Fine: Major', () => callbacks.onIssueGamingFine?.('major', cabSelect.value || undefined), 'danger'),
   );
 
   // 10. Task 33: Shifts & Sweeps

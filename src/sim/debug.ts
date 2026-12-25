@@ -1,4 +1,4 @@
-import type { CabinetFacing, FaultId, InspectorStatus, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
+import type { CabinetFacing, FaultId, GamingFineTier, InspectorStatus, PatronTier, PrioritySlotCapMode, ShiftName, ShiftRecapEntry, SimSpeed, SimState } from './types';
 import {
   PAR_HOLD_TUNING,
   clampEconomyBalance,
@@ -24,7 +24,7 @@ import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { autoClearOosForPart, releaseTechAssignments } from './overrides';
 import { PART_TYPES, isConsumablePart, tickPartOrders } from './parts';
 import { spawnPatronToIdleMachine } from './patron';
-import { runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
+import { applyGamingFine, runPayForSkillsCheck, setFloorPolicy, triggerSurpriseGamingAudit } from './policies';
 import { POLICY_TUNING, clampGamingMood } from './policyConfig';
 import { getStaffRoleLabel } from './progression';
 import { transitionToShift } from './shifts';
@@ -583,4 +583,13 @@ export function debugLogSampleDiscipline(
     levelAfter: tech.disciplineLevel,
   });
   return { staffName: entry.staffName, action: entry.action };
+}
+
+export function debugIssueGamingFine(
+  state: SimState,
+  tier: GamingFineTier,
+  machineId?: string,
+  techId?: string,
+): { tier: GamingFineTier; cashFine: number; repHit: number } {
+  return applyGamingFine(state, tier, `Debug ${tier} Gaming fine`, machineId, techId);
 }

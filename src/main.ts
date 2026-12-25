@@ -19,6 +19,7 @@ import {
   debugAdvanceShift,
   debugDeliverPartOrders,
   debugFlagMultipleCoinTests,
+  debugIssueGamingFine,
   debugJumpToShift,
   debugLogSampleDiscipline,
   debugMasterCoreFaults,
@@ -636,6 +637,42 @@ export const hud = initHud({
         res
           ? `[DEBUG] Logged ${res.action.toUpperCase()} for ${res.staffName}`
           : '[DEBUG] No staff available for discipline entry',
+      );
+    },
+    onIssueGamingFine: (tier, machineId) => {
+      const targetCab = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const targetTech = gameScene.getSelectedTechId() ?? undefined;
+      const res = debugIssueGamingFine(gameScene.getSimState(), tier, targetCab, targetTech);
+      gameScene.notifyHud();
+      hud.announce(
+        `[DEBUG] ${res.tier.toUpperCase()} Gaming fine: -$${res.cashFine}, Rep -${res.repHit}${targetCab ? ` (${targetCab.toUpperCase()})` : ''}`,
+      );
+    },
+    onSetPrioritySlotCap: (mode) => {
+      const maxSlots = debugSetPrioritySlotCap(gameScene.getSimState(), mode);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Priority Slot Cap -> ${mode === 'full' ? `Full (${maxSlots})` : maxSlots}`);
+    },
+    onLogSampleDiscipline: (kind) => {
+      const res = debugLogSampleDiscipline(
+        gameScene.getSimState(),
+        kind,
+        gameScene.getSelectedTechId() ?? undefined,
+      );
+      gameScene.notifyHud();
+      hud.announce(
+        res
+          ? `[DEBUG] Logged ${res.action.toUpperCase()} for ${res.staffName}`
+          : '[DEBUG] No staff available for discipline entry',
+      );
+    },
+    onIssueGamingFine: (tier, machineId) => {
+      const targetCab = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const targetTech = gameScene.getSelectedTechId() ?? undefined;
+      const res = debugIssueGamingFine(gameScene.getSimState(), tier, targetCab, targetTech);
+      gameScene.notifyHud();
+      hud.announce(
+        `[DEBUG] ${res.tier.toUpperCase()} Gaming fine: -$${res.cashFine}, Rep -${res.repHit}${targetCab ? ` (${targetCab.toUpperCase()})` : ''}`,
       );
     },
   },
