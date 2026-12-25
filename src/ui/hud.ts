@@ -110,6 +110,9 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.5.0';
+const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
+
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 
 function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -162,7 +165,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   const boardChipText = createEl('span', 'hud-board-chip-text', '');
   boardChip.append(boardRing.element, boardChipText);
   boardChip.hidden = true;
-  topBar.append(statsWrap, boardChip);
+
+  const versionPill = createEl('span', 'hud-version-pill');
+  versionPill.dataset.tooltip = `GopherTech v${APP_VERSION} (${APP_COMMIT})`;
+  versionPill.setAttribute('aria-label', `Version ${APP_VERSION}, commit ${APP_COMMIT}`);
+  versionPill.append(
+    createEl('span', 'hud-version-ver', `v${APP_VERSION}`),
+    createEl('span', 'hud-version-commit', `· ${APP_COMMIT}`),
+  );
+
+  topBar.append(statsWrap, boardChip, versionPill);
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
