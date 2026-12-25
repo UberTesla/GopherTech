@@ -18,7 +18,7 @@ export const ROLE_DEFAULTS: Readonly<
   attendant: { skill: 40, speed: 82, stamina: 100, patience: 70, wagePerHour: 15 },
   green_tech: { skill: 42, speed: 55, stamina: 100, patience: 50, wagePerHour: 24 },
   lead_tech: { skill: 88, speed: 65, stamina: 100, patience: 75, wagePerHour: 45 },
-  bench_tech: { skill: 72, speed: 50, stamina: 100, patience: 65, wagePerHour: 28 },
+  bench_tech: { skill: 72, speed: 50, stamina: 100, patience: 65, wagePerHour: 52 },
 };
 
 export const DEFAULT_KNOWN_FAULTS: Readonly<Record<StaffRole, Partial<Record<FaultId, number>>>> = {

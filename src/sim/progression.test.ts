@@ -102,6 +102,8 @@ describe('tech hierarchy, promote from within, full names, and MEAL ink', () => 
     expect(green.role).toBe('bench_tech');
     expect(getStaffRoleBadge(green)).toBe('BENCH');
     expect(green.wagePerHour).toBeLessThan(ROLE_DEFAULTS.bench_tech.wagePerHour);
+    expect(ROLE_DEFAULTS.bench_tech.wagePerHour).toBeGreaterThan(ROLE_DEFAULTS.lead_tech.wagePerHour);
+    expect(green.wagePerHour).toBeGreaterThan(att.wagePerHour);
   });
 
   it('migrates legacy saves missing techTier and records authorRole for MEAL ink classes', () => {

@@ -46,7 +46,7 @@ export const WORLD_TUNING = {
 } as const;
 
 export const HIRE_COSTS: Readonly<Record<StaffRole, number>> = {
-  attendant: 300, green_tech: 500, lead_tech: 1200, bench_tech: 650,
+  attendant: 300, green_tech: 500, lead_tech: 1200, bench_tech: 1400,
 };
 
 export const BUILD_COSTS: Readonly<Record<PlaceableTileType, number>> = {
