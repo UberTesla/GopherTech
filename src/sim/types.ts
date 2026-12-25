@@ -82,7 +82,13 @@ export interface DisciplineRecord {
   readonly timestampSec: number;
 }
 
-export type CoinTestReason = 'RAM_CLEAR' | 'CPU_SWAP' | 'SECURE_SETTING';
+export type CoinTestReason =
+  | 'RAM_CLEAR'
+  | 'CPU_SWAP'
+  | 'SECURE_SETTING'
+  | 'INSTALL'
+  | 'MOVE'
+  | 'CONVERSION';
 
 export type FaultSeverity = 1 | 2 | 3;
 
@@ -195,12 +201,13 @@ export interface Machine {
   diagnosticSession?: DiagnosticSession;
   faultIdentified?: boolean;
   needsCoinTest?: boolean;
+  coinTestQueued?: boolean;
   coinTestReason?: CoinTestReason;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }
 
-export type FloorJobKind = 'install' | 'remove' | 'restore_donor';
+export type FloorJobKind = 'install' | 'remove' | 'restore_donor' | 'coin_test';
 
 export interface TechFloorJob {
   machineId: string;

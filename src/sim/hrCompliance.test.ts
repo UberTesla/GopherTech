@@ -7,14 +7,18 @@ import {
   clearDisciplineStep,
   completeDiagnosticRepair,
   createDefaultWorld,
+  deployStoredMachine,
   forceReopenWithoutCoinTest,
   getMealInitialsForTech,
   getPromotionEligibility,
   issueDiscipline,
+  moveMachine,
   pairTechs,
+  placeTile,
   reinstateStaff,
   runCoinTest,
   startDiagnosticSession,
+  storeMachine,
   suspendStaff,
   swapPartFromDonor,
   tickWorld,
@@ -139,9 +143,27 @@ describe('tech pairing, progressive discipline, suspend staff, and coin-test com
     state.machines.forEach((m) => { if (m.id !== 'cab-1') m.state = 'POWERED_OFF'; });
     expect(spawnPatronToIdleMachine(state, 'patron-blocked', () => 0)).toBeNull();
 
-    // runCoinTest clears flag and writes red-ink COIN_TEST_OK MEAL entry
+    // Does NOT auto-complete during tickWorld before being queued
+    state.techs = [lead];
+    for (let step = 0; step < 60; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+    }
+    expect(state.machines[cab1Idx].needsCoinTest).toBe(true);
+    expect(state.machines[cab1Idx].coinTestQueued).toBeFalsy();
+
+    // runCoinTest queues a tech job instead of completing instantaneously
     expect(runCoinTest(state, 'cab-1', lead.id)).toBe(true);
+    expect(state.machines[cab1Idx].needsCoinTest).toBe(true);
+    expect(state.machines[cab1Idx].coinTestQueued).toBe(true);
+    expect(lead.floorJob?.kind).toBe('coin_test');
+
+    // Once the tech walks over and completes the timed verification, it clears with red-ink MEAL log
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines[cab1Idx].needsCoinTest) break;
+    }
     expect(state.machines[cab1Idx].needsCoinTest).toBe(false);
+    expect(state.machines[cab1Idx].coinTestQueued).toBe(false);
     const meal = state.machines[cab1Idx].mealLog.at(-1)!;
     expect(meal.reason).toBe('COIN_TEST_OK');
     expect(getMealInkClass(meal)).toBe('meal-ink-tech');
@@ -173,5 +195,60 @@ describe('tech pairing, progressive discipline, suspend staff, and coin-test com
     const violation = state.machines[cab2Idx].mealLog.at(-1)!;
     expect(violation.reason).toBe('GAMING_VIOLATION');
     expect(getMealInkClass(violation)).toBe('meal-ink-gaming');
+  });
+
+  it('requires a queued tech coin test after install, move, and redeploy', () => {
+    const state = createDefaultWorld();
+    const lead = state.techs.find((t) => t.role === 'lead_tech')!;
+    state.techs = [lead];
+    state.cash = 10_000;
+
+    // New cabinet install -> sets needsCoinTest with reason INSTALL
+    expect(placeTile(state, 0, 0, 'cabinet')).toBe(true);
+    const newCab = state.machines.find((m) => m.pos.x === 0 && m.pos.y === 0)!;
+    expect(newCab.coinTestReason).toBe('INSTALL');
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines.find((m) => m.id === newCab.id)?.pendingInstall) break;
+    }
+    const afterInstall = state.machines.find((m) => m.id === newCab.id)!;
+    expect(afterInstall.pendingInstall).toBe(false);
+    expect(afterInstall.needsCoinTest).toBe(true);
+    expect(afterInstall.coinTestReason).toBe('INSTALL');
+    expect(afterInstall.coinTestQueued).toBe(false);
+
+    // Move cabinet -> sets needsCoinTest with reason MOVE once re-installed
+    expect(moveMachine(state, 'cab-1', 5, 0)).toBe(true);
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
+    }
+    const afterMove = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(afterMove.needsCoinTest).toBe(true);
+    expect(afterMove.coinTestReason).toBe('MOVE');
+
+    // Queue coin test for cab-1 and confirm tech completes it
+    expect(runCoinTest(state, 'cab-1')).toBe(true);
+    expect(runCoinTest(state, 'cab-1')).toBe(false); // already queued
+    for (let step = 0; step < 400; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines.find((m) => m.id === 'cab-1')?.needsCoinTest) break;
+    }
+    expect(state.machines.find((m) => m.id === 'cab-1')!.needsCoinTest).toBe(false);
+
+    // Store and redeploy -> requires INSTALL coin test again
+    expect(storeMachine(state, 'cab-1')).toBe(true);
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (state.storedMachines.some((m) => m.id === 'cab-1')) break;
+    }
+    expect(deployStoredMachine(state, 'cab-1', 7, 0)).toBe(true);
+    for (let step = 0; step < 300; step += 1) {
+      tickWorld(state, 0.1, () => 0.99);
+      if (!state.machines.find((m) => m.id === 'cab-1')?.pendingInstall) break;
+    }
+    const afterRedeploy = state.machines.find((m) => m.id === 'cab-1')!;
+    expect(afterRedeploy.needsCoinTest).toBe(true);
+    expect(afterRedeploy.coinTestReason).toBe('INSTALL');
   });
 });

@@ -50,6 +50,7 @@ export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   clearDisciplineStep,
+  completeCoinTest,
   forceReopenWithoutCoinTest,
   getMealInitialsForTech,
   getPairedMentor,
@@ -334,7 +335,12 @@ export function placeTile(
   if (type === 'cabinet') {
     const counters = getCounters(state);
     counters.machine += 1;
-    const machine = { ...createMachine(`cab-${counters.machine}`, x, y), state: 'POWERED_OFF' as const, pendingInstall: true };
+    const machine = {
+      ...createMachine(`cab-${counters.machine}`, x, y),
+      state: 'POWERED_OFF' as const,
+      pendingInstall: true,
+      coinTestReason: 'INSTALL' as const,
+    };
     state.machines.push(machine);
     tile.type = 'cabinet';
     tile.walkable = false;

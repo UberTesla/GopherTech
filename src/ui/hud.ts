@@ -117,7 +117,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.7.4';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.8.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -393,7 +393,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onTagOos: (id, reason) => announce(callbacks.onTagOos?.(id, reason) ? `Tagged ${id.toUpperCase()} Out of Service` : `Cannot tag ${id.toUpperCase()} OOS`),
     onClearOos: (id) => announce(callbacks.onClearOos?.(id) ? `Returned ${id.toUpperCase()} to service` : `Cannot clear OOS on ${id.toUpperCase()}`),
     onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
-    onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Coin test passed on ${id.toUpperCase()}` : 'Cannot run coin test right now'),
+    onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Queued coin test on ${id.toUpperCase()}` : 'Coin test already queued or unavailable'),
     onForceReopen: (id) => announce(callbacks.onForceReopen?.(id) ? `Gaming violation! ${id.toUpperCase()} reopened without coin test` : 'Cannot reopen right now'),
     onClose: () => callbacks.onCloseInspector?.(),
   });

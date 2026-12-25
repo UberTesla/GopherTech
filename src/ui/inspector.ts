@@ -4,7 +4,7 @@ import { getDiagnosticScript } from '../sim/diagnosticCatalog';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
-import type { FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import type { CoinTestReason, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
@@ -87,6 +87,15 @@ export const FAULT_META: Readonly<Record<FaultId, { label: string; symptom: stri
     label: 'RAM Clear Tilt',
     symptom: 'Critical NVRAM fault; reset required.',
   },
+};
+
+const COIN_TEST_REASON_LABELS: Readonly<Record<CoinTestReason, string>> = {
+  RAM_CLEAR: 'RAM Clear',
+  CPU_SWAP: 'CPU Swap',
+  SECURE_SETTING: 'Secure Setting',
+  INSTALL: 'New Install',
+  MOVE: 'Cabinet Move',
+  CONVERSION: 'Conversion',
 };
 
 const FAULT_VISIBLE_STATES: readonly MachineState[] = [
@@ -245,10 +254,11 @@ export function createCabinetInspector(
   coinTestBox.hidden = true;
   const coinTestNote = createEl('p', 'hud-cointest-note', '');
   const coinTestActions = createEl('div', 'hud-cointest-actions');
-  const coinTestBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-btn', `Run Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`);
+  const coinTestBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-btn', `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`);
   const forceOpenBtn = createEl('button', 'hud-btn hud-inspector-btn hud-cointest-force', `Force Open (-$${HR_COMPLIANCE_TUNING.coinTestSkipFineCash})`);
   coinTestBtn.type = forceOpenBtn.type = 'button';
   coinTestBtn.addEventListener('click', () => {
+    if (coinTestBtn.getAttribute('aria-disabled') === 'true') return;
     if (currentMachineId) callbacks.onRunCoinTest?.(currentMachineId);
   });
   forceOpenBtn.addEventListener('click', () => {
@@ -568,7 +578,23 @@ export function createCabinetInspector(
     const showCoinTest = Boolean(machine.needsCoinTest);
     coinTestBox.hidden = !showCoinTest;
     if (showCoinTest) {
-      coinTestNote.textContent = `NEEDS COIN TEST (${machine.coinTestReason ?? 'COMPLIANCE'}) — held from guests until verified.`;
+      const reasonLabel = machine.coinTestReason ? COIN_TEST_REASON_LABELS[machine.coinTestReason] : 'Compliance';
+      if (machine.coinTestQueued) {
+        const active = machine.assignedTechId !== null;
+        coinTestNote.textContent = active
+          ? `COIN TEST IN PROGRESS (${reasonLabel}) — tech is verifying cabinet.`
+          : `COIN TEST QUEUED (${reasonLabel}) — waiting for available tech.`;
+        coinTestBtn.textContent = active ? 'Coin Test In Progress' : 'Coin Test Queued';
+        coinTestBtn.setAttribute('aria-disabled', 'true');
+        coinTestBtn.dataset.tooltip = active
+          ? 'A tech is currently performing the coin test'
+          : 'Queued for the next available tech';
+      } else {
+        coinTestNote.textContent = `NEEDS COIN TEST (${reasonLabel}) — held from guests until a tech verifies it.`;
+        coinTestBtn.textContent = `Queue Coin Test (${HR_COMPLIANCE_TUNING.coinTestDurationSec}s)`;
+        coinTestBtn.setAttribute('aria-disabled', 'false');
+        delete coinTestBtn.dataset.tooltip;
+      }
     }
 
     const isAwaitingBoard =

@@ -2,8 +2,9 @@ import type { DisciplineLevel, SimState, SlotTech } from './types';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
+import { findNearestWalkableAdjacent, findPath } from './pathfinding';
 import { getTechTier } from './progression';
-import { TECH_TUNING } from './techHelpers';
+import { roundPos } from './techHelpers';
 import { clampReputation } from './worldSetup';
 
 export const HR_COMPLIANCE_TUNING = {
@@ -156,24 +157,64 @@ export function reinstateStaff(state: SimState, techId: string): boolean {
 }
 
 export function runCoinTest(state: SimState, machineId: string, techId?: string): boolean {
+  const idx = state.machines.findIndex(
+    (m) => m.id === machineId && m.needsCoinTest === true && !m.pendingInstall && !m.pendingRemoval,
+  );
+  if (idx === -1) return false;
+  const machine = state.machines[idx];
+  if (machine.coinTestQueued && techId === undefined) return false;
+
+  const updated = {
+    ...machine,
+    coinTestQueued: true,
+    oosReason: undefined,
+  };
+  state.machines[idx] = updated;
+
+  if (techId !== undefined && (updated.state === 'IDLE' || updated.state === 'OUT_OF_SERVICE')) {
+    const tech = state.techs.find((t) => t.id === techId && !t.suspended && t.role !== 'attendant');
+    if (tech) {
+      const techTile = roundPos(tech.pos);
+      const adj = findNearestWalkableAdjacent(state.grid, techTile, updated.pos);
+      if (adj !== null) {
+        const path = findPath(state.grid, techTile, adj);
+        if (path.length > 0 || (techTile.x === adj.x && techTile.y === adj.y)) {
+          if (tech.assignedTicketId !== null || tech.floorJob !== null) {
+            releaseTechAssignments(state, tech);
+          }
+          if (updated.assignedTechId !== null && updated.assignedTechId !== tech.id) {
+            const other = state.techs.find((t) => t.id === updated.assignedTechId);
+            if (other && other.floorJob?.machineId === machineId && other.floorJob.kind === 'coin_test') {
+              releaseTechAssignments(state, other);
+              other.state = 'IDLE';
+            }
+          }
+          updated.assignedTechId = tech.id;
+          tech.floorJob = { machineId, kind: 'coin_test' };
+          tech.path = path;
+          tech.actionRemainingSec = 0;
+          tech.state = 'WALKING_TO_CABINET';
+        }
+      }
+    }
+  }
+
+  emitFloorEvent(state, updated.pos.x, updated.pos.y, 'COIN TEST QUEUED', 'warn');
+  return true;
+}
+
+export function completeCoinTest(state: SimState, machineId: string, tech: SlotTech): boolean {
   const idx = state.machines.findIndex((m) => m.id === machineId && m.needsCoinTest === true);
   if (idx === -1) return false;
   const machine = state.machines[idx];
 
-  const tech =
-    (techId !== undefined ? state.techs.find((t) => t.id === techId && !t.suspended) : undefined) ??
-    state.techs.find((t) => !t.suspended && t.role !== 'bench_tech') ??
-    state.techs.find((t) => !t.suspended);
-  if (!tech) return false;
-
-  state.elapsedSec += HR_COMPLIANCE_TUNING.coinTestDurationSec;
-  tech.stamina = Math.max(TECH_TUNING.minStat, tech.stamina - HR_COMPLIANCE_TUNING.coinTestStaminaCost);
-
   const nextMachine = {
     ...machine,
     needsCoinTest: false,
+    coinTestQueued: false,
     coinTestReason: undefined,
     oosReason: undefined,
+    assignedTechId: null,
     state:
       machine.state === 'IDLE' || machine.state === 'OUT_OF_SERVICE' || machine.state === 'REBOOTING'
         ? ('IDLE' as const)
@@ -193,6 +234,7 @@ export function runCoinTest(state: SimState, machineId: string, techId?: string)
   if (getPairedMentor(state, tech) && (tech.shadowRequiredRemaining ?? 0) > 0) {
     tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - 1);
   }
+  tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
 
   state.machines[idx] = nextMachine;
   emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
@@ -208,14 +250,23 @@ export function forceReopenWithoutCoinTest(
   if (idx === -1) return false;
   const machine = state.machines[idx];
 
+  for (const tech of state.techs) {
+    if (tech.floorJob?.machineId === machineId && tech.floorJob.kind === 'coin_test') {
+      releaseTechAssignments(state, tech);
+      tech.state = 'IDLE';
+    }
+  }
+
   state.cash -= HR_COMPLIANCE_TUNING.coinTestSkipFineCash;
   state.reputation = clampReputation(state.reputation - HR_COMPLIANCE_TUNING.coinTestSkipRepPenalty);
 
   const nextMachine = {
     ...machine,
     needsCoinTest: false,
+    coinTestQueued: false,
     coinTestReason: undefined,
     oosReason: undefined,
+    assignedTechId: null,
     state: 'IDLE' as const,
     mealLog: [...(machine.mealLog ?? [])],
   };

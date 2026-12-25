@@ -87,6 +87,9 @@ export function moveMachine(state: SimState, machineId: string, targetX: number,
     oosReason: undefined,
     pendingInstall: true,
     pendingRemoval: false,
+    needsCoinTest: false,
+    coinTestQueued: false,
+    coinTestReason: 'MOVE',
     patronId: null,
     assignedTechId: null,
     faultRollElapsedSec: 0,
@@ -108,6 +111,9 @@ export function storeMachine(state: SimState, machineId: string): boolean {
     state: 'POWERED_OFF',
     pendingRemoval: true,
     pendingInstall: false,
+    needsCoinTest: false,
+    coinTestQueued: false,
+    coinTestReason: undefined,
     patronId: null,
     assignedTechId: null,
     faultRollElapsedSec: 0,
@@ -129,6 +135,7 @@ export function completeMachineRemoval(state: SimState, machineId: string): bool
   state.grid.tiles[y][x] = { x, y, type: 'floor', walkable: true, entityId: null };
   state.storedMachines.push({
     ...machine, state: 'POWERED_OFF', pendingRemoval: false, pendingInstall: false,
+    needsCoinTest: false, coinTestQueued: false, coinTestReason: undefined,
     patronId: null, assignedTechId: null, faultRollElapsedSec: 0, frustrationSec: 0,
   });
   emitFloorEvent(state, x, y, 'STORED', 'warn');
@@ -148,6 +155,7 @@ export function completeMachineInstall(state: SimState, machineId: string): bool
         : 'IDLE';
   state.machines[idx] = {
     ...machine, state: nextState, pendingInstall: false, pendingRemoval: false,
+    needsCoinTest: true, coinTestQueued: false, coinTestReason: machine.coinTestReason ?? 'INSTALL',
     patronId: null, assignedTechId: null, faultRollElapsedSec: 0, frustrationSec: 0,
   };
   emitFloorEvent(state, machine.pos.x, machine.pos.y, 'INSTALLED', 'repair');
@@ -170,6 +178,9 @@ export function deployStoredMachine(
     state: 'POWERED_OFF',
     pendingInstall: true,
     pendingRemoval: false,
+    needsCoinTest: false,
+    coinTestQueued: false,
+    coinTestReason: 'INSTALL',
     patronId: null,
     assignedTechId: null,
     faultRollElapsedSec: 0,
@@ -181,6 +192,37 @@ export function deployStoredMachine(
   return true;
 }
 
+export function claimNextCoinTestJob(tech: SlotTech, state: SimState): boolean {
+  if (tech.role === 'attendant' || tech.suspended) return false;
+  const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
+  const candidates = state.machines
+    .filter(
+      (m) =>
+        m.assignedTechId === null &&
+        m.needsCoinTest === true &&
+        m.coinTestQueued === true &&
+        !m.pendingInstall &&
+        !m.pendingRemoval &&
+        (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'),
+    )
+    .sort((a, b) => manhattanDistance(techTile, a.pos) - manhattanDistance(techTile, b.pos));
+
+  for (const m of candidates) {
+    const adj = findNearestWalkableAdjacent(state.grid, techTile, m.pos);
+    if (adj === null) continue;
+    const path = findPath(state.grid, techTile, adj);
+    if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
+
+    m.assignedTechId = tech.id;
+    tech.floorJob = { machineId: m.id, kind: 'coin_test' };
+    tech.path = path;
+    tech.actionRemainingSec = 0;
+    tech.state = 'WALKING_TO_CABINET';
+    return true;
+  }
+  return false;
+}
+
 export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
   if (tech.role === 'attendant' || tech.suspended || getTaskPriority(tech, 'INSTALLS') <= 0) return false;
   const techTile = { x: Math.round(tech.pos.x), y: Math.round(tech.pos.y) };
@@ -188,6 +230,13 @@ export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
     .filter((m) => {
       if (m.assignedTechId !== null) return false;
       if (m.pendingRemoval || m.pendingInstall) return true;
+      if (
+        m.needsCoinTest === true &&
+        m.coinTestQueued === true &&
+        (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
+      ) {
+        return true;
+      }
       return (
         m.state === 'PARTS_DONOR' &&
         m.missingPart !== undefined &&
@@ -203,7 +252,13 @@ export function claimNextFloorJob(tech: SlotTech, state: SimState): boolean {
     if (path.length === 0 && (techTile.x !== adj.x || techTile.y !== adj.y)) continue;
 
     m.assignedTechId = tech.id;
-    const kind = m.pendingRemoval ? 'remove' : m.pendingInstall ? 'install' : 'restore_donor';
+    const kind = m.pendingRemoval
+      ? 'remove'
+      : m.pendingInstall
+        ? 'install'
+        : m.needsCoinTest && m.coinTestQueued
+          ? 'coin_test'
+          : 'restore_donor';
     tech.floorJob = { machineId: m.id, kind };
     tech.path = path;
     tech.actionRemainingSec = 0;

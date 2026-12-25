@@ -1,7 +1,7 @@
 import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './types';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
-import { claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
+import { claimNextCoinTestJob, claimNextFloorJob, completeMachineInstall, completeMachineRemoval, emitFloorEvent } from './floorActions';
 import {
   MEAL_TUNING,
   appendMealEntry,
@@ -11,6 +11,7 @@ import {
 } from './meal';
 import {
   HR_COMPLIANCE_TUNING,
+  completeCoinTest,
   getMealInitialsForTech,
   getPairedMentor,
   issueDiscipline,
@@ -61,6 +62,7 @@ export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
   clearDisciplineStep,
+  completeCoinTest,
   forceReopenWithoutCoinTest,
   issueDiscipline,
   pairTechs,
@@ -269,6 +271,10 @@ export function tickTech(
               claimed = true;
               break;
             }
+            if (category === 'MALFUNCTIONS' && claimNextCoinTestJob(tech, state)) {
+              claimed = true;
+              break;
+            }
           } else if (category === 'INSTALLS') {
             if (claimNextFloorJob(tech, state)) {
               claimed = true;
@@ -294,10 +300,21 @@ export function tickTech(
         const job = tech.floorJob;
         const machine = state.machines.find((m) =>
           m.id === job.machineId &&
-          (job.kind === 'install' ? m.pendingInstall : job.kind === 'remove' ? m.pendingRemoval : m.state === 'PARTS_DONOR'),
+          (job.kind === 'install'
+            ? m.pendingInstall
+            : job.kind === 'remove'
+              ? m.pendingRemoval
+              : job.kind === 'coin_test'
+                ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
+                : m.state === 'PARTS_DONOR'),
         );
         if (!machine) { resetTechToIdle(tech); return tech; }
-        const baseSec = job.kind === 'remove' ? TECH_TUNING.baseRemovalSec : TECH_TUNING.baseInstallSec;
+        const baseSec =
+          job.kind === 'coin_test'
+            ? HR_COMPLIANCE_TUNING.coinTestDurationSec
+            : job.kind === 'remove'
+              ? TECH_TUNING.baseRemovalSec
+              : TECH_TUNING.baseInstallSec;
         tech.state = 'REPAIRING';
         setTechActionTimer(tech, baseSec * (1 - clampStat(tech.speed) / 200));
         return tech;
@@ -508,7 +525,13 @@ export function tickTech(
         const job = tech.floorJob;
         const target = state.machines.find((m) =>
           m.id === job.machineId &&
-          (job.kind === 'install' ? m.pendingInstall : job.kind === 'remove' ? m.pendingRemoval : m.state === 'PARTS_DONOR'),
+          (job.kind === 'install'
+            ? m.pendingInstall
+            : job.kind === 'remove'
+              ? m.pendingRemoval
+              : job.kind === 'coin_test'
+                ? Boolean(m.needsCoinTest && m.coinTestQueued && (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE'))
+                : m.state === 'PARTS_DONOR'),
         );
         if (!target) { resetTechToIdle(tech); return tech; }
         drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
@@ -516,6 +539,7 @@ export function tickTech(
         if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
         if (job.kind === 'install') completeMachineInstall(state, job.machineId);
         else if (job.kind === 'remove') completeMachineRemoval(state, job.machineId);
+        else if (job.kind === 'coin_test') completeCoinTest(state, job.machineId, tech);
         else restoreDonorMachine(state, job.machineId);
         resetTechToIdle(tech);
         return tech;
