@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BUILD_COSTS,
+  CABINET_MODELS,
   COMPLIANCE_TUNING,
   HIRE_COSTS,
   PARTS_TUNING,
@@ -113,7 +113,7 @@ describe('world loop, economy, and actions', () => {
     expect(state.cash).toBe(initialCash);
 
     expect(placeTile(state, 0, 0, 'cabinet')).toBe(true);
-    expect(state.cash).toBe(initialCash - BUILD_COSTS.cabinet);
+    expect(state.cash).toBe(initialCash - CABINET_MODELS.video.cost);
     expect(state.machines.length).toBe(initialMachines + 1);
     expect(state.grid.tiles[0][0].type).toBe('cabinet');
     expect(state.grid.tiles[0][0].walkable).toBe(false);

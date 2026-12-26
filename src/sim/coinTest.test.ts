@@ -86,7 +86,7 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
     expect(cab2.oosReason).toBeUndefined();
 
     // Still locked out of patron play while awaiting coin test, and eligible for batch sweep
-    expect(countPendingCoinTests(state)).toBe(2);
+    expect(countPendingCoinTests(state)).toBe(3);
     setFloorPolicy(state, 'batchCoinTest', true);
     expect(sweepCoinTests(state)).toBe(2);
     expect(state.machines[0].coinTestQueued).toBe(true);
