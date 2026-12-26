@@ -147,7 +147,7 @@ describe('Task 30: orientations, varieties, themes, par/hold & hand-pay jackpots
     expect(hold.variancePct).toBeCloseTo(10 - newPar, 4);
 
     expect(runCoinTest(state, 'cab-1', lead.id)).toBe(true);
-    expect(completeCoinTest(state, 'cab-1', lead)).toBe(true);
+    expect(completeCoinTest(state, 'cab-1', lead, () => 0.99)).toBe(true);
     const meal = state.machines[cab1Idx].mealLog.at(-1)!;
     expect(meal.note).toBe(`PAR ${prevPar}% -> ${newPar}% / COIN TEST OK`);
     expect(getMealInkClass(meal)).toBe('meal-ink-tech');
