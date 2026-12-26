@@ -164,14 +164,14 @@ describe('world loop, economy, and actions', () => {
     }
     expect(state.machines.find((m) => m.id === 'cab-1')?.pendingInstall).toBeFalsy();
 
-    // Faulted cabinets cannot be moved or stored
+    // Faulted cabinets cannot be stored (moving faulted cabinets is supported and covered in hotfix.test.ts)
     const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
     state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'TITO_JAM');
-    expect(moveMachine(state, 'cab-2', 1, 0)).toBe(false);
     expect(storeMachine(state, 'cab-2')).toBe(false);
 
     // Queue cab-1 for removal: goes out of service immediately, tech removes it later
     expect(storeMachine(state, 'cab-1')).toBe(true);
+    expect(moveMachine(state, 'cab-1', 1, 0)).toBe(false);
     const queued = state.machines.find((m) => m.id === 'cab-1');
     expect(queued).toBeDefined();
     expect(queued!.state).toBe('POWERED_OFF');
