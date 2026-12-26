@@ -199,9 +199,12 @@ describe('Task 34: Operations metrics history & KPI math', () => {
     const state = createDefaultWorld();
     const kpis = computeOpsKpis(state);
     for (const val of Object.values(kpis)) {
-      expect(Number.isFinite(val)).toBe(true);
-      expect(Number.isNaN(val)).toBe(false);
+      if (val !== null) {
+        expect(Number.isFinite(val)).toBe(true);
+        expect(Number.isNaN(val)).toBe(false);
+      }
     }
+    expect(kpis.coinTestPassRatePct).toBeNull();
     expect(kpis.avgMttrSec).toBe(0);
     expect(kpis.clubConversionPct).toBe(0);
     expect(kpis.compLeakagePct).toBe(0);

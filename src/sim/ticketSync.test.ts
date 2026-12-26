@@ -125,6 +125,9 @@ describe('ticket & activeFaultId synchronization', () => {
     const state = createDefaultWorld();
     const cab = state.machines[0];
     state.machines[0] = { ...cab, state: 'IDLE', activeFaultId: null };
+    for (let i = 1; i < state.machines.length; i += 1) {
+      state.machines[i] = { ...state.machines[i], state: 'POWERED_OFF' };
+    }
     state.tickets.push({
       id: 'ticket-mismatch',
       machineId: cab.id,

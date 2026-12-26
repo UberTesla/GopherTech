@@ -69,8 +69,9 @@ describe('Task 39: Deep Multi-Step Diagnostic Engine (v2) & Real-World Fault Cat
     const m = state.machines.find((c) => c.id === id)!;
     expect(m.pendingRepeatCall).toBeDefined();
     expect(triggerPendingRepeatCallNow(state, id)).toBe(1);
-    expect(m.diagnosticCase?.isRepeatCall).toBe(true);
-    expect(m.diagnosticCase?.repeatCount).toBe(1);
+    const afterRepeat = state.machines.find((c) => c.id === id)!;
+    expect(afterRepeat.diagnosticCase?.isRepeatCall).toBe(true);
+    expect(afterRepeat.diagnosticCase?.repeatCount).toBe(1);
     expect(tickRepeatCalls(state)).toBe(0);
   });
 

@@ -45,6 +45,8 @@ describe('Task 42: Single-Machine Audit & Remediation', () => {
     // cab-2: fine-OOS + needsCoinTest stays unchanged
     applyGamingFine(state, 'major', 'Seal miss', state.machines[1].id);
     state.machines[1].needsCoinTest = true;
+    const req2 = requestMachineAudit(state, state.machines[1].id, 'audit_only');
+    expect(req2.ok).toBe(true);
     const res2 = completeMachineAudit(state, state.machines[1].id, lead);
     expect(res2.status).toBe('flagged');
     expect(state.machines[1].oosReason).toBe('fine');
