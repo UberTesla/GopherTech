@@ -7,7 +7,9 @@ import { isInBounds, isWalkableTile } from '../sim/pathfinding';
 import { PARTS_TUNING } from '../sim/parts';
 import { CASINO_ROOM_DEFS, getRoom, isRoomStaffed } from '../sim/roomConfig';
 import { validateRoomFootprint } from '../sim/roomLayout';
-import type { GridPos, Machine, Patron, SimEvent, SimState, SlotTech } from '../sim/types';
+import type { GridPos, Machine, Patron, SimEvent, SimEventKind, SimState, SlotTech } from '../sim/types';
+import { classifySimEventPriority, shouldShowPopup } from './graphicsSettings';
+import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 import {
@@ -47,6 +49,8 @@ export interface WorldRenderOptions {
   readonly layout: IsoLayout;
   readonly viewMode: ViewMode;
   readonly renderMode?: 'sprites' | 'placeholder';
+  readonly graphics: GraphicsConfig;
+  readonly visualBurstActive?: boolean;
   readonly showDepthGrid?: boolean;
   readonly cameraZoom?: number;
   readonly selectedMachineId: string | null;
@@ -71,7 +75,7 @@ export class WorldRenderer {
   private readonly roomLabels = new Map<string, Phaser.GameObjects.Text>();
   private inspectorLabel?: Phaser.GameObjects.Text;
   private activePopups: FloatingPopup[] = [];
-  private readonly textRes: number;
+  private textRes: number;
 
   constructor(scene: Phaser.Scene, sprites?: SpriteRegistry) {
     this.scene = scene;
@@ -85,20 +89,53 @@ export class WorldRenderer {
     this.textRes = Math.min(2, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1);
   }
 
-  public drainEvents(state: SimState, layout: IsoLayout): void {
+  public setTextResolution(dpr: number): void {
+    const nextRes = Math.min(2, Math.max(0.75, Number.isFinite(dpr) ? dpr : 1));
+    if (Math.abs(nextRes - this.textRes) < 1e-3) return;
+    this.textRes = nextRes;
+    for (const lbl of this.techLabels.values()) lbl.setResolution(nextRes);
+    for (const badge of this.cabinetBadges.values()) badge.setResolution(nextRes);
+    for (const rLabel of this.roomLabels.values()) rLabel.setResolution(nextRes);
+    this.inspectorLabel?.setResolution(nextRes);
+    for (const popup of this.activePopups) popup.text.setResolution(nextRes);
+  }
+
+  public clearActivePopups(): void {
+    for (const popup of this.activePopups) popup.text.destroy();
+    this.activePopups = [];
+  }
+
+  public drainEvents(state: SimState, layout: IsoLayout, graphics: GraphicsConfig): void {
     if (state.events.length === 0) return;
     for (const ev of state.events.splice(0)) {
+      const priority = classifySimEventPriority(ev.kind, ev.text);
+      if (!shouldShowPopup(graphics, priority)) continue;
       this.spawnEventPopup(ev, layout);
     }
   }
 
-  public updatePopups(delta: number): void {
+  public spawnDebugPopup(
+    x: number,
+    y: number,
+    text: string,
+    kind: SimEventKind,
+    layout: IsoLayout,
+    graphics: GraphicsConfig,
+  ): boolean {
+    const priority = classifySimEventPriority(kind, text);
+    if (!shouldShowPopup(graphics, priority)) return false;
+    this.spawnEventPopup({ id: `dbg-${Date.now()}-${Math.random()}`, x, y, text, kind }, layout);
+    return true;
+  }
+
+  public updatePopups(delta: number, reducedMotion = false): void {
     if (this.activePopups.length === 0) return;
     this.activePopups = this.activePopups.filter((p) => {
       p.elapsedMs += delta;
       const t = p.elapsedMs / RENDER_CONFIG.popupDurationMs;
       if (t >= 1) { p.text.destroy(); return false; }
-      p.text.setY(p.startY - RENDER_CONFIG.popupRisePx * t).setAlpha(1 - t);
+      const y = reducedMotion ? p.startY : p.startY - RENDER_CONFIG.popupRisePx * t;
+      p.text.setY(y).setAlpha(1 - t);
       return true;
     });
   }
@@ -108,6 +145,8 @@ export class WorldRenderer {
       layout,
       viewMode,
       renderMode = 'sprites',
+      graphics,
+      visualBurstActive = false,
       showDepthGrid = false,
       cameraZoom = 1,
       selectedMachineId,
@@ -123,8 +162,13 @@ export class WorldRenderer {
     gGrid.clear();
     const isTopDown = layout.projection === 'topdown';
     const useSprites = renderMode === 'sprites' && !isTopDown && this.sprites !== undefined;
-    const flashBright = Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
-    const slowPulseAlpha = 0.5 + 0.5 * Math.sin(elapsedMs / 450);
+    const effectiveGlow: GlowsAndBeaconsMode =
+      graphics.reducedMotion && graphics.glowsAndBeacons === 'animated'
+        ? 'static'
+        : graphics.glowsAndBeacons;
+    const staticIndicators = effectiveGlow !== 'animated';
+    const flashBright = staticIndicators ? true : Math.floor(elapsedMs / (RENDER_CONFIG.faultFlashPeriodMs / 2)) % 2 === 0;
+    const slowPulseAlpha = staticIndicators ? 0.75 : 0.5 + 0.5 * Math.sin(elapsedMs / 450);
     const escalatedIds = new Set(
       state.tickets.filter((t) => t.status !== 'RESOLVED' && t.needsEscalation === true).map((t) => t.machineId),
     );
@@ -144,6 +188,8 @@ export class WorldRenderer {
         {
           layout,
           viewMode,
+          graphics,
+          visualBurstActive,
           elapsedMs,
           flashBright,
           slowPulseAlpha,
@@ -209,12 +255,20 @@ export class WorldRenderer {
                   ? 'COIN TEST'
                   : !condenseBadges && m.state === 'OUT_OF_SERVICE'
                     ? 'OOS'
-                    : null;
+                    : !condenseBadges && m.pendingAudit
+                      ? 'AUDITING'
+                      : !condenseBadges && m.lastAudited?.status === 'flagged'
+                        ? 'AUDIT!'
+                        : null;
         if (!txt) continue;
         activeBadgeIds.add(m.id);
         const pt = gridToIso(m.pos.x, m.pos.y, layout);
         const by = pt.sy - 72;
-        const bCol = txt === 'JACKPOT!' ? '#fef08a' : txt === 'PAYOUT!' || txt === 'REPEAT CALL' ? '#fecaca' : '#e0f2fe';
+        const bCol =
+          txt === 'JACKPOT!' ? '#fef08a'
+            : txt === 'PAYOUT!' || txt === 'REPEAT CALL' || txt === 'AUDIT!' ? '#fecaca'
+              : txt === 'AUDITING' ? '#bae6fd'
+                : '#e0f2fe';
         let b = this.cabinetBadges.get(m.id);
         if (!b) {
           b = this.scene.add.text(pt.sx, by, txt, {
@@ -272,6 +326,8 @@ export class WorldRenderer {
     this.backWallGraphics.clear();
     this.frontWallGraphics.clear();
     this.overlayGraphics.clear();
+    gGrid.setDepth(0);
+    this.dynamicGraphics.setDepth(10);
     for (let y = 0; y < state.grid.height; y += 1) {
       for (let x = 0; x < state.grid.width; x += 1) {
         const { sx, sy } = gridToIso(x, y, layout);
@@ -415,8 +471,14 @@ export class WorldRenderer {
         const isEscalated = escalatedIds.has(item.machine.id);
         const marker = drawCabinet(
           g, item.machine, layout, flashBright, item.machine.id === selectedMachineId,
-          slowPulseAlpha, isEscalated, viewMode, elapsedMs,
+          slowPulseAlpha, isEscalated, viewMode, elapsedMs, effectiveGlow,
         );
+        if (visualBurstActive && effectiveGlow === 'animated' && state.machines.indexOf(item.machine) < 4) {
+          const bPt = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
+          const ringY = isTopDown ? bPt.sy : bPt.sy - TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 6 * scale;
+          g.lineStyle(2.2, flashBright ? 0xfef08a : 0xf87171, 0.55 + 0.4 * slowPulseAlpha);
+          g.strokeCircle(bPt.sx, ringY, Math.max(9, 13 * scale) * (flashBright ? 1.15 : 0.9));
+        }
         if (item.machine.state === 'REBOOTING' && item.machine.activeFaultId !== null && item.machine.rebootRemainingSec > 0) {
           const { sx: cabX, sy: cabY } = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
           const rebootTotal = getRebootTime({
@@ -434,33 +496,37 @@ export class WorldRenderer {
         if (marker.badgeY !== null && marker.badgeText !== null) {
           activeBadgeIds.add(item.machine.id);
           const isJackpotBadge = marker.badgeText === 'JACKPOT!' || marker.badgeText === 'PAYOUT!';
-          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || marker.badgeText === 'COIN TEST' || isJackpotBadge;
+          const isAuditBadge = marker.badgeText === 'AUDIT!' || marker.badgeText === 'AUDITING';
+          const isDiagBadge = marker.badgeText === 'REPEAT CALL' || marker.badgeText === 'STUMPED';
+          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || marker.badgeText === 'COIN TEST' || isJackpotBadge || isAuditBadge || isDiagBadge;
           const isOos = marker.badgeText === 'OOS';
           const isCoinTest = marker.badgeText === 'COIN TEST';
           const isPayoutLow = marker.badgeText === 'PAYOUT!';
-          const bSize = isPill ? 10 : 13;
-          const badgeColor = isPayoutLow
+          const bSize = isPill ? 9 : 13;
+          const badgeColor = isPayoutLow || marker.badgeText === 'REPEAT CALL' || marker.badgeText === 'AUDIT!'
             ? '#fee2e2'
             : isJackpotBadge
               ? '#fef08a'
               : isOos
                 ? '#fef3c7'
-                : isCoinTest
+                : isCoinTest || marker.badgeText === 'AUDITING'
                   ? '#e0f2fe'
                   : marker.badgeText === 'DONOR'
                     ? '#fed7aa'
                     : '#fde68a';
-          const badgeBg = isPayoutLow
+          const badgeBg = isPayoutLow || marker.badgeText === 'REPEAT CALL' || marker.badgeText === 'AUDIT!'
             ? 'rgba(153, 27, 27, 0.96)'
             : isJackpotBadge
               ? 'rgba(146, 64, 14, 0.96)'
               : isOos
                 ? 'rgba(127, 29, 29, 0.94)'
-                : isCoinTest
+                : isCoinTest || marker.badgeText === 'AUDITING'
                   ? 'rgba(12, 74, 110, 0.94)'
                   : marker.badgeText === 'DONOR'
                     ? 'rgba(124, 45, 18, 0.92)'
-                    : undefined;
+                    : isDiagBadge
+                      ? 'rgba(88, 28, 135, 0.94)'
+                      : undefined;
           let badge = this.cabinetBadges.get(item.machine.id);
           if (!badge) {
             badge = this.scene.add.text(marker.sx, marker.badgeY, marker.badgeText, {

@@ -1,4 +1,6 @@
 import './debugPanel.css';
+import { GRAPHICS_PRESET_META, NAMED_GRAPHICS_PRESETS } from '../render/graphicsSettings';
+import type { GraphicsPreset, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
 import { PAR_HOLD_TUNING } from '../sim/cabinets';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
@@ -78,11 +80,17 @@ export interface DebugPanelCallbacks {
   onSeedStaffLog?: () => void;
   onTestStaffLogCap?: () => void;
   onClearStaffLog?: () => void;
+  onSetGraphicsPreset?: (preset: NamedGraphicsPreset) => void;
+  onBurstVisualLoad?: () => void;
 }
 
 export interface DebugPanelController {
   readonly element: HTMLElement;
-  update: (snapshot: DebugSnapshot) => void;
+  update: (
+    snapshot: DebugSnapshot,
+    renderDiagnostics?: RenderDiagnostics,
+    graphicsPreset?: GraphicsPreset,
+  ) => void;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -536,6 +544,38 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Clear Staff Log', () => callbacks.onClearStaffLog?.(), 'danger'),
   );
 
+  // 21. Task 44: Graphics & Perf
+  const task44Section = makeSection('Task 44: Graphics & Perf');
+  const gfxDiagGrid = createEl('div', 'hud-debug-telemetry');
+  const mkGfxCell = (label: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-debug-cell');
+    const val = createEl('span', 'hud-debug-val', '—');
+    cell.append(createEl('span', 'hud-debug-cell-lbl', label), val);
+    gfxDiagGrid.append(cell);
+    return val;
+  };
+  const gfxFpsVal = mkGfxCell('FPS');
+  const gfxObjVal = mkGfxCell('Objects');
+  const gfxTweenVal = mkGfxCell('Tweens');
+  const gfxDprVal = mkGfxCell('Eff DPR');
+  task44Section.root.insertBefore(gfxDiagGrid, task44Section.body);
+  task44Section.body.classList.add('hud-debug-grid-3');
+  const gfxPresetBtns = new Map<NamedGraphicsPreset, HTMLButtonElement>();
+  for (const preset of NAMED_GRAPHICS_PRESETS) {
+    const btn = makeDebugBtn(
+      GRAPHICS_PRESET_META[preset].label,
+      () => callbacks.onSetGraphicsPreset?.(preset),
+      preset === 'high' ? 'ok' : preset === 'medium' ? 'accent' : preset === 'low' ? 'warn' : undefined,
+    );
+    btn.dataset.preset = preset;
+    btn.dataset.tooltip = GRAPHICS_PRESET_META[preset].summary;
+    gfxPresetBtns.set(preset, btn);
+    task44Section.body.append(btn);
+  }
+  task44Section.body.append(
+    makeDebugBtn('Burst Visual Load', () => callbacks.onBurstVisualLoad?.(), 'warn'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -553,13 +593,29 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task41Section.root,
     task42Section.root,
     task43Section.root,
+    task44Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,
     staffSection.root,
   );
 
-  function update(snapshot: DebugSnapshot): void {
+  function update(
+    snapshot: DebugSnapshot,
+    renderDiagnostics?: RenderDiagnostics,
+    graphicsPreset?: GraphicsPreset,
+  ): void {
+    if (renderDiagnostics) {
+      gfxFpsVal.textContent = String(renderDiagnostics.fps);
+      gfxObjVal.textContent = String(renderDiagnostics.displayObjects);
+      gfxTweenVal.textContent = String(renderDiagnostics.activeTweens);
+      gfxDprVal.textContent = `${renderDiagnostics.effectiveDpr.toFixed(2).replace(/\.00$/, '')}×`;
+    }
+    if (graphicsPreset) {
+      for (const [preset, btn] of gfxPresetBtns.entries()) {
+        btn.setAttribute('aria-pressed', String(graphicsPreset === preset));
+      }
+    }
     timeVal.textContent = `${Math.floor(snapshot.elapsedSec)}s`;
     speedVal.textContent = snapshot.speed === 0 ? 'PAUSED' : `${snapshot.speed}x`;
     patronsVal.textContent = String(snapshot.patronCount);

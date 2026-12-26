@@ -12,6 +12,7 @@ export interface ControlStripCallbacks {
   onSave?: () => boolean;
   onReset?: () => void;
   onBeforeReset?: () => void;
+  onToggleSettings?: () => void;
   onToggleDebug?: () => void;
   onAnnounce: (message: string) => void;
   initialSpeed: SimSpeed;
@@ -258,8 +259,16 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     strip.append(fsBtn);
   }
 
-  if (callbacks.onToggleDebug) {
+  if (callbacks.onToggleSettings) {
     strip.append(makeSep());
+    const settingsBtn = makeBtn('⚙', 'Display & Graphics Settings', () => {
+      callbacks.onToggleSettings?.();
+    });
+    strip.append(settingsBtn);
+  }
+
+  if (callbacks.onToggleDebug) {
+    if (!callbacks.onToggleSettings) strip.append(makeSep());
     const debugBtn = makeBtn('🐛', 'Toggle Debug Panel', () => {
       callbacks.onToggleDebug?.();
     });

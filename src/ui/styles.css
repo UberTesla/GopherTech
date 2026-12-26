@@ -717,6 +717,7 @@ body {
   .hud-gaming-mood-chip,
   .hud-event-chip,
   .hud-version-pill,
+  .hud-fps-pill,
   .hud-status,
   .hud-status-rotate,
   .hud-status-cancel,
@@ -731,4 +732,59 @@ body {
     color: HighlightText;
     border-color: Highlight;
   }
+}
+
+/* Task 44: Corner FPS pill */
+.hud-fps-pill {
+  position: fixed;
+  inset: auto auto calc(68px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px));
+  z-index: 15;
+  pointer-events: none;
+  padding: 2px 7px;
+  border: 1px solid var(--hud-border);
+  border-radius: 999px;
+  background: rgba(6, 24, 32, 0.86);
+  color: var(--hud-accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.66rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+/* Task 44: Graphical intensity CSS hooks */
+.gfx-no-hud-fx .hud-top-bar,
+.gfx-no-hud-fx .hud-bottom-bar,
+.gfx-no-hud-fx .hud-control-strip,
+.gfx-no-hud-fx .hud-camera-bar,
+.gfx-no-hud-fx .hud-drawer,
+.gfx-no-hud-fx .hud-ticket-panel,
+.gfx-no-hud-fx .hud-inspector,
+.gfx-no-hud-fx .hud-entity-card,
+.gfx-no-hud-fx .hud-diag-modal,
+.gfx-no-hud-fx .hud-diag-modal::backdrop,
+.gfx-no-hud-fx .hud-audit-modal,
+.gfx-no-hud-fx .hud-audit-modal::backdrop,
+.gfx-no-hud-fx .hud-tooltip,
+.gfx-no-hud-fx .hud-parts-panel,
+.gfx-no-hud-fx .hud-staff-panel,
+.gfx-no-hud-fx .hud-btn {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+.gfx-no-hud-fx .hud-status-dot,
+.gfx-no-hud-fx .hud-room-status-dot {
+  box-shadow: none !important;
+}
+
+.gfx-reduced-motion *,
+.gfx-reduced-motion *::before,
+.gfx-reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }

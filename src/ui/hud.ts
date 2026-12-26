@@ -1,4 +1,6 @@
 import type { EntityInspectionSnapshot } from '../render/GameScene';
+import { applyGraphicsPreset } from '../render/graphicsSettings';
+import type { GraphicsConfig, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
 import type { ProjectionMode } from '../render/iso';
 import type { ViewMode } from '../render/isoDraw';
 import type { DebugSnapshot } from '../sim/debug';
@@ -28,6 +30,7 @@ import { createPartsPanel } from './partsPanel';
 import type { PartsRestockSnapshot } from './partsPanel';
 import { createPoliciesPanel } from './policiesPanel';
 import { createRoomsPanel } from './roomsPanel';
+import { createSettingsPanel } from './settingsPanel';
 import { createStaffLogView } from './staffLogView';
 import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
@@ -129,6 +132,14 @@ export interface HudCallbacks {
   onStartSetRoomDoor?: (roomId: CasinoRoomId) => void;
   onReturnRoomToBlueprint?: (roomId: CasinoRoomId) => { ok: boolean; refund: number; reason?: string };
   onRotateRoomPreview?: () => void;
+  onApplyGraphicsPreset?: (preset: NamedGraphicsPreset) => void;
+  onUpdateGraphicsSetting?: <K extends Exclude<keyof GraphicsConfig, 'preset'>>(
+    key: K,
+    value: GraphicsConfig[K],
+  ) => void;
+  onResetGraphicsAuto?: () => void;
+  getRenderDiagnostics?: () => RenderDiagnostics;
+  initialGraphics?: GraphicsConfig;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -163,6 +174,7 @@ export interface HudController {
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
+  updateGraphicsConfig: (config: GraphicsConfig) => void;
   setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
   setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
@@ -174,7 +186,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.43.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.44.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -213,6 +225,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let auditInitialized = false;
   let lastSeenAuditId: string | null = null;
   let latestSweepContext = { batchEnabled: false, pendingCoinTests: 0 };
+  let currentGraphics: GraphicsConfig = callbacks.initialGraphics ?? applyGraphicsPreset('medium');
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -294,6 +307,25 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onAnnounce: (msg) => announce(msg),
   });
 
+  const settingsDrawer = drawers.createDrawer('hud-drawer-settings', 'Settings');
+  const settingsPanel = createSettingsPanel(currentGraphics, {
+    onApplyPreset: (preset) => callbacks.onApplyGraphicsPreset?.(preset),
+    onUpdateSetting: (key, value) => callbacks.onUpdateGraphicsSetting?.(key, value),
+    onResetAuto: () => callbacks.onResetGraphicsAuto?.(),
+  });
+  settingsDrawer.body.append(settingsPanel.element);
+
+  const fpsPill = createEl('div', 'hud-fps-pill', 'FPS --');
+  fpsPill.setAttribute('aria-live', 'off');
+  fpsPill.hidden = !currentGraphics.showFps;
+  const refreshFpsPill = (): void => {
+    if (!currentGraphics.showFps) return;
+    const diag = callbacks.getRenderDiagnostics?.();
+    if (!diag) return;
+    fpsPill.textContent = `${diag.fps} FPS`;
+  };
+  const fpsTimer = window.setInterval(refreshFpsPill, 500);
+
   const debugDrawer = callbacks.debugCallbacks
     ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
     : null;
@@ -330,6 +362,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       auditInitialized = false;
       lastSeenAuditId = null;
       drawers.closeAll();
+    },
+    onToggleSettings: () => {
+      if (settingsDrawer.isOpen()) settingsDrawer.close();
+      else settingsDrawer.open();
     },
     onToggleDebug: debugDrawer
       ? () => {
@@ -907,7 +943,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
   overlay.append(topRow, bottomWrap);
-  mountTarget.append(overlay, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, diagnosticModal.element, auditReportModal.element);
+  mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
@@ -1148,10 +1184,20 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
     policiesNavBadge.textContent = `(${snapshot.policyUsed}/${snapshot.policyCapacity})`;
     policiesNavBtn.dataset.alert = String(snapshot.policyOverBandwidth);
-    if (debug && debugPanel) debugPanel.update(debug);
+    if (debug && debugPanel) {
+      debugPanel.update(debug, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
+    }
+  }
+
+  function updateGraphicsConfig(config: GraphicsConfig): void {
+    currentGraphics = config;
+    settingsPanel.update(config);
+    fpsPill.hidden = !config.showFps;
+    if (config.showFps) refreshFpsPill();
   }
 
   function destroy(): void {
+    window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
     window.removeEventListener('keydown', handleKeyDown);
     controlStrip.destroy();
@@ -1162,6 +1208,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     diagnosticModal.element.remove();
     auditReportModal.close();
     auditReportModal.element.remove();
+    fpsPill.remove();
     overlay.remove();
   }
 
@@ -1175,6 +1222,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     setSpeedDisplay: controlStrip.setSpeedDisplay,
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,
+    updateGraphicsConfig,
     setPlacementMode,
     setCanvasHover: (info) => {
       if (info) tooltip.showCanvasHover(info);

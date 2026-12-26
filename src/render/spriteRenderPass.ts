@@ -13,6 +13,7 @@ import {
   getStaffFrameKey,
 } from './assetManifest';
 import { ISO_DEPTH_LAYERS, computeFloorDepth, computeIsoDepth, computeShadowDepth } from './depthSort';
+import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
 import { gridToIso, rotateGrid } from './iso';
 import type { IsoLayout } from './iso';
 import { RENDER_CONFIG, diamondPath } from './isoDraw';
@@ -24,6 +25,8 @@ import type { SpritePool } from './spritePool';
 export interface SpritePassOptions {
   readonly layout: IsoLayout;
   readonly viewMode: ViewMode;
+  readonly graphics: GraphicsConfig;
+  readonly visualBurstActive?: boolean;
   readonly elapsedMs: number;
   readonly flashBright: boolean;
   readonly slowPulseAlpha: number;
@@ -135,9 +138,24 @@ export function renderSpritePass(
   gOverlay: Phaser.GameObjects.Graphics,
   opts: SpritePassOptions,
 ): { roomLabels: Map<string, { sx: number; y: number; text: string; color: string }> } {
-  const { layout, viewMode, elapsedMs, flashBright, slowPulseAlpha, selectedMachineId, showDepthGrid, escalatedIds } = opts;
+  const {
+    layout,
+    viewMode,
+    graphics,
+    visualBurstActive = false,
+    elapsedMs,
+    flashBright,
+    slowPulseAlpha,
+    selectedMachineId,
+    showDepthGrid,
+    escalatedIds,
+  } = opts;
   const { halfW, halfH, scale } = layout;
   const roomLabels = new Map<string, { sx: number; y: number; text: string; color: string }>();
+  const effectiveGlow: GlowsAndBeaconsMode =
+    graphics.reducedMotion && graphics.glowsAndBeacons === 'animated'
+      ? 'static'
+      : graphics.glowsAndBeacons;
 
   const tileAlpha = viewMode === 'solid' ? 1 : viewMode === 'xray' ? 0.78 : 0.35;
   const backFillAlpha = viewMode === 'solid' ? 0.88 : viewMode === 'xray' ? 0.28 : 0.08;
@@ -169,20 +187,34 @@ export function renderSpritePass(
   }
 
   // 1. Floor carpet & room interior tiles
-  const carpetRef = registry.get('tile_carpet');
+  const carpetRef = graphics.carpetPattern ? registry.get('tile_carpet') : undefined;
   for (let y = 0; y < state.grid.height; y += 1) {
     for (let x = 0; x < state.grid.width; x += 1) {
       const tile = state.grid.tiles[y][x];
       const { sx, sy } = gridToIso(x, y, layout);
       const room = roomByTile.get(`${x},${y}`);
-      const tileKey = room
-        ? getRoomTileFrameKey(room.id)
-        : tile.type === 'parts_cage'
-          ? getRoomTileFrameKey('parts_cage')
-          : 'tile_carpet';
-      const ref = registry.get(tileKey) ?? carpetRef;
-      if (ref) {
-        pool.place(ref, sx, sy, getRotFloorDepth(x, y, layout), { alpha: tileAlpha });
+      if (room || tile.type === 'parts_cage' || graphics.carpetPattern) {
+        const tileKey = room
+          ? getRoomTileFrameKey(room.id)
+          : tile.type === 'parts_cage'
+            ? getRoomTileFrameKey('parts_cage')
+            : 'tile_carpet';
+        const ref = registry.get(tileKey) ?? carpetRef;
+        if (ref) {
+          pool.place(ref, sx, sy, getRotFloorDepth(x, y, layout), { alpha: tileAlpha });
+        } else {
+          const flatFill = (x + y) % 2 === 0 ? RENDER_CONFIG.tileColors.floor : RENDER_CONFIG.tileColors.floorAlt;
+          gFloor.fillStyle(flatFill, tileAlpha);
+          diamondPath(gFloor, sx, sy, halfW * 0.99, halfH * 0.99);
+          gFloor.fillPath();
+        }
+      } else {
+        const flatFill = (x + y) % 2 === 0 ? RENDER_CONFIG.tileColors.floor : RENDER_CONFIG.tileColors.floorAlt;
+        gFloor.fillStyle(flatFill, tileAlpha);
+        gFloor.lineStyle(0.6, RENDER_CONFIG.tileColors.border, 0.35);
+        diamondPath(gFloor, sx, sy, halfW * 0.99, halfH * 0.99);
+        gFloor.fillPath();
+        gFloor.strokePath();
       }
       if (tile.type === 'entrance') {
         gFloor.lineStyle(2, 0xf5b942, 0.85);
@@ -204,9 +236,17 @@ export function renderSpritePass(
           diamondPath(gFloor, sx, sy, halfW * 0.78, halfH * 0.78);
           gFloor.strokePath();
         }
-        const propRef = registry.get(getRoomPropFrameKey('parts_cage'));
-        if (propRef) {
-          pool.place(propRef, sx, sy, getRotDepth(x, y, ISO_DEPTH_LAYERS.cabinet, layout), { alpha: propAlpha });
+        if (graphics.roomProps) {
+          const propRef = registry.get(getRoomPropFrameKey('parts_cage'));
+          if (propRef) {
+            pool.place(propRef, sx, sy, getRotDepth(x, y, ISO_DEPTH_LAYERS.cabinet, layout), { alpha: propAlpha });
+          }
+        } else {
+          gFloor.fillStyle(0xb45309, 0.55);
+          gFloor.lineStyle(1.6, 0xf59e0b, 0.9);
+          diamondPath(gFloor, sx, sy, halfW * 0.74, halfH * 0.74);
+          gFloor.fillPath();
+          gFloor.strokePath();
         }
       }
     }
@@ -238,19 +278,21 @@ export function renderSpritePass(
     diamondPath(gFloor, dPt.sx, dPt.sy, halfW * 0.56, halfH * 0.56);
     gFloor.strokePath();
 
-    const propRef = registry.get(getRoomPropFrameKey(room.id));
-    if (propRef) {
-      for (const pTile of getRoomPropTiles(room, state.grid.width, state.grid.height)) {
-        const { sx, sy } = gridToIso(pTile.x, pTile.y, layout);
-        if (viewMode === 'outline') {
-          gFloor.lineStyle(1.1, 0x38bdf8, 0.7);
-          diamondPath(gFloor, sx, sy, halfW * 0.72, halfH * 0.72);
-          gFloor.strokePath();
+    if (graphics.roomProps) {
+      const propRef = registry.get(getRoomPropFrameKey(room.id));
+      if (propRef) {
+        for (const pTile of getRoomPropTiles(room, state.grid.width, state.grid.height)) {
+          const { sx, sy } = gridToIso(pTile.x, pTile.y, layout);
+          if (viewMode === 'outline') {
+            gFloor.lineStyle(1.1, 0x38bdf8, 0.7);
+            diamondPath(gFloor, sx, sy, halfW * 0.72, halfH * 0.72);
+            gFloor.strokePath();
+          }
+          pool.place(propRef, sx, sy, getRotDepth(pTile.x, pTile.y, ISO_DEPTH_LAYERS.room_prop, layout), {
+            scale: 0.9,
+            alpha: propAlpha,
+          });
         }
-        pool.place(propRef, sx, sy, getRotDepth(pTile.x, pTile.y, ISO_DEPTH_LAYERS.room_prop, layout), {
-          scale: 0.9,
-          alpha: propAlpha,
-        });
       }
     }
     const center = gridToIso(room.x + (room.width - 1) / 2, room.y + (room.height - 1) / 2, layout);
@@ -286,7 +328,7 @@ export function renderSpritePass(
       gFloor.strokePath();
     }
 
-    if (isHighLimitMachine(m) && ropeRef) {
+    if (graphics.roomProps && isHighLimitMachine(m) && ropeRef) {
       pool.place(ropeRef, sx, sy + 2, getRotDepth(m.pos.x, m.pos.y, ISO_DEPTH_LAYERS.rope, layout));
     }
 
@@ -319,8 +361,9 @@ export function renderSpritePass(
     }
 
     const ovDepth = getRotDepth(m.pos.x, m.pos.y, ISO_DEPTH_LAYERS.overlay, layout);
-    if (m.state === 'IN_USE' && occRef) {
-      pool.place(occRef, sx, sy, ovDepth, { alpha: 0.55 + 0.3 * slowPulseAlpha });
+    if (effectiveGlow !== 'off' && m.state === 'IN_USE' && occRef) {
+      const occAlpha = effectiveGlow === 'static' ? 0.65 : 0.55 + 0.3 * slowPulseAlpha;
+      pool.place(occRef, sx, sy, ovDepth, { alpha: occAlpha });
     }
     if ((m.state === 'DIAGNOSING' || m.state === 'REPAIRING') && doorRef) {
       pool.place(doorRef, sx, sy, ovDepth);
@@ -328,13 +371,22 @@ export function renderSpritePass(
     if (m.state === 'OUT_OF_SERVICE' && m.oosReason !== 'coin_test' && oosRef) {
       pool.place(oosRef, sx, sy, ovDepth);
     }
-    const candleY = sy - (cabType === 'poker' ? 50 : cabType === 'video' ? 68 : 66);
-    if (m.state === 'JACKPOT_LOCKUP' && jpCandleRef) {
-      pool.place(jpCandleRef, sx, candleY, ovDepth + 0.5, { scale: flashBright ? 1.15 : 0.8, alpha: flashBright ? 1 : 0.55 });
-    } else if ((m.state === 'FAULTED' || m.diagnosticCase?.isRepeatCall) && faultCandleRef) {
-      pool.place(faultCandleRef, sx, candleY, ovDepth + 0.5, { scale: flashBright ? 1.1 : 0.75, alpha: flashBright ? 0.95 : 0.4 });
-    } else if ((m.state === 'AWAITING_INSPECTOR' || escalatedIds.has(m.id) || m.diagnosticCase?.disputedJackpot) && gamCandleRef) {
-      pool.place(gamCandleRef, sx, candleY, ovDepth + 0.5, { scale: 0.85 + 0.25 * slowPulseAlpha, alpha: 0.55 + 0.45 * slowPulseAlpha });
+    if (effectiveGlow !== 'off') {
+      const candleY = sy - (cabType === 'poker' ? 50 : cabType === 'video' ? 68 : 66);
+      const isBurstCab = visualBurstActive && state.machines.indexOf(m) < 4;
+      if ((m.state === 'JACKPOT_LOCKUP' || (isBurstCab && state.machines.indexOf(m) % 2 === 0)) && jpCandleRef) {
+        const s = effectiveGlow === 'static' ? 1 : flashBright ? 1.15 : 0.8;
+        const a = effectiveGlow === 'static' ? 0.92 : flashBright ? 1 : 0.55;
+        pool.place(jpCandleRef, sx, candleY, ovDepth + 0.5, { scale: s, alpha: a });
+      } else if ((m.state === 'FAULTED' || m.diagnosticCase?.isRepeatCall || isBurstCab) && faultCandleRef) {
+        const s = effectiveGlow === 'static' ? 1 : flashBright ? 1.1 : 0.75;
+        const a = effectiveGlow === 'static' ? 0.9 : flashBright ? 0.95 : 0.4;
+        pool.place(faultCandleRef, sx, candleY, ovDepth + 0.5, { scale: s, alpha: a });
+      } else if ((m.state === 'AWAITING_INSPECTOR' || escalatedIds.has(m.id) || m.diagnosticCase?.disputedJackpot) && gamCandleRef) {
+        const s = effectiveGlow === 'static' ? 1 : 0.85 + 0.25 * slowPulseAlpha;
+        const a = effectiveGlow === 'static' ? 0.88 : 0.55 + 0.45 * slowPulseAlpha;
+        pool.place(gamCandleRef, sx, candleY, ovDepth + 0.5, { scale: s, alpha: a });
+      }
     }
     if (showDepthGrid) {
       pool.placeDebugText(sx, sy + 6, `${Math.round(cabDepth)}`);
@@ -342,8 +394,8 @@ export function renderSpritePass(
   }
 
   // 4. Characters (Staff, Patrons, Gaming Inspector)
-  const shadowRef = registry.get('char_shadow');
-  const bob = Math.abs(Math.sin(elapsedMs / 130)) * 3.2;
+  const shadowRef = graphics.shadows ? registry.get('char_shadow') : undefined;
+  const bob = graphics.characterBob && !graphics.reducedMotion ? Math.abs(Math.sin(elapsedMs / 130)) * 3.2 : 0;
 
   for (const p of state.patrons) {
     const { sx, sy } = gridToIso(p.x, p.y, layout);

@@ -4,6 +4,7 @@ import { CABINET_TYPE_DEFS, getEffectiveCabinetType, isHighLimitMachine } from '
 import { getCabinetFrontTile } from '../sim/cabinets';
 import { getRoomDoorTile, getRoomFacing, getRoomPerimeterDoorCandidates } from '../sim/roomConfig';
 import type { RoomFootprintValidation } from '../sim/roomLayout';
+import type { GlowsAndBeaconsMode } from './graphicsSettings';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 
@@ -247,7 +248,12 @@ export function drawCabinet(
   isEscalated = false,
   viewMode: ViewMode = 'solid',
   elapsedMs = 0,
-): { sx: number; badgeY: number | null; badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | null } {
+  glowMode: GlowsAndBeaconsMode = 'animated',
+): {
+  sx: number;
+  badgeY: number | null;
+  badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null;
+} {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
   const frontTile = getCabinetFrontTile(machine.pos, machine.facing ?? 'S');
@@ -449,8 +455,16 @@ export function drawCabinet(
     : machine.pendingInstall ? (flashBright ? 0x38bdf8 : 0x0369a1)
     : isEscalated ? (flashBright ? 0xc084fc : 0xfbbf24)
     : (lit ? RENDER_CONFIG.beaconColors[machine.state] : 0x1e293b);
-  if (lit && (machine.state !== 'IDLE' || hasFloorJob)) {
-    g.fillStyle(bColor, isAwaitingInspector || isEscalated ? 0.2 + 0.45 * slowPulseAlpha : isFaulted ? 0.44 : 0.28);
+  if (glowMode !== 'off' && lit && (machine.state !== 'IDLE' || hasFloorJob)) {
+    const haloAlpha =
+      glowMode === 'static'
+        ? 0.28
+        : isAwaitingInspector || isEscalated
+          ? 0.2 + 0.45 * slowPulseAlpha
+          : isFaulted
+            ? 0.44
+            : 0.28;
+    g.fillStyle(bColor, haloAlpha);
     g.fillCircle(sx, stemTopY, br * 1.9);
   }
   g.fillStyle(bColor, 1); g.lineStyle(1, 0x0f172a, 0.9);
@@ -465,23 +479,28 @@ export function drawCabinet(
     g.fillStyle(0x0f172a, 0.96);
     g.fillRect(sx - bw * 0.5, badgeY - bh * 0.25, bw, bh * 0.85);
     g.strokeRect(sx - bw * 0.5, badgeY - bh * 0.25, bw, bh * 0.85);
-    g.fillStyle(0xfbbf24, 0.7 + 0.3 * slowPulseAlpha);
+    g.fillStyle(0xfbbf24, glowMode === 'static' ? 0.9 : 0.7 + 0.3 * slowPulseAlpha);
     g.fillCircle(sx, badgeY + bh * 0.17, Math.max(1.2, 1.8 * scale));
   }
 
   let badgeY: number | null = null;
-  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | null = null;
+  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null = null;
   if (isJackpot) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = machine.needsPayout ? 'PAYOUT!' : 'JACKPOT!';
-  } else if (isEscalated && !isAwaitingInspector) {
+  } else if (machine.diagnosticCase?.isRepeatCall) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'REPEAT CALL';
+  } else if (machine.diagnosticCase?.stumpedByTechId || (isEscalated && !isAwaitingInspector)) {
     badgeY = stemTopY - br - Math.max(5, 7 * scale);
-    badgeText = '?';
-    g.fillStyle(0x581c87, 0.94);
-    g.lineStyle(1.6, 0xfbbf24, 0.65 + 0.35 * slowPulseAlpha);
-    const badgeR = Math.max(6, 8.5 * scale);
-    g.fillCircle(sx, badgeY - badgeR * 0.45, badgeR);
-    g.strokeCircle(sx, badgeY - badgeR * 0.45, badgeR);
+    badgeText = isEscalated && !isAwaitingInspector ? '?' : 'STUMPED';
+    if (badgeText === '?') {
+      g.fillStyle(0x581c87, 0.94);
+      g.lineStyle(1.6, 0xfbbf24, glowMode === 'static' ? 0.9 : 0.65 + 0.35 * slowPulseAlpha);
+      const badgeR = Math.max(6, 8.5 * scale);
+      g.fillCircle(sx, badgeY - badgeR * 0.45, badgeR);
+      g.strokeCircle(sx, badgeY - badgeR * 0.45, badgeR);
+    }
   } else if (isDonor) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'DONOR';
@@ -494,6 +513,12 @@ export function drawCabinet(
   } else if (isOos) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'OOS';
+  } else if (machine.pendingAudit) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'AUDITING';
+  } else if (machine.lastAudited?.status === 'flagged') {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'AUDIT!';
   }
   return { sx, badgeY, badgeText };
 }

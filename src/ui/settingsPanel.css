@@ -1,0 +1,150 @@
+.hud-settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hud-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-settings-heading {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--hud-text);
+}
+
+.hud-settings-custom-badge {
+  padding: 2px 7px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.45);
+  color: #fde68a;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hud-settings-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.hud-settings-preset-btn {
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding: 4px 6px;
+  font-size: 0.74rem;
+}
+
+.hud-settings-summary {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--hud-muted);
+}
+
+.hud-settings-advanced {
+  border-top: 1px solid var(--hud-border);
+  padding-top: 7px;
+}
+
+.hud-settings-advanced > summary {
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--hud-accent);
+  user-select: none;
+  padding: 2px 0 4px;
+}
+
+.hud-settings-advanced > summary:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.hud-settings-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.hud-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.75rem;
+  color: var(--hud-text);
+}
+
+.hud-settings-row-label {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.hud-settings-select {
+  min-inline-size: 108px;
+  min-block-size: 1.85rem;
+  padding: 3px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: 7px;
+  background: var(--hud-surface);
+  color: var(--hud-text);
+  font: inherit;
+  font-size: 0.74rem;
+}
+
+.hud-settings-select:focus-visible,
+.hud-settings-check:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+.hud-settings-check {
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  accent-color: var(--hud-accent);
+  cursor: pointer;
+}
+
+.hud-settings-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.hud-settings-reset-btn {
+  min-block-size: 1.95rem;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+}
+
+@media (forced-colors: active) {
+  .hud-settings-section,
+  .hud-settings-select {
+    background: Canvas;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+}

@@ -83,6 +83,14 @@ import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldSta
 import { ATLAS_DATA_PATH, ATLAS_IMAGE_PATH, ATLAS_KEY } from './assetManifest';
 import { IsoCameraInput } from './cameraInput';
 import { pickMovingEntityAtWorld } from './entityPicking';
+import {
+  computeEffectiveDpr,
+  loadGraphicsConfig,
+  readBrowserGraphicsEnv,
+  saveGraphicsConfig,
+  updateGraphicsSetting,
+} from './graphicsSettings';
+import type { GraphicsConfig, RenderDiagnostics } from './graphicsSettings';
 import { ensureFloorSprites } from './proceduralSprites';
 import {
   DEFAULT_CAMERA,
@@ -285,6 +293,7 @@ export interface GameSceneOptions {
   onTileClick?: TileClickHandler;
   onSelectMachine?: SelectMachineHandler;
   onSelectEntity?: SelectEntityHandler;
+  initialGraphics?: GraphicsConfig;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -315,9 +324,14 @@ export class GameScene extends Phaser.Scene {
   private projection: ProjectionMode = loadSavedProjection();
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
+  private graphicsConfig: GraphicsConfig;
   private renderMode: 'sprites' | 'placeholder' = 'sprites';
   private showDepthGrid = false;
+  private effectiveDpr = 1;
+  private visualBurstTimerMs = 0;
   private onProjectionChange?: (mode: ProjectionMode) => void;
+  private onGraphicsConfigChange?: (config: GraphicsConfig) => void;
+  private onApplyResolutionCap?: (dpr: number) => void;
   private layout: IsoLayout;
   private worldBounds: IsoWorldBounds;
   private statsAccumulatorMs = 0;
@@ -331,6 +345,12 @@ export class GameScene extends Phaser.Scene {
   constructor(options: GameSceneOptions = {}) {
     super({ key: GameScene.SCENE_KEY });
     this.simState = loadWorld() ?? createDefaultWorld();
+    this.graphicsConfig = options.initialGraphics ?? loadGraphicsConfig(readBrowserGraphicsEnv());
+    this.renderMode = this.graphicsConfig.spriteMode === 'minimal' ? 'placeholder' : 'sprites';
+    this.effectiveDpr = computeEffectiveDpr(
+      this.graphicsConfig,
+      typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+    );
     this.onStatsUpdate = options.onStatsUpdate;
     this.onTileClick = options.onTileClick;
     this.onSelectMachine = options.onSelectMachine;
@@ -362,7 +382,7 @@ export class GameScene extends Phaser.Scene {
         kind: 'repair',
       });
       this.playPendingEventSfx();
-      this.worldRenderer?.drainEvents(this.simState, this.layout);
+      this.worldRenderer?.drainEvents(this.simState, this.layout, this.graphicsConfig);
     }
     return saved;
   }
@@ -539,7 +559,9 @@ export class GameScene extends Phaser.Scene {
     if (!this.cameras?.main) return;
     this.stopCameraTween();
     const cam = this.cameras.main;
-    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom * zoomFactor));
+    const minZ = MIN_ZOOM * this.effectiveDpr;
+    const maxZ = MAX_ZOOM * this.effectiveDpr;
+    const nextZoom = Math.max(minZ, Math.min(maxZ, cam.zoom * zoomFactor));
     if (Math.abs(nextZoom - cam.zoom) < 1e-4) return;
     const before = cam.getWorldPoint(screenX, screenY);
     cam.setZoom(nextZoom);
@@ -571,8 +593,11 @@ export class GameScene extends Phaser.Scene {
     if (!this.cameras?.main) return;
     this.stopCameraTween();
     const cam = this.cameras.main;
-    const fitZoom = computeFitZoom(this.worldBounds, this.scale.width, this.scale.height);
-    const barOffsetY = (ISO_LAYOUT_CONFIG.padBottom - ISO_LAYOUT_CONFIG.padTop) / (2 * fitZoom);
+    const cssW = Math.max(1, this.scale.width / Math.max(0.5, this.effectiveDpr));
+    const cssH = Math.max(1, this.scale.height / Math.max(0.5, this.effectiveDpr));
+    const cssFitZoom = computeFitZoom(this.worldBounds, cssW, cssH);
+    const fitZoom = cssFitZoom * this.effectiveDpr;
+    const barOffsetY = (ISO_LAYOUT_CONFIG.padBottom - ISO_LAYOUT_CONFIG.padTop) / (2 * cssFitZoom);
     const targetScrollX = this.worldBounds.centerX - cam.width / 2;
     const targetScrollY = this.worldBounds.centerY + barOffsetY - cam.height / 2;
     this.hasManualCameraControl = false;
@@ -603,10 +628,133 @@ export class GameScene extends Phaser.Scene {
     return pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height ? pos : null;
   }
 
+  public getGraphicsConfig(): GraphicsConfig { return this.graphicsConfig; }
+  public setGraphicsConfigChangeHandler(handler?: (config: GraphicsConfig) => void): void {
+    this.onGraphicsConfigChange = handler;
+  }
+  public setResolutionCapHandler(handler?: (dpr: number) => void): void {
+    this.onApplyResolutionCap = handler;
+  }
+
+  public applyGraphicsConfig(
+    config: GraphicsConfig,
+    opts?: { persist?: boolean; notify?: boolean },
+  ): void {
+    const prevDpr = this.effectiveDpr;
+    const prevFpsCap = this.graphicsConfig.fpsCap;
+    this.graphicsConfig = config;
+    this.renderMode = config.spriteMode === 'minimal' ? 'placeholder' : 'sprites';
+
+    if (opts?.persist !== false) {
+      saveGraphicsConfig(config);
+    }
+    if (config.floatingPopups === 'off') {
+      this.worldRenderer?.clearActivePopups();
+    }
+    if (prevFpsCap !== config.fpsCap) {
+      this.applyFpsCap(config.fpsCap);
+    }
+
+    const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const nextDpr = computeEffectiveDpr(config, deviceDpr);
+    this.effectiveDpr = nextDpr;
+    this.worldRenderer?.setTextResolution(nextDpr);
+    if (Math.abs(nextDpr - prevDpr) > 1e-3) {
+      const cam = this.cameras?.main;
+      const savedCenterX = cam ? cam.scrollX + cam.width / 2 : 0;
+      const savedCenterY = cam ? cam.scrollY + cam.height / 2 : 0;
+      const savedCssZoom = cam ? cam.zoom / Math.max(0.5, prevDpr) : 1;
+      this.onApplyResolutionCap?.(nextDpr);
+      if (cam && this.hasManualCameraControl) {
+        cam.setZoom(savedCssZoom * nextDpr);
+        cam.setScroll(savedCenterX - cam.width / 2, savedCenterY - cam.height / 2);
+        this.clampCameraScroll();
+      } else if (cam) {
+        this.recenterCamera(false);
+      }
+    }
+
+    this.renderFrame();
+    if (opts?.notify !== false) {
+      this.onGraphicsConfigChange?.(config);
+    }
+  }
+
+  private applyFpsCap(fpsCap: GraphicsConfig['fpsCap']): void {
+    const loop = this.game?.loop as
+      | (Phaser.Core.TimeStep & { _limitRate?: number; start?: (cb: Phaser.Types.Core.TimeStepCallback) => void; callback?: Phaser.Types.Core.TimeStepCallback })
+      | undefined;
+    if (!loop) return;
+    const limit = fpsCap === 'auto' ? 0 : fpsCap;
+    const wasLimited = Boolean(loop.hasFpsLimit);
+    const prevLimit = loop.fpsLimit;
+    const nextLimited = limit > 0;
+    loop.fpsLimit = limit;
+    loop.hasFpsLimit = nextLimited;
+    loop._limitRate = nextLimited ? 1000 / limit : 0;
+    if (loop.running && (wasLimited !== nextLimited || prevLimit !== limit)) {
+      try {
+        if (typeof loop.raf?.stop === 'function' && typeof loop.start === 'function' && typeof loop.callback === 'function') {
+          loop.raf.stop();
+          loop.start(loop.callback);
+        }
+      } catch {
+        // Ignore loop restart failures on unsupported environments.
+      }
+    }
+  }
+
+  public getRenderDiagnostics(): RenderDiagnostics {
+    return {
+      fps: Math.round(this.game?.loop?.actualFps ?? 0),
+      displayObjects: this.children?.length ?? 0,
+      activeTweens: this.tweens ? this.tweens.tweens.length : 0,
+      effectiveDpr: this.effectiveDpr,
+    };
+  }
+
+  public triggerVisualLoadBurst(): { spawned: number; culled: number } {
+    this.visualBurstTimerMs = 3500;
+    if (!this.worldRenderer) return { spawned: 0, culled: 0 };
+    const machines = this.simState.machines;
+    const fallbackPos = {
+      x: Math.floor(this.simState.grid.width / 2),
+      y: Math.floor(this.simState.grid.height / 2),
+    };
+    const samples: readonly { text: string; kind: 'cash' | 'repair' | 'warn' | 'error' }[] = [
+      { text: '+$40', kind: 'cash' },
+      { text: '+15 XP', kind: 'repair' },
+      { text: 'COMP: DRINK', kind: 'repair' },
+      { text: 'COIN TEST OK', kind: 'repair' },
+      { text: 'COIN TEST FAIL!', kind: 'error' },
+      { text: 'JACKPOT! $1,250', kind: 'cash' },
+      { text: 'GAMING FINE -$500', kind: 'error' },
+    ];
+    let spawned = 0;
+    let culled = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      const m = machines.length > 0 ? machines[i % machines.length] : null;
+      const pos = m ? m.pos : fallbackPos;
+      const sample = samples[i];
+      const ok = this.worldRenderer.spawnDebugPopup(
+        pos.x + ((i % 3) - 1) * 0.15,
+        pos.y + (Math.floor(i / 3) - 1) * 0.15,
+        sample.text,
+        sample.kind,
+        this.layout,
+        this.graphicsConfig,
+      );
+      if (ok) spawned += 1;
+      else culled += 1;
+    }
+    this.renderFrame();
+    return { spawned, culled };
+  }
+
   public getRenderMode(): 'sprites' | 'placeholder' { return this.renderMode; }
   public toggleRenderMode(): 'sprites' | 'placeholder' {
-    this.renderMode = this.renderMode === 'sprites' ? 'placeholder' : 'sprites';
-    this.renderFrame();
+    const nextSpriteMode = this.graphicsConfig.spriteMode === 'sprites' ? 'minimal' : 'sprites';
+    this.applyGraphicsConfig(updateGraphicsSetting(this.graphicsConfig, 'spriteMode', nextSpriteMode));
     return this.renderMode;
   }
   public getShowDepthGrid(): boolean { return this.showDepthGrid; }
@@ -626,6 +774,8 @@ export class GameScene extends Phaser.Scene {
   public create(): void {
     const sprites = ensureFloorSprites(this);
     this.worldRenderer = new WorldRenderer(this, sprites);
+    this.worldRenderer.setTextResolution(this.effectiveDpr);
+    this.applyFpsCap(this.graphicsConfig.fpsCap);
     this.rebuildWorldLayout();
     this.recenterCamera(false);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleResize, this);
@@ -676,13 +826,16 @@ export class GameScene extends Phaser.Scene {
     this.cameraInput?.update(dtSec);
     tickWorld(this.simState, dtSec);
     this.flashElapsedMs += delta;
+    if (this.visualBurstTimerMs > 0) {
+      this.visualBurstTimerMs = Math.max(0, this.visualBurstTimerMs - delta);
+    }
     if (this.focusedTechTimerMs > 0) {
       this.focusedTechTimerMs = Math.max(0, this.focusedTechTimerMs - delta);
       if (this.focusedTechTimerMs === 0) this.focusedTechId = null;
     }
     this.playPendingEventSfx();
-    this.worldRenderer?.drainEvents(this.simState, this.layout);
-    this.worldRenderer?.updatePopups(delta);
+    this.worldRenderer?.drainEvents(this.simState, this.layout, this.graphicsConfig);
+    this.worldRenderer?.updatePopups(delta, this.graphicsConfig.reducedMotion);
     this.renderFrame();
 
     if (this.simState.speed > 0) {
@@ -738,14 +891,16 @@ export class GameScene extends Phaser.Scene {
     if (this.cameras?.main) {
       this.cameras.main.setViewport(0, 0, this.scale.width, this.scale.height);
     }
-    const isLandscape = this.scale.width >= this.scale.height;
+    const cssW = this.scale.width / Math.max(0.5, this.effectiveDpr);
+    const cssH = this.scale.height / Math.max(0.5, this.effectiveDpr);
+    const isLandscape = cssW >= cssH;
     const flipped = isLandscape !== this.lastViewportLandscape;
     const majorResize =
-      Math.abs(this.scale.width - this.lastViewportWidth) > 120 ||
-      Math.abs(this.scale.height - this.lastViewportHeight) > 120;
+      Math.abs(cssW - this.lastViewportWidth) > 120 ||
+      Math.abs(cssH - this.lastViewportHeight) > 120;
     this.lastViewportLandscape = isLandscape;
-    this.lastViewportWidth = this.scale.width;
-    this.lastViewportHeight = this.scale.height;
+    this.lastViewportWidth = cssW;
+    this.lastViewportHeight = cssH;
     if (flipped || majorResize || !this.hasManualCameraControl) this.recenterCamera(false);
     else this.clampCameraScroll();
     this.renderFrame();
@@ -766,7 +921,7 @@ export class GameScene extends Phaser.Scene {
 
   private handleHover(screenX: number, screenY: number, clientX: number, clientY: number): void {
     const worldPt = this.screenToWorld(screenX, screenY);
-    const zoom = this.cameras?.main?.zoom ?? 1;
+    const zoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     const { width, height } = this.simState.grid;
     const rawTile = isoToGrid(worldPt.x, worldPt.y, this.layout);
     const validTile =
@@ -1030,7 +1185,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const worldPt = this.screenToWorld(screenX, screenY);
-    const zoom = this.cameras?.main?.zoom ?? 1;
+    const zoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     this.pendingDownEntity = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, isTouch);
   }
 
@@ -1060,7 +1215,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     // 1–3. Moving entities (Tech -> Gaming Inspector -> Guest), with pointerdown capture fallback
-    const zoom = this.cameras?.main?.zoom ?? 1;
+    const zoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     const movingHit = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, isTouch);
     if (movingHit) {
       this.selectEntity(movingHit);
@@ -1164,12 +1319,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   private renderFrame(): void {
+    const cssZoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     this.worldRenderer?.render(this.simState, {
       layout: this.layout,
       viewMode: this.viewMode,
       renderMode: this.renderMode,
+      graphics: this.graphicsConfig,
+      visualBurstActive: this.visualBurstTimerMs > 0,
       showDepthGrid: this.showDepthGrid,
-      cameraZoom: this.cameras?.main?.zoom ?? 1,
+      cameraZoom: cssZoom,
       selectedMachineId: this.selectedMachineId,
       selectedEntity: this.selectedEntity,
       hoveredTile: this.hoveredTile,

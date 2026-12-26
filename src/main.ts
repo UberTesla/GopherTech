@@ -3,6 +3,15 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initAudioUnlock, setSfxMuted } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
+import {
+  applyGraphicsPreset,
+  computeEffectiveDpr,
+  detectDefaultGraphicsConfig,
+  loadGraphicsConfig,
+  readBrowserGraphicsEnv,
+  updateGraphicsSetting,
+} from './render/graphicsSettings';
+import type { GraphicsConfig } from './render/graphicsSettings';
 import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomValue, GridPos } from './sim/types';
 import {
   CABINET_TYPE_DEFS,
@@ -158,7 +167,15 @@ document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
 initAudioUnlock();
 
-export const gameScene = new GameScene();
+function applyGraphicsDomClasses(config: GraphicsConfig): void {
+  document.documentElement.classList.toggle('gfx-no-hud-fx', !config.hudEffects);
+  document.documentElement.classList.toggle('gfx-reduced-motion', config.reducedMotion);
+}
+
+const initialGraphics = loadGraphicsConfig(readBrowserGraphicsEnv());
+applyGraphicsDomClasses(initialGraphics);
+
+export const gameScene = new GameScene({ initialGraphics });
 
 let placementMode: PlacementMode = null;
 let placementModelId: CabinetModelId = 'video';
@@ -201,7 +218,7 @@ function syncPlacementPreview(): void {
           ? { anchorPos: { x: activeRoom.x, y: activeRoom.y } }
           : {}),
     ...(activeRoomId !== null &&
-    (placementMode === 'place_room' || placementMode === 'move_room' || placementMode === 'set_room_door')
+      (placementMode === 'place_room' || placementMode === 'move_room' || placementMode === 'set_room_door')
       ? { roomId: activeRoomId, roomWidth: activeRoomWidth, roomHeight: activeRoomHeight }
       : {}),
   });
@@ -220,6 +237,25 @@ export const hud = initHud({
   initialSpeed: gameScene.getSimState().speed,
   initialViewMode: gameScene.getViewMode(),
   initialProjection: gameScene.getProjection(),
+  initialGraphics,
+  getRenderDiagnostics: () => gameScene.getRenderDiagnostics(),
+  onApplyGraphicsPreset: (preset) => {
+    const cur = gameScene.getGraphicsConfig();
+    const next = applyGraphicsPreset(preset, {
+      showFps: cur.showFps,
+      reducedMotion: cur.reducedMotion,
+    });
+    gameScene.applyGraphicsConfig(next);
+  },
+  onUpdateGraphicsSetting: (key, value) => {
+    const next = updateGraphicsSetting(gameScene.getGraphicsConfig(), key, value);
+    gameScene.applyGraphicsConfig(next);
+  },
+  onResetGraphicsAuto: () => {
+    const next = detectDefaultGraphicsConfig(readBrowserGraphicsEnv());
+    gameScene.applyGraphicsConfig(next);
+    hud.announce(`Display reset to Auto (${next.preset})`);
+  },
   onSetSpeed: (speed) => {
     setSpeed(gameScene.getSimState(), speed);
     gameScene.notifyHud();
@@ -1005,11 +1041,28 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce(res ? `[DEBUG] Cleared staff log for ${res.staffName}` : '[DEBUG] No staff available');
     },
+    onSetGraphicsPreset: (preset) => {
+      const cur = gameScene.getGraphicsConfig();
+      const next = applyGraphicsPreset(preset, {
+        showFps: cur.showFps,
+        reducedMotion: cur.reducedMotion,
+      });
+      gameScene.applyGraphicsConfig(next);
+      hud.announce(`[DEBUG] Graphics preset: ${preset}`);
+    },
+    onBurstVisualLoad: () => {
+      const res = gameScene.triggerVisualLoadBurst();
+      hud.announce(`[DEBUG] Visual burst: ${res.spawned} shown, ${res.culled} culled`);
+    },
   },
 });
 
 gameScene.setProjectionChangeHandler((mode) => {
   hud.setProjectionDisplay(mode);
+});
+gameScene.setGraphicsConfigChangeHandler((cfg) => {
+  applyGraphicsDomClasses(cfg);
+  hud.updateGraphicsConfig(cfg);
 });
 
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
@@ -1218,32 +1271,56 @@ gameScene.setTileClickHandler((pos) => {
   }
 });
 
+const initCssW = Math.max(1, Math.round(root?.clientWidth || window.innerWidth || 800));
+const initCssH = Math.max(1, Math.round(root?.clientHeight || window.innerHeight || 600));
+const initDpr = computeEffectiveDpr(initialGraphics, window.devicePixelRatio || 1);
+
 export const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'app',
   backgroundColor: RENDER_CONFIG.backgroundHex,
+  fps: {
+    limit: initialGraphics.fpsCap === 'auto' ? 0 : initialGraphics.fpsCap,
+  },
   scale: {
-    mode: Phaser.Scale.RESIZE,
+    mode: Phaser.Scale.NONE,
     autoCenter: Phaser.Scale.NO_CENTER,
-    width: '100%',
-    height: '100%',
+    width: Math.max(1, Math.round(initCssW * initDpr)),
+    height: Math.max(1, Math.round(initCssH * initDpr)),
+    zoom: 1 / initDpr,
   },
   scene: [gameScene],
 });
 
-const syncViewportSize = (): void => {
-  const w = Math.round(root?.clientWidth || window.visualViewport?.width || window.innerWidth);
-  const h = Math.round(root?.clientHeight || window.visualViewport?.height || window.innerHeight);
-  if (w > 0 && h > 0 && (game.scale.width !== w || game.scale.height !== h)) {
-    game.scale.resize(w, h);
+const syncViewportSize = (dprOverride?: number): void => {
+  const cssW = Math.round(root?.clientWidth || window.visualViewport?.width || window.innerWidth);
+  const cssH = Math.round(root?.clientHeight || window.visualViewport?.height || window.innerHeight);
+  if (cssW <= 0 || cssH <= 0) return;
+  const dpr = dprOverride ?? computeEffectiveDpr(gameScene.getGraphicsConfig(), window.devicePixelRatio || 1);
+  const targetW = Math.max(1, Math.round(cssW * dpr));
+  const targetH = Math.max(1, Math.round(cssH * dpr));
+  const nextZoom = 1 / dpr;
+  const zoomChanged = Math.abs(game.scale.zoom - nextZoom) > 1e-4;
+  if (zoomChanged) {
+    game.scale.zoom = nextZoom;
   }
+  if (game.scale.width !== targetW || game.scale.height !== targetH || zoomChanged) {
+    game.scale.resize(targetW, targetH);
+  }
+  if (game.canvas) {
+    game.canvas.style.width = `${cssW}px`;
+    game.canvas.style.height = `${cssH}px`;
+  }
+  game.scale.updateBounds();
 };
-window.addEventListener('resize', syncViewportSize);
-window.addEventListener('orientationchange', () => window.setTimeout(syncViewportSize, 80));
-document.addEventListener('fullscreenchange', () => window.setTimeout(syncViewportSize, 40));
-window.visualViewport?.addEventListener('resize', syncViewportSize);
+gameScene.setResolutionCapHandler((dpr) => syncViewportSize(dpr));
+syncViewportSize(initDpr);
+window.addEventListener('resize', () => syncViewportSize());
+window.addEventListener('orientationchange', () => window.setTimeout(() => syncViewportSize(), 80));
+document.addEventListener('fullscreenchange', () => window.setTimeout(() => syncViewportSize(), 40));
+window.visualViewport?.addEventListener('resize', () => syncViewportSize());
 if (root && typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(syncViewportSize).observe(root);
+  new ResizeObserver(() => syncViewportSize()).observe(root);
 }
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
