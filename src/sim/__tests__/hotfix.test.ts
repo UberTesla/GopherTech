@@ -80,6 +80,9 @@ describe('Hotfix: parallel part orders, cancellation, and moving faulted machine
 
   it('appends x1, x10, x100 bulk orders onto one line per (partType, rush) and refunds full combined cost', () => {
     const state = createDefaultWorld();
+    state.machines.forEach((m) => {
+      m.state = 'POWERED_OFF';
+    });
     state.cash = 10000;
     const startCash = state.cash;
 

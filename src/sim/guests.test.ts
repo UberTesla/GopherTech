@@ -90,6 +90,7 @@ describe('Task 31: guest tiers, happiness, comps, Players Club, kick & move staf
 
     const gld = spawnPatronToIdleMachine(state, 'p-gld-c', () => 0.5, 'gold')!;
     gld.happiness = 50;
+    state.reputation = 80;
     const repBefore = state.reputation;
     expect(issueComp(state, gld.id, 'free_play')).toBe(true);
     expect(issueComp(state, gld.id, 'meal')).toBe(true);

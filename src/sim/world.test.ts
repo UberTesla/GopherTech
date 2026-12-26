@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BUILD_COSTS,
+  CABINET_MODELS,
   COMPLIANCE_TUNING,
   HIRE_COSTS,
   PARTS_TUNING,
@@ -113,7 +113,7 @@ describe('world loop, economy, and actions', () => {
     expect(state.cash).toBe(initialCash);
 
     expect(placeTile(state, 0, 0, 'cabinet')).toBe(true);
-    expect(state.cash).toBe(initialCash - BUILD_COSTS.cabinet);
+    expect(state.cash).toBe(initialCash - CABINET_MODELS.video.cost);
     expect(state.machines.length).toBe(initialMachines + 1);
     expect(state.grid.tiles[0][0].type).toBe('cabinet');
     expect(state.grid.tiles[0][0].walkable).toBe(false);
@@ -164,14 +164,14 @@ describe('world loop, economy, and actions', () => {
     }
     expect(state.machines.find((m) => m.id === 'cab-1')?.pendingInstall).toBeFalsy();
 
-    // Faulted cabinets cannot be moved or stored
+    // Faulted cabinets cannot be stored (moving faulted cabinets is supported and covered in hotfix.test.ts)
     const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
     state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'TITO_JAM');
-    expect(moveMachine(state, 'cab-2', 1, 0)).toBe(false);
     expect(storeMachine(state, 'cab-2')).toBe(false);
 
     // Queue cab-1 for removal: goes out of service immediately, tech removes it later
     expect(storeMachine(state, 'cab-1')).toBe(true);
+    expect(moveMachine(state, 'cab-1', 1, 0)).toBe(false);
     const queued = state.machines.find((m) => m.id === 'cab-1');
     expect(queued).toBeDefined();
     expect(queued!.state).toBe('POWERED_OFF');

@@ -346,7 +346,7 @@ export function repathRoomStaff(state: SimState, roomId: CasinoRoomId): void {
   const role = CASINO_ROOM_DEFS[roomId].staffRole;
   if (!role) return;
   for (const tech of state.techs) {
-    if (tech.role === role && tech.floorJob === null) {
+    if (tech.role === role && tech.floorJob == null) {
       tech.path = [];
       if (tech.state === 'WALKING_TO_CABINET') {
         tech.state = 'IDLE';

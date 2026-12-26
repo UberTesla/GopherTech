@@ -95,7 +95,8 @@ describe('Task 41: Post-Audit Coin Test Escalation & Human-Error Failures', () =
 
     const cab3 = state.machines[2];
     expect(cab3.needsCoinTest).toBe(true);
-    expect(cab3.state).toBe('AWAITING_INSPECTOR');
+    expect(cab3.state).toBe('OUT_OF_SERVICE');
+    expect(cab3.oosReason).toBe('AWAITING_BOARD');
 
     const cab4 = state.machines.find((m) => m.id === cleanCabId)!;
     expect(cab4.needsCoinTest).toBe(false);

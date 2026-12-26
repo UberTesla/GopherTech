@@ -21,7 +21,7 @@ import { onTerrariumShiftRollover } from './terrariumLoop';
 export function isTechBusyWithUrgentWork(tech: SlotTech): boolean {
   return (
     tech.assignedTicketId !== null ||
-    tech.floorJob !== null ||
+    tech.floorJob != null ||
     tech.state === 'DIAGNOSING' ||
     tech.state === 'REPAIRING' ||
     tech.state === 'WALKING_TO_PARTS'

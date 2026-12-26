@@ -78,7 +78,7 @@ export type PartType =
   | 'TOUCHSCREEN'
   | 'POWER_SUPPLY';
 
-import type { ActivePaMessage, PaState } from './flavor';
+import type { PaState } from './flavor';
 import type { GameVariant } from './variant';
 
 export type { ActivePaMessage, MicroBarkCategory, PaCategory, PaLineDef, PaPriority, PaState } from './flavor';

@@ -170,6 +170,7 @@ describe('tech pairing, progressive discipline, suspend staff, and coin-test com
 
     // Swaptronics hardware swap flags CPU_SWAP and premature reopen levies Gaming fine + discipline
     const cab2Idx = state.machines.findIndex((m) => m.id === 'cab-2');
+    state.machines[cab2Idx].state = 'IDLE';
     state.machines[cab2Idx] = triggerFault(state.machines[cab2Idx], 'BUTTON_STUCK');
     state.tickets.push({
       id: 'ticket-swap-ct',

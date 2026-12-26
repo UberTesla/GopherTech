@@ -647,6 +647,7 @@ export function countPendingCoinTests(state: Pick<SimState, 'machines'>): number
       !m.coinTestQueued &&
       !m.pendingInstall &&
       !m.pendingRemoval &&
+      !hasRemainingServiceBlocker(m) &&
       (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
     ) {
       count += 1;
@@ -664,6 +665,7 @@ export function sweepCoinTests(state: SimState): number {
       !m.coinTestQueued &&
       !m.pendingInstall &&
       !m.pendingRemoval &&
+      !hasRemainingServiceBlocker(m) &&
       (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
     ) {
       if (runCoinTest(state, m.id, undefined, { fromSweep: true })) queued += 1;

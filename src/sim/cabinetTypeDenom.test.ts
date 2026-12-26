@@ -96,7 +96,7 @@ describe('Task 38: separate cabinetType & denom', () => {
     expect(state.machines[cabIdx].denomGamingSealRequired).toBeFalsy();
 
     expect(runCoinTest(state, 'cab-3', lead.id)).toBe(true);
-    expect(completeCoinTest(state, 'cab-3', lead)).toBe(true);
+    expect(completeCoinTest(state, 'cab-3', lead, () => 0.99)).toBe(true);
     const meal = state.machines[cabIdx].mealLog.at(-1)!;
     expect(getMealInkClass(meal)).toBe('meal-ink-tech');
     expect(meal.note).toContain('DENOM 25¢ -> $1');
