@@ -8,6 +8,39 @@ import {
   mapLegacyModelToDenom,
   pickThemeNameByType,
 } from './cabinetConfig';
+import {
+  getArcadeCoinInMultiplier,
+  getArcadeTrafficMultiplier,
+  recordArcadeMachineTick,
+  recordArcadeTiltCleared,
+  tickArcadeLoop,
+} from './arcadeLoop';
+export {
+  ARCADE_TUNING,
+  applyArcadeShiftRollover,
+  attemptQuickCycle,
+  computeClutchSaveBonus,
+  computeShiftGrade,
+  continueArcadeRunInSandbox,
+  createFridayNightState,
+  dispatchNearestFreeTech,
+  ensureArcadeShiftStats,
+  evaluateArcadeRun,
+  getArcadeCoinInMultiplier,
+  getArcadeTrafficMultiplier,
+  getQuickCycleAvailability,
+  isArcadeState,
+  isCabinetHot,
+  recordArcadeFine,
+  recordArcadeMachineTick,
+  recordArcadeRepeatCall,
+  recordArcadeTiltCleared,
+  resetCabinetStreak,
+  shouldSuppressDeepDiagnostics,
+  startMidShiftRush,
+  tickArcadeLoop,
+} from './arcadeLoop';
+export type { QuickCycleAvailability, QuickCycleResult, ShiftGradeResult } from './arcadeLoop';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { CABINET_MODELS, PAR_HOLD_TUNING, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
@@ -651,7 +684,8 @@ export function tickWorld(
 
   // Spawn patrons at the entrance doorway scaled by shift & active event traffic
   const spawnInterval =
-    WORLD_TUNING.patronSpawnIntervalSec / (shiftMod.spawnRateMult * eventMod.spawnRateMult);
+    WORLD_TUNING.patronSpawnIntervalSec /
+    (shiftMod.spawnRateMult * eventMod.spawnRateMult * getArcadeTrafficMultiplier(state));
   const spawnTicks =
     Math.floor(state.elapsedSec / spawnInterval) -
     Math.floor(prevElapsed / spawnInterval);
@@ -709,7 +743,10 @@ export function tickWorld(
       preMachine,
       dtSec,
       rng,
-      betMult * shiftMod.coinInMult * eventMod.coinInMult,
+      betMult *
+        shiftMod.coinInMult *
+        eventMod.coinInMult *
+        getArcadeCoinInMultiplier(state, preMachine),
       impMult,
       state.economyBalance ?? PAR_HOLD_TUNING.defaultEconomyBalance,
       {
@@ -753,6 +790,11 @@ export function tickWorld(
         state.cash + getMainCagePayoutBuffer(state) < (result.machine.pendingPayoutAmount ?? 0);
     }
     state.machines[i] = result.machine;
+    recordArcadeMachineTick(state, result.machine, {
+      spinsCompleted: result.spinsCompleted,
+      faultTriggered: result.faultTriggered !== null,
+      jackpotHit: (result.jackpotHitAmount ?? 0) > 0,
+    });
     if (result.winPopupAmount && result.winPopupAmount > 0) {
       if (seatedPatron) {
         seatedPatron.happiness = clampHappiness(getPatronHappiness(seatedPatron) + GUEST_TUNING.winHappinessGain);
@@ -910,6 +952,10 @@ export function tickWorld(
       recordMttrSample(state, Math.max(0, state.elapsedSec - ticket.createdAtSec));
       const machine = state.machines.find((m) => m.id === ticket.machineId);
       if (machine) {
+        const resolver = ticket.assignedTechId
+          ? state.techs.find((t) => t.id === ticket.assignedTechId)
+          : undefined;
+        recordArcadeTiltCleared(state, machine, resolver);
         pushEvent(state, machine.pos.x, machine.pos.y, 'FIXED', 'repair');
       }
     }
@@ -919,6 +965,8 @@ export function tickWorld(
   maybeSampleMetrics(state);
   // Advance PA announcer queue (expiry + occasional ambient line)
   tickPaQueue(state, rng);
+  // Advance arcade Rush & run win/fail evaluation when arcade mode is active
+  tickArcadeLoop(state, dtSec, rng);
 
   // Periodic tech payroll deduction
   const wageTicks =
@@ -1291,5 +1339,8 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
     partPriceMultiplier: getEffectivePartPriceMultiplier(state),
     variant: state.variant ?? DEFAULT_VARIANT,
     paCurrent: state.paState?.current ?? null,
+    rushActive: Boolean(state.rushActive),
+    rushRemainingSec: state.rushActive ? Math.max(0, (state.rushEndsAtSec ?? 0) - state.elapsedSec) : 0,
+    arcadeRun: state.arcadeRun ? { ...state.arcadeRun } : null,
   };
 }

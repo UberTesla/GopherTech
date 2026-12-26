@@ -1,0 +1,233 @@
+.hud-arcade-modal {
+  padding: 0;
+  border: 1px solid var(--hud-gold);
+  border-radius: 14px;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(10px);
+  inline-size: min(400px, calc(100vw - 24px));
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.hud-arcade-modal::backdrop {
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(2px);
+}
+
+.hud-arcade-modal-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.hud-arcade-modal-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.hud-arcade-modal-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--hud-muted);
+}
+
+.hud-arcade-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.hud-arcade-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  text-align: left;
+  border: 1px solid var(--hud-border);
+  border-radius: 10px;
+  background: var(--hud-surface-strong);
+  color: var(--hud-text);
+  cursor: pointer;
+}
+
+.hud-arcade-mode-card[data-mode='friday_night'] {
+  border-color: var(--hud-gold);
+}
+
+.hud-arcade-mode-card strong {
+  font-size: 0.84rem;
+}
+
+.hud-arcade-mode-card span {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--hud-muted);
+}
+
+.hud-arcade-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.hud-arcade-stat {
+  display: flex;
+  flex-direction: column;
+  padding: 7px 9px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-arcade-stat-lbl {
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--hud-muted);
+}
+
+.hud-arcade-stat-val {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-arcade-grades {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hud-arcade-grade-pill {
+  padding: 3px 8px;
+  border: 1px solid var(--hud-accent);
+  border-radius: 999px;
+  background: var(--hud-surface);
+  font-size: 0.7rem;
+  font-weight: 800;
+}
+
+.hud-arcade-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hud-quick-chip {
+  position: fixed;
+  z-index: 18;
+  transform: translate(-50%, -100%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--hud-gold);
+  border-radius: 999px;
+  background: rgba(6, 24, 32, 0.94);
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.6);
+  pointer-events: auto;
+}
+
+.hud-quick-chip-btn {
+  min-inline-size: auto;
+  min-block-size: 1.75rem;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.hud-quick-chip-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.hud-rush-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  background: rgba(146, 64, 14, 0.75);
+  color: #fef08a;
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.5);
+  white-space: nowrap;
+}
+
+.hud-run-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--hud-gold);
+  border-radius: 999px;
+  background: var(--hud-surface-strong);
+  color: #fef3c7;
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-rush-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: inset 0 0 90px rgba(245, 158, 11, 0.28);
+}
+
+.gfx-no-hud-fx .hud-rush-vignette,
+.gfx-no-hud-fx .hud-rush-pill,
+.gfx-no-hud-fx .hud-quick-chip,
+.gfx-no-hud-fx .hud-arcade-modal,
+.gfx-no-hud-fx .hud-arcade-modal::backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+.gfx-no-hud-fx .hud-rush-vignette {
+  display: none !important;
+}
+
+.hud-grade-toast {
+  pointer-events: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-inline-size: min(520px, calc(100vw - 24px));
+  padding: 6px 12px;
+  border: 1px solid var(--hud-gold);
+  border-radius: 10px;
+  background: rgba(6, 24, 32, 0.96);
+  color: #fef3c7;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.hud-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 1.5rem;
+  block-size: 1.5rem;
+  border-radius: 6px;
+  background: var(--hud-gold);
+  color: #0f172a;
+  font-weight: 900;
+  font-size: 0.85rem;
+}

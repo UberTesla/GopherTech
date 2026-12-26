@@ -33,6 +33,7 @@ export interface MachineTickResult {
   payoutDeducted?: number;
   winPopupAmount?: number;
   jackpotHitAmount?: number;
+  spinsCompleted?: number;
   faultTriggered: FaultDef | null;
   patronAbandoned: boolean;
   rebootCompleted: boolean;
@@ -340,10 +341,12 @@ export function tickMachine(
       let payoutDeducted = coinInEarned * basePayoutRatio;
       let winPopupAmount = 0;
       let jackpotHitAmount = 0;
+      let spinsCompleted = 0;
       let spinAccumSec = (machine.spinAccumSec ?? 0) + dtSec;
 
       while (spinAccumSec >= PAR_HOLD_TUNING.spinIntervalSec) {
         spinAccumSec -= PAR_HOLD_TUNING.spinIntervalSec;
+        spinsCompleted += 1;
         const spinRoll = rng();
         if (spinRoll < effectiveJackpotChance) {
           const span = jp.max - jp.min;
@@ -400,6 +403,7 @@ export function tickMachine(
           payoutDeducted,
           winPopupAmount,
           jackpotHitAmount,
+          spinsCompleted,
           faultTriggered: null,
           patronAbandoned: false,
           rebootCompleted: false,
@@ -426,6 +430,7 @@ export function tickMachine(
             payoutDeducted,
             winPopupAmount,
             jackpotHitAmount: 0,
+            spinsCompleted,
             faultTriggered: fault,
             patronAbandoned: false,
             rebootCompleted: false,
@@ -445,6 +450,7 @@ export function tickMachine(
         payoutDeducted,
         winPopupAmount,
         jackpotHitAmount: 0,
+        spinsCompleted,
         faultTriggered: null,
         patronAbandoned: false,
         rebootCompleted: false,

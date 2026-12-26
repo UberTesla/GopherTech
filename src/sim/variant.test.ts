@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SAVE_KEY, SAVE_VERSION, loadWorld, saveWorld } from './storage';
 import type { SaveStorage } from './storage';
 import {
+  AVAILABLE_VARIANTS,
   DEFAULT_VARIANT,
   getVariantSaveKey,
   isArcadeEnabled,
@@ -45,6 +46,13 @@ describe('variant router & save isolation', () => {
     expect(resolveVariantFromUrl('', '/arcade/', ['base'], 'base')).toBe('base');
   });
 
+  it('enables arcade by default alongside base for A/B testing', () => {
+    expect(DEFAULT_VARIANT).toBe('arcade');
+    expect(AVAILABLE_VARIANTS).toEqual(['base', 'arcade']);
+    expect(resolveVariantFromUrl('', '/arcade/')).toBe('arcade');
+    expect(resolveVariantFromUrl('?mode=base', '/arcade/')).toBe('base');
+  });
+
   it('keeps base save key unchanged and isolates all non-base variants', () => {
     expect(getVariantSaveKey(SAVE_KEY, 'base')).toBe(SAVE_KEY);
     expect(getVariantSaveKey(SAVE_KEY, 'arcade')).toBe(`${SAVE_KEY}__arcade`);
@@ -76,7 +84,7 @@ describe('variant router & save isolation', () => {
 
     const loadedBase = loadWorld(store, 'base');
     expect(loadedBase).not.toBeNull();
-    expect(loadedBase?.variant).toBe(DEFAULT_VARIANT);
+    expect(loadedBase?.variant).toBe('base');
     expect(loadedBase?.paState).toBeUndefined();
 
     const arcadeState = createDefaultWorld();

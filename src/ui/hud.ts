@@ -1,5 +1,5 @@
 import type { AudioPrefs } from '../audio/sfx';
-import type { EntityInspectionSnapshot } from '../render/GameScene';
+import type { EntityInspectionSnapshot, QuickChipSnapshot } from '../render/GameScene';
 import { applyGraphicsPreset } from '../render/graphicsSettings';
 import type { GraphicsConfig, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
 import type { ProjectionMode } from '../render/iso';
@@ -13,10 +13,11 @@ import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { SAVE_KEY } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
 import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
-import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
+import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, isArcadeEnabled, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
+import { createArcadeNewRunModal, createArcadeRunReportModal } from './arcadeModals';
 import { createAuditLogView } from './auditLogView';
 import { createAuditReportModal } from './auditReportModal';
 import { createControlStrip } from './controlStrip';
@@ -146,6 +147,11 @@ export interface HudCallbacks {
   onSetAudioVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
   variant?: GameVariant;
+  onQuickFixMachine?: (machineId: string) => void;
+  onQuickCycleMachine?: (machineId: string) => void;
+  onStartFridayNight?: () => void;
+  onStartSandbox?: () => void;
+  onKeepPlayingSandbox?: () => void;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -182,6 +188,7 @@ export interface HudController {
   setProjectionDisplay: (mode: ProjectionMode) => void;
   updateGraphicsConfig: (config: GraphicsConfig) => void;
   updateAudioPrefs: (prefs: AudioPrefs) => void;
+  updateQuickChip: (chip: QuickChipSnapshot | null) => void;
   setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
   setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
@@ -193,7 +200,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -236,7 +243,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let currentAudio: AudioPrefs = callbacks.initialAudio ?? { muted: false, volume: 0.8, paEnabled: true };
   let dismissedPaKey: string | null = null;
   let activePaKey: string | null = null;
+  let lastRecapCount = 0;
+  let recapInitialized = false;
+  let lastReportedRunKey: string | null = null;
+  let gradeToastTimer: number | undefined;
+  let activeChipMachineId: string | null = null;
   const activeVariant: GameVariant = callbacks.variant ?? DEFAULT_VARIANT;
+  const arcadeUiEnabled = isArcadeEnabled(activeVariant);
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -313,6 +326,64 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     }
     topBar.append(modeBadge);
   }
+
+  const rushPill = createEl('span', 'hud-rush-pill', 'RUSH! 45s');
+  rushPill.hidden = true;
+  const runPill = createEl('span', 'hud-run-pill', 'Shift 1/3');
+  runPill.hidden = true;
+  const rushVignette = createEl('div', 'hud-rush-vignette');
+  rushVignette.hidden = true;
+  if (arcadeUiEnabled) {
+    topBar.append(rushPill, runPill);
+  }
+
+  const gradeToast = createEl('div', 'hud-grade-toast');
+  gradeToast.setAttribute('role', 'status');
+  gradeToast.hidden = true;
+  const gradeBadgeEl = createEl('span', 'hud-grade-badge', 'B');
+  const gradeTextEl = createEl('span', 'hud-grade-text', '');
+  gradeToast.append(gradeBadgeEl, gradeTextEl);
+  gradeToast.addEventListener('click', (e) => {
+    e.stopPropagation();
+    gradeToast.hidden = true;
+    if (gradeToastTimer !== undefined) { window.clearTimeout(gradeToastTimer); gradeToastTimer = undefined; }
+  });
+
+  const quickChip = createEl('div', 'hud-quick-chip');
+  quickChip.hidden = true;
+  quickChip.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const qcFixBtn = createEl('button', 'hud-btn hud-quick-chip-btn', '🔧 Fix');
+  const qcCycleBtn = createEl('button', 'hud-btn hud-quick-chip-btn', '⚡ Cycle');
+  const qcInspectBtn = createEl('button', 'hud-btn hud-quick-chip-btn', '🔍');
+  qcFixBtn.type = qcCycleBtn.type = qcInspectBtn.type = 'button';
+  qcFixBtn.dataset.tooltip = 'Dispatch nearest free floor tech';
+  qcInspectBtn.dataset.tooltip = 'Inspect cabinet details';
+  qcFixBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeChipMachineId) callbacks.onQuickFixMachine?.(activeChipMachineId);
+  });
+  qcCycleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeChipMachineId) callbacks.onQuickCycleMachine?.(activeChipMachineId);
+  });
+  qcInspectBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (activeChipMachineId) callbacks.onFocusMachine?.(activeChipMachineId);
+  });
+  quickChip.append(qcFixBtn, qcCycleBtn, qcInspectBtn);
+
+  const arcadeNewRunModal = arcadeUiEnabled
+    ? createArcadeNewRunModal({
+        onStartFridayNight: () => callbacks.onStartFridayNight?.(),
+        onStartSandbox: () => callbacks.onStartSandbox?.(),
+      })
+    : null;
+  const arcadeRunReportModal = arcadeUiEnabled
+    ? createArcadeRunReportModal({
+        onPlayAgain: () => callbacks.onStartFridayNight?.(),
+        onKeepPlayingSandbox: () => callbacks.onKeepPlayingSandbox?.(),
+      })
+    : null;
 
   const paTickerEl = createEl('div', 'hud-pa-ticker');
   paTickerEl.setAttribute('role', 'status');
@@ -408,12 +479,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onRecenterCamera: callbacks.onRecenterCamera,
     onToggleAudio: callbacks.onToggleAudio,
     onSave: callbacks.onSave,
-    onReset: callbacks.onReset,
+    onReset: arcadeNewRunModal
+      ? () => arcadeNewRunModal.open()
+      : callbacks.onReset,
     onBeforeReset: () => {
       diagnosticModal.close();
       auditReportModal.close();
+      arcadeRunReportModal?.close();
       auditInitialized = false;
       lastSeenAuditId = null;
+      lastReportedRunKey = null;
+      recapInitialized = false;
       drawers.closeAll();
     },
     onToggleSettings: () => {
@@ -996,8 +1072,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   });
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
-  overlay.append(topRow, paTickerEl, bottomWrap);
-  mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
+  overlay.append(topRow, paTickerEl, gradeToast, bottomWrap);
+  mountTarget.append(overlay, rushVignette, quickChip, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
+  if (arcadeNewRunModal) mountTarget.append(arcadeNewRunModal.element);
+  if (arcadeRunReportModal) mountTarget.append(arcadeRunReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
@@ -1257,6 +1335,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         paTickerEl.hidden = true;
       }
     }
+    syncArcadeHud(snapshot, shiftRecaps ?? []);
   }
 
   function updateAudioPrefs(prefs: AudioPrefs): void {
@@ -1265,6 +1344,73 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     controlStrip.setAudioMutedDisplay(prefs.muted);
     if (!prefs.paEnabled) {
       paTickerEl.hidden = true;
+    }
+  }
+
+  function updateQuickChip(chip: QuickChipSnapshot | null): void {
+    if (!arcadeUiEnabled || !chip) {
+      activeChipMachineId = null;
+      quickChip.hidden = true;
+      return;
+    }
+    activeChipMachineId = chip.machineId;
+    const clampedX = Math.max(96, Math.min(window.innerWidth - 96, chip.clientX));
+    const clampedY = Math.max(96, Math.min(window.innerHeight - 108, chip.clientY));
+    quickChip.style.left = `${Math.round(clampedX)}px`;
+    quickChip.style.top = `${Math.round(clampedY)}px`;
+    qcCycleBtn.disabled = !chip.canCycle;
+    qcCycleBtn.dataset.tooltip = chip.canCycle
+      ? 'Quick Cycle ($0, 1.5s risky reboot · 55% / 65% w/ senior)'
+      : (chip.cycleReason ?? 'Quick Cycle unavailable');
+    quickChip.hidden = false;
+  }
+
+  function syncArcadeHud(
+    snapshot: WorldStatsSnapshot,
+    recaps: readonly ShiftRecapEntry[],
+  ): void {
+    if (!arcadeUiEnabled) return;
+    const rushOn = Boolean(snapshot.rushActive);
+    rushPill.hidden = !rushOn;
+    rushVignette.hidden = !rushOn;
+    if (rushOn) {
+      rushPill.textContent = `RUSH! ${Math.ceil(snapshot.rushRemainingSec ?? 0)}s`;
+    }
+    const run = snapshot.arcadeRun ?? null;
+    if (run && run.mode === 'friday_night') {
+      const cashK = (snapshot.cash / 1000).toFixed(1);
+      const targetK = Math.round(run.targetCash / 1000);
+      const shiftNum = Math.min(run.maxShifts, run.shiftsCompleted + (run.status === 'active' ? 1 : 0));
+      runPill.textContent = `Shift ${shiftNum}/${run.maxShifts} • $${cashK}k/$${targetK}k`;
+      runPill.hidden = false;
+      if (run.status === 'won' || run.status === 'failed') {
+        const key = `${run.status}:${run.shiftsCompleted}:${run.failReason ?? ''}`;
+        if (key !== lastReportedRunKey) {
+          lastReportedRunKey = key;
+          arcadeRunReportModal?.open(run, snapshot.cash, recaps);
+        }
+      }
+    } else {
+      runPill.hidden = true;
+    }
+
+    if (!recapInitialized) {
+      recapInitialized = true;
+      lastRecapCount = recaps.length;
+    } else if (recaps.length > lastRecapCount) {
+      lastRecapCount = recaps.length;
+      const latest = recaps[recaps.length - 1];
+      if (latest?.grade) {
+        gradeBadgeEl.textContent = latest.grade;
+        const bonusTxt = latest.bonusCash && latest.bonusCash > 0 ? ` (+$${latest.bonusCash.toLocaleString()})` : '';
+        gradeTextEl.textContent = `D${latest.day} ${latest.shift.toUpperCase()}${bonusTxt} — ${latest.verdict ?? ''}`;
+        gradeToast.hidden = false;
+        if (gradeToastTimer !== undefined) window.clearTimeout(gradeToastTimer);
+        gradeToastTimer = window.setTimeout(() => {
+          gradeToast.hidden = true;
+          gradeToastTimer = undefined;
+        }, 6000);
+      }
     }
   }
 
@@ -1277,6 +1423,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   function destroy(): void {
     window.clearInterval(fpsTimer);
+    if (gradeToastTimer !== undefined) window.clearTimeout(gradeToastTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
     window.removeEventListener('keydown', handleKeyDown);
     controlStrip.destroy();
@@ -1287,6 +1434,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     diagnosticModal.element.remove();
     auditReportModal.close();
     auditReportModal.element.remove();
+    arcadeNewRunModal?.close();
+    arcadeNewRunModal?.element.remove();
+    arcadeRunReportModal?.close();
+    arcadeRunReportModal?.element.remove();
+    quickChip.remove();
+    rushVignette.remove();
     fpsPill.remove();
     overlay.remove();
   }
@@ -1303,6 +1456,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     setProjectionDisplay: controlStrip.setProjectionDisplay,
     updateGraphicsConfig,
     updateAudioPrefs,
+    updateQuickChip,
     setPlacementMode,
     setCanvasHover: (info) => {
       if (info) tooltip.showCanvasHover(info);

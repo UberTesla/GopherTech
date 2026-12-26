@@ -25,6 +25,7 @@ import {
   CASINO_ROOM_DEFS,
   addStaffNote,
   assignTechToMachine,
+  attemptQuickCycle,
   canDismissInspectorEarly,
   cancelMachineAudit,
   cancelTechOverride,
@@ -35,6 +36,7 @@ import {
   completeDiagnosticRepair,
   completeManualDiagnosis,
   computeOpsKpis,
+  continueArcadeRunInSandbox,
   countPartsCages,
   debugAdjustCash,
   debugAdvanceShift,
@@ -99,6 +101,7 @@ import {
   debugVerifyRoomPathing,
   deployStoredMachine,
   dismissInspectorEarly,
+  dispatchNearestFreeTech,
   emitPaLine,
   findFirstPartsCage,
   forceReopenWithoutCoinTest,
@@ -124,6 +127,7 @@ import {
   prioritizeTicket,
   promoteStaff,
   recallTechToFloor,
+  recordArcadeTiltCleared,
   recycleBrokenPart,
   reinstateStaff,
   resizeRoom,
@@ -146,6 +150,7 @@ import {
   setSpeed,
   setStaffShift,
   startDiagnosticSession,
+  startMidShiftRush,
   storeMachine,
   storePartsCage,
   suspendStaff,
@@ -251,6 +256,31 @@ export const hud = initHud({
   initialGraphics,
   initialAudio: getAudioPrefs(),
   variant: activeVariant,
+  onQuickFixMachine: (machineId) => {
+    const res = dispatchNearestFreeTech(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    hud.announce(res.ok ? `Dispatched ${res.techName ?? 'tech'} → ${machineId.toUpperCase()}` : (res.reason ?? 'No tech available'));
+  },
+  onQuickCycleMachine: (machineId) => {
+    const res = attemptQuickCycle(gameScene.getSimState(), machineId);
+    gameScene.notifyHud();
+    if (!res.ok) hud.announce(res.reason ?? 'Quick Cycle unavailable');
+    else if (res.outcome === 'success') hud.announce(`Quick Cycle OK on ${machineId.toUpperCase()}${res.clutchSave ? ` — Clutch Save +$${res.bonusCash}` : ''}`);
+    else hud.announce(`Quick Cycle BACKFIRED on ${machineId.toUpperCase()}!`);
+  },
+  onStartFridayNight: () => {
+    gameScene.startFridayNightRun();
+    hud.announce('Started Friday Night (3 Shifts) — hit $10k!');
+  },
+  onStartSandbox: () => {
+    gameScene.startSandboxRun();
+    hud.announce('Started Sandbox floor');
+  },
+  onKeepPlayingSandbox: () => {
+    continueArcadeRunInSandbox(gameScene.getSimState());
+    gameScene.notifyHud();
+    hud.announce('Continuing floor in Sandbox mode');
+  },
   getRenderDiagnostics: () => gameScene.getRenderDiagnostics(),
   onApplyGraphicsPreset: (preset) => {
     const cur = gameScene.getGraphicsConfig();
@@ -1087,7 +1117,68 @@ export const hud = initHud({
       const played = playSfx(cue);
       hud.announce(played ? `[DEBUG] SFX: ${cue}` : `[DEBUG] SFX suppressed/muted: ${cue}`);
     },
+    onArcadeHotStreak: () => {
+      const st = gameScene.getSimState();
+      const sel = gameScene.getSelectedMachineId();
+      const m = (sel ? st.machines.find((x) => x.id === sel) : st.machines[0]);
+      if (!m) { hud.announce('[DEBUG] No cabinet available'); return; }
+      m.streak = Math.max(5, (m.streak ?? 0) + 5);
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] ${m.id.toUpperCase()} is now HOT (streak ${m.streak})`);
+    },
+    onArcadeClutchSave: () => {
+      const st = gameScene.getSimState();
+      const sel = gameScene.getSelectedMachineId();
+      const m = (sel ? st.machines.find((x) => x.id === sel) : st.machines[0]);
+      if (!m) { hud.announce('[DEBUG] No cabinet available'); return; }
+      m.streak = Math.max(5, m.streak ?? 0);
+      m.tiltedAtSec = st.elapsedSec;
+      const res = recordArcadeTiltCleared(st, m, st.techs[0]);
+      gameScene.notifyHud();
+      hud.announce(res.clutchSave ? `[DEBUG] Clutch Save +$${res.bonusCash}` : '[DEBUG] Clutch Save requires arcade variant');
+    },
+    onArcadeStartRush: () => {
+      const ok = startMidShiftRush(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(ok ? '[DEBUG] Mid-Shift Rush started!' : '[DEBUG] Rush requires arcade variant');
+    },
+    onArcadeQuickCycle: () => {
+      const st = gameScene.getSimState();
+      const target =
+        (gameScene.getSelectedMachineId() ? st.machines.find((m) => m.id === gameScene.getSelectedMachineId()) : undefined) ??
+        st.machines.find((m) => m.activeFaultId !== null);
+      if (!target) { hud.announce('[DEBUG] No tilted cabinet found'); return; }
+      const res = attemptQuickCycle(st, target.id);
+      gameScene.notifyHud();
+      hud.announce(res.ok ? `[DEBUG] Quick Cycle ${res.outcome} on ${target.id.toUpperCase()}` : `[DEBUG] ${res.reason}`);
+    },
+    onArcadeStartFridayNight: () => {
+      gameScene.startFridayNightRun();
+      hud.announce('[DEBUG] Started Friday Night (3 Shifts)');
+    },
+    onArcadeForceRunEnd: (outcome) => {
+      const st = gameScene.getSimState();
+      if (!st.arcadeRun) {
+        st.arcadeRun = { mode: 'friday_night', shiftsCompleted: 3, maxShifts: 3, targetCash: 10000, status: outcome };
+      } else {
+        st.arcadeRun.mode = 'friday_night';
+        st.arcadeRun.status = outcome;
+      }
+      if (outcome === 'failed') st.arcadeRun.failReason = 'missed_target';
+      else st.arcadeRun.failReason = undefined;
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Forced run end: ${outcome.toUpperCase()}`);
+    },
   },
+});
+
+gameScene.setQuickFixMachineHandler((machineId) => {
+  const res = dispatchNearestFreeTech(gameScene.getSimState(), machineId);
+  gameScene.notifyHud();
+  hud.announce(res.ok ? `Dispatched ${res.techName ?? 'tech'} → ${machineId.toUpperCase()}` : (res.reason ?? 'No tech available'));
+});
+gameScene.setQuickChipChangeHandler((chip) => {
+  hud.updateQuickChip(chip);
 });
 
 gameScene.setProjectionChangeHandler((mode) => {

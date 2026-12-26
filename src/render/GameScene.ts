@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { getAudioPrefs, playEventSfx, playSfx } from '../audio/sfx';
+import { createFridayNightState, getQuickCycleAvailability, isArcadeState } from '../sim/arcadeLoop';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
@@ -172,6 +173,14 @@ export interface CanvasHoverSnapshot {
   readonly clientY: number;
 }
 
+export interface QuickChipSnapshot {
+  readonly machineId: string;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly canCycle: boolean;
+  readonly cycleReason?: string;
+}
+
 export type StatsUpdateHandler = (
   snapshot: WorldStatsSnapshot,
   staff: readonly StaffSnapshot[],
@@ -342,6 +351,10 @@ export class GameScene extends Phaser.Scene {
   private onProjectionChange?: (mode: ProjectionMode) => void;
   private onGraphicsConfigChange?: (config: GraphicsConfig) => void;
   private onApplyResolutionCap?: (dpr: number) => void;
+  private onQuickFixMachine?: (machineId: string) => void;
+  private onQuickChipChange?: (chip: QuickChipSnapshot | null) => void;
+  private lastCabTapId: string | null = null;
+  private lastCabTapMs = 0;
   private layout: IsoLayout;
   private worldBounds: IsoWorldBounds;
   private statsAccumulatorMs = 0;
@@ -384,6 +397,77 @@ export class GameScene extends Phaser.Scene {
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
   public getVariant(): GameVariant { return this.variant; }
+  public setQuickFixMachineHandler(handler?: (machineId: string) => void): void {
+    this.onQuickFixMachine = handler;
+  }
+  public setQuickChipChangeHandler(handler?: (chip: QuickChipSnapshot | null) => void): void {
+    this.onQuickChipChange = handler;
+  }
+
+  public startFridayNightRun(): void {
+    this.simState = createFridayNightState();
+    this.simState.variant = this.variant;
+    this.afterRunReset();
+  }
+
+  public startSandboxRun(): void {
+    this.simState = createDefaultWorld();
+    this.simState.variant = this.variant;
+    this.afterRunReset();
+  }
+
+  private afterRunReset(): void {
+    this.selectedMachineId = null;
+    this.selectedEntity = null;
+    this.pendingDownEntity = null;
+    this.focusedTechId = null;
+    this.focusedTechTimerMs = 0;
+    this.statsAccumulatorMs = 0;
+    this.autoSaveAccumulatorMs = 0;
+    this.lastSeenPaKey = null;
+    this.prevFaultedIds.clear();
+    this.floorReactions?.clear();
+    this.worldRenderer?.clearPooledLabels();
+    this.rebuildWorldLayout();
+    this.recenterCamera(false);
+    saveWorld(this.simState, undefined, this.variant);
+    this.renderFrame();
+    this.emitSelectedMachine();
+    this.emitSelectedEntity();
+    this.emitStatsSnapshot();
+  }
+
+  public getQuickChipAnchor(): QuickChipSnapshot | null {
+    if (!isArcadeState(this.simState) || !this.selectedMachineId || !this.cameras?.main || !this.game?.canvas) {
+      return null;
+    }
+    const machine = this.simState.machines.find((m) => m.id === this.selectedMachineId);
+    if (
+      !machine ||
+      machine.activeFaultId === null ||
+      (machine.state !== 'FAULTED' &&
+        machine.state !== 'DIAGNOSING' &&
+        machine.state !== 'AWAITING_PART' &&
+        machine.state !== 'AWAITING_INSPECTOR')
+    ) {
+      return null;
+    }
+    const pt = gridToIso(machine.pos.x, machine.pos.y, this.layout);
+    const cam = this.cameras.main;
+    const rect = this.game.canvas.getBoundingClientRect();
+    const scaleX = rect.width / Math.max(1, this.scale.width);
+    const scaleY = rect.height / Math.max(1, this.scale.height);
+    const screenX = (pt.sx - cam.scrollX) * cam.zoom;
+    const screenY = (pt.sy - 72 - cam.scrollY) * cam.zoom;
+    const cycleAvail = getQuickCycleAvailability(this.simState, machine);
+    return {
+      machineId: machine.id,
+      clientX: rect.left + screenX * scaleX,
+      clientY: rect.top + screenY * scaleY,
+      canCycle: cycleAvail.allowed,
+      ...(cycleAvail.reason ? { cycleReason: cycleAvail.reason } : {}),
+    };
+  }
 
   public manualSave(): boolean {
     const saved = saveWorld(this.simState, undefined, this.variant);
@@ -1313,6 +1397,26 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     if (hitCabinet !== null) {
+      const isTilted =
+        hitCabinet.activeFaultId !== null &&
+        (hitCabinet.state === 'FAULTED' ||
+          hitCabinet.state === 'DIAGNOSING' ||
+          hitCabinet.state === 'AWAITING_PART' ||
+          hitCabinet.state === 'AWAITING_INSPECTOR');
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (
+        isArcadeState(this.simState) &&
+        isTilted &&
+        this.lastCabTapId === hitCabinet.id &&
+        nowMs - this.lastCabTapMs <= 340
+      ) {
+        this.lastCabTapId = null;
+        this.lastCabTapMs = 0;
+        this.onQuickFixMachine?.(hitCabinet.id);
+      } else {
+        this.lastCabTapId = hitCabinet.id;
+        this.lastCabTapMs = nowMs;
+      }
       this.selectedEntity = null;
       this.emitSelectedEntity();
       this.selectedMachineId = hitCabinet.id;
@@ -1410,6 +1514,19 @@ export class GameScene extends Phaser.Scene {
           const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
           if (nearCab?.patronId) this.spawnMicroBark(nearCab.patronId, pickMicroBark('jackpot'));
         }
+      } else if (upper.includes('CLUTCH SAVE')) {
+        playSfx('clutch_save');
+        this.spawnFloorBurst(ev.x, ev.y, 'fix_pop');
+        const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+        if (nearCab) this.spawnMicroBark(nearCab.id, pickMicroBark('clutch'));
+      } else if (upper.includes('QUICK CYCLE OK')) {
+        const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+        if (nearCab) this.spawnMicroBark(nearCab.id, pickMicroBark('shady'));
+      } else if (upper.includes('QUICK CYCLE BACKFIRE')) {
+        playSfx('spark_zap');
+        this.spawnFloorBurst(ev.x, ev.y, 'spark_zap');
+        const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+        if (nearCab) this.triggerCabinetWobble(nearCab.id);
       } else if (upper.includes('COIN TEST FAIL')) {
         this.spawnFloorBurst(ev.x, ev.y, 'spark_zap');
       }
@@ -1448,7 +1565,7 @@ export class GameScene extends Phaser.Scene {
   private emitSelectedMachine(): void {
     if (!this.onSelectMachine) return;
     const machine = this.selectedMachineId !== null ? this.simState.machines.find((m) => m.id === this.selectedMachineId) : undefined;
-    if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); return; }
+    if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); this.onQuickChipChange?.(null); return; }
     const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
     const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
     const rawTechId =
@@ -1485,6 +1602,7 @@ export class GameScene extends Phaser.Scene {
       hasEligibleAuditorOnShift: hasEligibleAuditorOnShift(this.simState),
       debugRevealHiddenCause: Boolean(this.simState.debugRevealHiddenCause),
     });
+    this.onQuickChipChange?.(this.getQuickChipAnchor());
   }
 
   private emitSelectedEntity(): void {
@@ -1687,5 +1805,6 @@ export class GameScene extends Phaser.Scene {
     }
     if (this.selectedMachineId !== null) this.emitSelectedMachine();
     if (this.selectedEntity !== null) this.emitSelectedEntity();
+    this.onQuickChipChange?.(this.getQuickChipAnchor());
   }
 }

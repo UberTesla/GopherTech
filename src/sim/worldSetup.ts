@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, ActivePaMessage, GameVariant, GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { ActiveFloorEvent, ActivePaMessage, ArcadeRunState, GameVariant, GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
 import { createDefaultPartsInventory } from './parts';
@@ -40,6 +40,9 @@ export interface WorldStatsSnapshot {
   readonly partPriceMultiplier: number;
   readonly variant?: GameVariant;
   readonly paCurrent?: ActivePaMessage | null;
+  readonly rushActive?: boolean;
+  readonly rushRemainingSec?: number;
+  readonly arcadeRun?: ArcadeRunState | null;
 }
 
 export const WORLD_TUNING = {

@@ -88,6 +88,12 @@ export interface DebugPanelCallbacks {
   onBurstVisualLoad?: () => void;
   onFirePa?: (category: PaCategory) => void;
   onPreviewSfx?: (cue: SfxCue) => void;
+  onArcadeHotStreak?: () => void;
+  onArcadeClutchSave?: () => void;
+  onArcadeStartRush?: () => void;
+  onArcadeQuickCycle?: () => void;
+  onArcadeStartFridayNight?: () => void;
+  onArcadeForceRunEnd?: (outcome: 'won' | 'failed') => void;
 }
 
 export interface DebugPanelController {
@@ -606,6 +612,19 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     );
   }
 
+  // 23. Task 45A: Arcade
+  const task45aSection = makeSection('Task 45A: Arcade');
+  task45aSection.body.classList.add('hud-debug-grid-3');
+  task45aSection.body.append(
+    makeDebugBtn('Hot Streak', () => callbacks.onArcadeHotStreak?.(), 'warn'),
+    makeDebugBtn('Clutch Save', () => callbacks.onArcadeClutchSave?.(), 'ok'),
+    makeDebugBtn('Start Rush', () => callbacks.onArcadeStartRush?.(), 'warn'),
+    makeDebugBtn('Quick Cycle', () => callbacks.onArcadeQuickCycle?.(), 'accent'),
+    makeDebugBtn('Friday Night', () => callbacks.onArcadeStartFridayNight?.(), 'ok'),
+    makeDebugBtn('Force Win', () => callbacks.onArcadeForceRunEnd?.('won'), 'ok'),
+    makeDebugBtn('Force Fail', () => callbacks.onArcadeForceRunEnd?.('failed'), 'danger'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -625,6 +644,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task43Section.root,
     task44Section.root,
     task45Section.root,
+    task45aSection.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

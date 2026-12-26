@@ -379,6 +379,9 @@ export interface Machine {
   needsPayout?: boolean;
   parChangeNote?: string;
   spinAccumSec?: number;
+  streak?: number;
+  tiltedAtSec?: number;
+  quickCycleCooldownUntil?: number;
   mealLog: MealEntry[];
   metrics: MachineMetrics;
 }
@@ -625,6 +628,29 @@ export interface ShiftAccumulators {
   clubSignUps: number;
 }
 
+export type ShiftGrade = 'S' | 'A' | 'B' | 'C' | 'D';
+
+export interface ArcadeShiftStats {
+  cleanFixes: number;
+  clutchSaves: number;
+  repeatCalls: number;
+  fines: number;
+  jackpots: number;
+  quickCycles: number;
+  startCash: number;
+}
+
+export type ArcadeRunFailReason = 'bankrupt' | 'shutdown' | 'missed_target';
+
+export interface ArcadeRunState {
+  mode: 'sandbox' | 'friday_night';
+  shiftsCompleted: number;
+  maxShifts: 3;
+  targetCash: number;
+  status: 'active' | 'won' | 'failed';
+  failReason?: ArcadeRunFailReason;
+}
+
 export interface ShiftRecapEntry {
   readonly day: number;
   readonly shift: ShiftName;
@@ -635,6 +661,9 @@ export interface ShiftRecapEntry {
   readonly gamingFines: number;
   readonly clubSignUps: number;
   readonly completedAtSec: number;
+  readonly grade?: ShiftGrade;
+  readonly bonusCash?: number;
+  readonly verdict?: string;
 }
 
 export interface FloorPolicies {
@@ -856,5 +885,10 @@ export interface SimState {
   debugRevealHiddenCause?: boolean;
   variant?: GameVariant;
   paState?: PaState;
+  rushActive?: boolean;
+  rushEndsAtSec?: number;
+  rushTriggeredThisShift?: boolean;
+  shiftStats?: ArcadeShiftStats;
+  arcadeRun?: ArcadeRunState;
   inspector: InspectorState;
 }

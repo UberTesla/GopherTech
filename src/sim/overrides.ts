@@ -1,5 +1,6 @@
 import type { Machine, OosReason, PartType, SimState, SlotTech, Ticket } from './types';
 import { appendFloorLog } from './activityLog';
+import { resetCabinetStreak } from './arcadeLoop';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -151,6 +152,7 @@ export function setMachineOos(
     ...(updated.activeFaultId !== null ? { faultId: updated.activeFaultId } : {}),
     note: detail ? `${reason}: ${detail}` : reason,
   });
+  resetCabinetStreak(state, updated);
   state.machines[idx] = updated;
   const isGamingCategory =
     reason === 'fine' ||
@@ -213,6 +215,7 @@ export function clearMachineOos(state: SimState, machineId: string, auto = false
     ...(updated.activeFaultId !== null ? { faultId: updated.activeFaultId } : {}),
     ...(auto ? { note: 'Auto-cleared' } : {}),
   });
+  resetCabinetStreak(state, updated);
   state.machines[idx] = updated;
 
   if ((nextState === 'FAULTED' || nextState === 'AWAITING_INSPECTOR') && updated.activeFaultId !== null) {

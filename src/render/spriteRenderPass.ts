@@ -13,6 +13,8 @@ import {
   getStaffFrameKey,
 } from './assetManifest';
 import { ISO_DEPTH_LAYERS, computeFloorDepth, computeIsoDepth, computeShadowDepth } from './depthSort';
+import { isArcadeEnabled } from '../sim/variant';
+import { isCabinetHot } from '../sim/arcadeLoop';
 import type { StaffHopOffset } from './floorReactions';
 import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
 import { gridToIso, rotateGrid } from './iso';
@@ -330,6 +332,11 @@ export function renderSpritePass(
 
     if (m.id === selectedMachineId) {
       gFloor.lineStyle(2.8, RENDER_CONFIG.selectionAccentColor, 1);
+      diamondPath(gFloor, sx, sy, halfW * 0.98, halfH * 0.98);
+      gFloor.strokePath();
+    } else if (isArcadeEnabled(state.variant ?? 'base') && isCabinetHot(m) && effectiveGlow !== 'off') {
+      const hotAlpha = effectiveGlow === 'static' ? 0.85 : 0.45 + 0.5 * slowPulseAlpha;
+      gFloor.lineStyle(2.6, 0xf5b942, hotAlpha);
       diamondPath(gFloor, sx, sy, halfW * 0.98, halfH * 0.98);
       gFloor.strokePath();
     }

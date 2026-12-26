@@ -1,5 +1,6 @@
-import type { CabinetModelId, CompKind, DenomValue, GridPos, Patron, PatronTier, SimEventKind, SimState } from './types';
+import type { CabinetModelId, CompKind, DenomValue, GridPos, Machine, Patron, PatronTier, SimEventKind, SimState } from './types';
 import { appendPatronLog, appendTechLog } from './activityLog';
+import { resetCabinetStreak } from './arcadeLoop';
 import { appendStaffLog } from './staffLog';
 import { getEffectiveDenom } from './cabinetConfig';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
@@ -402,13 +403,17 @@ export function kickGuestFromMachine(
   const patronId = machine.patronId;
   if (patronId === null) return false;
 
-  state.machines[mIdx] = {
+  const clearedMachine: Machine = {
     ...machine,
     patronId: null,
     state: machine.state === 'IN_USE' ? 'IDLE' : machine.state,
     frustrationSec: 0,
     faultRollElapsedSec: 0,
   };
+  if (reason === 'manual') {
+    resetCabinetStreak(state, clearedMachine);
+  }
+  state.machines[mIdx] = clearedMachine;
 
   const patron = state.patrons.find((p) => p.id === patronId);
   if (!patron) return true;

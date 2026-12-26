@@ -1,5 +1,6 @@
 import type { ShiftName, ShiftRecapEntry, SimState, SlotTech, StaffShiftAssignment } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { applyArcadeShiftRollover } from './arcadeLoop';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import { rollShiftFloorEvent } from './floorEvents';
@@ -70,8 +71,9 @@ export function transitionToShift(
     completedAtSec: state.elapsedSec,
   };
 
+  const gradedRecap = applyArcadeShiftRollover(state, recap);
   if (!Array.isArray(state.shiftRecaps)) state.shiftRecaps = [];
-  state.shiftRecaps.push(recap);
+  state.shiftRecaps.push(gradedRecap);
   if (state.shiftRecaps.length > SHIFT_TUNING.maxRecapEntries) {
     state.shiftRecaps.splice(0, state.shiftRecaps.length - SHIFT_TUNING.maxRecapEntries);
   }

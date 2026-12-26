@@ -8,6 +8,8 @@ import { PARTS_TUNING } from '../sim/parts';
 import { CASINO_ROOM_DEFS, getRoom, isRoomStaffed } from '../sim/roomConfig';
 import { validateRoomFootprint } from '../sim/roomLayout';
 import type { GridPos, Machine, Patron, SimEvent, SimEventKind, SimState, SlotTech } from '../sim/types';
+import { isArcadeEnabled } from '../sim/variant';
+import { isCabinetHot } from '../sim/arcadeLoop';
 import type { StaffHopOffset } from './floorReactions';
 import { classifySimEventPriority, shouldShowPopup } from './graphicsSettings';
 import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
@@ -480,6 +482,13 @@ export class WorldRenderer {
           g, item.machine, layout, flashBright, item.machine.id === selectedMachineId,
           slowPulseAlpha, isEscalated, viewMode, elapsedMs, effectiveGlow,
         );
+        if (isArcadeEnabled(state.variant ?? 'base') && isCabinetHot(item.machine) && effectiveGlow !== 'off') {
+          const hotPt = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
+          const hotAlpha = effectiveGlow === 'static' ? 0.85 : 0.45 + 0.5 * slowPulseAlpha;
+          g.lineStyle(2.4, 0xf5b942, hotAlpha);
+          diamondPath(g, hotPt.sx, hotPt.sy, halfW * 0.98, halfH * 0.98);
+          g.strokePath();
+        }
         if (visualBurstActive && effectiveGlow === 'animated' && state.machines.indexOf(item.machine) < 4) {
           const bPt = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
           const ringY = isTopDown ? bPt.sy : bPt.sy - TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 6 * scale;

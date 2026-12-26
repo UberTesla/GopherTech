@@ -16,6 +16,7 @@ import {
 } from './faultCatalog';
 import type { DeepDiagnosticActionDef } from './faultCatalog';
 import { FAULTS_BY_ID } from './faults';
+import { recordArcadeRepeatCall, shouldSuppressDeepDiagnostics } from './arcadeLoop';
 import { appendFloorLog } from './activityLog';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
@@ -104,6 +105,7 @@ export function spawnDeepDiagnosticCase(
   symptomId: DeepFaultId,
   options: SpawnDeepCaseOptions = {},
 ): string | null {
+  if (shouldSuppressDeepDiagnostics(state)) return null;
   const rng = options.rng ?? Math.random;
   const cluster = getDeepFaultCluster(symptomId);
 
@@ -698,6 +700,7 @@ export function tickRepeatCalls(state: SimState, rng: () => number = Math.random
       machineId: machine.id,
     });
     emitPaLine(state, 'chaos', { priority: 'high', rng });
+    recordArcadeRepeatCall(state);
 
     spawnDeepDiagnosticCase(state, pending.symptomId, {
       machineId: machine.id,

@@ -5,6 +5,7 @@ import type {
   SimState,
   SlotTech,
 } from './types';
+import { recordArcadeFine } from './arcadeLoop';
 import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { appendAuditReport } from './auditLog';
 import { findCabinetInteractionTile } from './cabinets';
@@ -106,6 +107,7 @@ export function applyGamingFine(
   state.cash -= cashFine;
   state.reputation = clampReputation(state.reputation - repHit);
   recordShiftMetric(state, 'gamingFines', cashFine);
+  recordArcadeFine(state);
   emitPaLine(state, 'shady', { priority: 'high' });
   if (onSite) {
     state.inspector.violationsThisVisit = (state.inspector.violationsThisVisit ?? 0) + 1;
