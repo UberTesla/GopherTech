@@ -51,134 +51,134 @@ export const PA_LINES: readonly PaLineDef[] = [
   {
     id: 'amb-01',
     category: 'ambient',
-    text: "Slot tech to the floor. A patron insists the machine 'owed' them a bonus.",
+    text: 'Slot technician required on the floor. A guest insists the machine owes them a bonus... it does not.',
   },
   {
     id: 'amb-02',
     category: 'ambient',
-    text: 'Reminder: slapping the bill validator is not an approved diagnostic step.',
+    text: 'Patrons are kindly reminded that slapping the bill validator is not an approved diagnostic step... Thank you.',
   },
   {
     id: 'amb-03',
     category: 'ambient',
-    text: 'Please keep coffee cups off the drop buckets. Management thanks you in advance.',
+    text: 'Would staff please stop leaving coffee cups on the drop buckets... Management would prefer dry currency.',
   },
   {
     id: 'amb-04',
     category: 'ambient',
-    text: 'The carpet pattern was chosen to hide stains and existential dread.',
+    text: 'For your comfort, the carpet pattern was carefully selected to conceal spills... and hope.',
   },
 
   // Chaos (4)
   {
     id: 'cha-01',
     category: 'chaos',
-    text: "Repeat call logged. Turns out 'it booted fine for ten seconds' was optimistic.",
+    text: 'Repeat call logged. Apparently, it booted fine for ten seconds was not a permanent solution.',
   },
   {
     id: 'cha-02',
     category: 'chaos',
-    text: 'Power flicker detected. Everyone pretend the bank always blinked like that.',
+    text: 'Attention guests: please disregard the flickering lights. The cabinets have always communicated like that.',
   },
   {
     id: 'cha-03',
     category: 'chaos',
-    text: 'Spare board successfully promoted to expensive paperweight. Core Bin updated.',
+    text: 'A replacement board has been promoted to paperweight... Please update the core bin accordingly.',
   },
   {
     id: 'cha-04',
     category: 'chaos',
-    text: 'A cabinet has entered interpretive-error mode. Technicians, bring patience.',
+    text: 'A cabinet has entered interpretive error mode. Technicians, please bring a multimeter... and patience.',
   },
 
   // Win (3)
   {
     id: 'win-01',
     category: 'win',
-    text: 'Hand-pay alert. Somebody beat the math temporarily. Enjoy the moment.',
+    text: 'Congratulations to our latest hand-pay winner... Somebody has temporarily defeated mathematics.',
   },
   {
     id: 'win-02',
     category: 'win',
-    text: 'Jackpot lockup on the floor. Attendants, please smile like it was budgeted.',
+    text: 'Jackpot lockup on the floor. Attendants, please approach quickly... and smile as if this was budgeted.',
   },
   {
     id: 'win-03',
     category: 'win',
-    text: 'High-limit bell ringing. The cage is quietly checking the couch cushions.',
+    text: 'High-limit bell ringing. The main cage is presently checking behind the filing cabinets... Thank you.',
   },
 
   // Shady (4)
   {
     id: 'sha-01',
     category: 'shady',
-    text: 'Coin test failed. Somewhere, a compliance binder just burst into flames.',
+    text: 'Coin test failed. Somewhere upstairs, a compliance binder has burst into polite flames.',
   },
   {
     id: 'sha-02',
     category: 'shady',
-    text: 'Gaming Control would like a word. Please stop hiding the red pen.',
+    text: 'Gaming Control would like a brief word on the floor... Kindly stop hiding the red pen.',
   },
   {
     id: 'sha-03',
     category: 'shady',
-    text: 'Another fine recorded. Consider it tuition for the school of hard seals.',
+    text: 'Another regulatory fine has been recorded. Please consider it continuing education... at full price.',
   },
   {
     id: 'sha-04',
     category: 'shady',
-    text: "Friendly reminder: 'looks close enough' does not hold up in an audit.",
+    text: 'Gentle reminder to engineering: looks close enough is not admissible during an audit... Thank you.',
   },
 
   // Rush (3)
   {
     id: 'rus-01',
     category: 'rush',
-    text: 'VIP surge inbound. Hide the squeaky chairs and polish the chrome.',
+    text: 'V I P guests are entering the floor. Please conceal the squeaky stools... and look expensive.',
   },
   {
     id: 'rus-02',
     category: 'rush',
-    text: 'High-roller bus just parked. Everyone look busy and moderately competent.',
+    text: 'A high-roller coach has just arrived. Staff are kindly asked to appear busy... and moderately competent.',
   },
   {
     id: 'rus-03',
     category: 'rush',
-    text: 'Floor traffic spiking. Cocktail servers may now be promoted to miracle workers.',
+    text: 'Floor traffic is spiking. Cocktail servers have been temporarily upgraded... to miracle workers.',
   },
 
   // Shift (3)
   {
     id: 'shf-01',
     category: 'shift',
-    text: 'Shift change. Passing the exact same intermittent cabinet to the next crew is tradition.',
+    text: 'Shift change approaching. Passing the exact same intermittent cabinet to the next crew... is tradition.',
   },
   {
     id: 'shf-02',
     category: 'shift',
-    text: 'Incoming crew: yes, the break room fridge still contains mysteries.',
+    text: 'Notice to the incoming shift: yes, the break room fridge still contains... unidentified biology.',
   },
   {
     id: 'shf-03',
     category: 'shift',
-    text: 'Watch handoff complete. Please brief the next tech before sprint-walking to the lot.',
+    text: 'Watch handoff complete. Please brief your relief before sprint-walking to the car park... Thank you.',
   },
 
   // Fortress (3)
   {
     id: 'for-01',
     category: 'fortress',
-    text: 'Another shift survived with zero manual intervention. Management takes full credit.',
+    text: 'Another shift survived with zero manual intervention... Management accepts full responsibility.',
   },
   {
     id: 'for-02',
     category: 'fortress',
-    text: 'Every cabinet is humming quietly. Technicians may resume staring at schematics.',
+    text: 'Every cabinet is humming nicely. Technicians may resume staring thoughtfully... at schematics.',
   },
   {
     id: 'for-03',
     category: 'fortress',
-    text: 'Uptime is suspiciously high. Nobody touch a single harness.',
+    text: 'Floor uptime is suspiciously high. Nobody touch a single harness... Please.',
   },
 ];
 

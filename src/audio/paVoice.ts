@@ -32,10 +32,20 @@ export interface SpeakPaOptions {
   readonly onError?: (reason: string) => void;
 }
 
+export interface PaSpeechBeat {
+  readonly text: string;
+  readonly pauseBeforeMs: number;
+  readonly rateOffset: number;
+  readonly pitchOffset: number;
+}
+
 export type PaSpeechAction = 'play' | 'interrupt' | 'skip';
 
 const PA_PRE_SPEECH_DELAY_MS = 320;
 const PA_START_STALL_MS = 1600;
+const PA_ELLIPSIS_PAUSE_MS = 420;
+const PA_SENTENCE_PAUSE_MS = 320;
+const PA_CODA_PAUSE_MS = 360;
 const PA_WATCHDOG_MIN_MS = 4500;
 const PA_WATCHDOG_MAX_MS = 14000;
 const PA_WATCHDOG_EXTRA_MS = 400;
@@ -59,7 +69,8 @@ const ACRONYM_REPLACEMENTS: readonly [RegExp, string][] = [
 const NOVELTY_VOICE_RE =
   /espeak|festival|flite|whisper|zarvox|trinoids|boing|bubbles|cellos|deranged|hysterical|organ|bells|bad news|good news|albert|bahh|jester|superstar|wobble/i;
 const PREMIUM_VOICE_RE = /natural|neural|online|enhanced|premium|studio/i;
-const GOOD_VENDOR_RE = /google|microsoft|samantha|daniel|serena|oliver|karen|moira|aria|guy|sonia|ryan|libby|jenny/i;
+const GOOD_VENDOR_RE =
+  /google|microsoft|samantha|daniel|serena|oliver|martha|arthur|kate|karen|moira|aria|guy|sonia|ryan|libby|jenny/i;
 
 export function normalizePaSpeechText(text: string): string {
   let out = text;
@@ -67,6 +78,7 @@ export function normalizePaSpeechText(text: string): string {
     out = out.replace(pattern, replacement);
   }
   out = out
+    .replace(/\.{3,}|…/g, ', ')
     .replace(/\s*\/\s*/g, ', ')
     .replace(/[—–]/g, ', ')
     .replace(/[()[\]]/g, ' ')
@@ -78,19 +90,72 @@ export function normalizePaSpeechText(text: string): string {
   return out;
 }
 
+export function splitPaDeadpanBeats(text: string): PaSpeechBeat[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+
+  const hasEllipsis = /\.{3,}|…/.test(trimmed);
+  let rawParts: string[];
+  let defaultPauseMs: number;
+  if (hasEllipsis) {
+    rawParts = trimmed
+      .split(/\s*(?:\.{3,}|…)\s*/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    defaultPauseMs = PA_ELLIPSIS_PAUSE_MS;
+  } else {
+    rawParts = trimmed
+      .split(/(?<=[.!?])\s+/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    defaultPauseMs = PA_SENTENCE_PAUSE_MS;
+  }
+
+  if (rawParts.length === 0) return [];
+  if (rawParts.length > 3) {
+    rawParts = [rawParts[0], rawParts[1], rawParts.slice(2).join(' ')];
+  }
+
+  const beats: PaSpeechBeat[] = [];
+  for (let i = 0; i < rawParts.length; i += 1) {
+    const normalized = normalizePaSpeechText(rawParts[i]);
+    if (!normalized) continue;
+    const idx = beats.length;
+    if (idx === 0) {
+      beats.push({ text: normalized, pauseBeforeMs: 0, rateOffset: 0, pitchOffset: 0 });
+    } else if (idx === 1) {
+      beats.push({
+        text: normalized,
+        pauseBeforeMs: defaultPauseMs,
+        rateOffset: -0.04,
+        pitchOffset: -0.05,
+      });
+    } else {
+      beats.push({
+        text: normalized,
+        pauseBeforeMs: PA_CODA_PAUSE_MS,
+        rateOffset: -0.06,
+        pitchOffset: -0.06,
+      });
+    }
+  }
+  return beats;
+}
+
 function scorePaVoice(voice: PaVoiceCandidate): number {
   const lang = (voice.lang || '').toLowerCase();
   const name = voice.name || '';
   let score = 0;
 
-  if (lang === 'en-gb' || lang.startsWith('en-gb-')) score += 45;
+  if (lang === 'en-gb' || lang.startsWith('en-gb-')) score += 52;
   else if (lang === 'en-us' || lang.startsWith('en-us-')) score += 42;
   else if (lang.startsWith('en')) score += 25;
   else score -= 60;
 
   if (PREMIUM_VOICE_RE.test(name)) score += 30;
   if (GOOD_VENDOR_RE.test(name)) score += 22;
-  if (/uk english female|uk english male|us english/i.test(name)) score += 10;
+  if (/google uk english|uk english female|uk english male/i.test(name)) score += 12;
+  else if (/us english/i.test(name)) score += 8;
   if (/google/i.test(name)) score += 8;
   if (/microsoft/i.test(name)) score += 6;
   if (NOVELTY_VOICE_RE.test(name)) score -= 50;
@@ -143,8 +208,10 @@ export function resolvePaSpeechAction(
 }
 
 export function computePaWatchdogMs(text: string, rate: number): number {
-  const safeRate = Number.isFinite(rate) ? Math.max(0.75, Math.min(1.25, rate)) : 0.96;
-  const raw = (text.length * 75) / safeRate + 3000;
+  const safeRate = Number.isFinite(rate) ? Math.max(0.75, Math.min(1.25, rate)) : 0.93;
+  const beats = splitPaDeadpanBeats(text);
+  const pauseOverheadMs = beats.length > 1 ? (beats.length - 1) * 400 : 0;
+  const raw = (text.length * 75) / safeRate + 3000 + pauseOverheadMs;
   return Math.round(Math.max(PA_WATCHDOG_MIN_MS, Math.min(PA_WATCHDOG_MAX_MS, raw)));
 }
 
@@ -158,6 +225,7 @@ let activeOnError: ((reason: string) => void) | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let lastErrorReason: string | null = null;
 let delayTimer: number | null = null;
+let beatTimer: number | null = null;
 let startTimer: number | null = null;
 let watchdogTimer: number | null = null;
 let activeClipStop: (() => void) | null = null;
@@ -193,6 +261,10 @@ function clearTimers(): void {
   if (delayTimer !== null) {
     clearTimeout(delayTimer);
     delayTimer = null;
+  }
+  if (beatTimer !== null) {
+    clearTimeout(beatTimer);
+    beatTimer = null;
   }
   if (startTimer !== null) {
     clearTimeout(startTimer);
@@ -432,82 +504,125 @@ function speakWithTts(line: PaVoiceLine, token: number, isFallback = false, excl
     finalizePlayback(token, false, 'Browser TTS unavailable');
     return;
   }
+  const beats = splitPaDeadpanBeats(line.text);
+  if (beats.length === 0) {
+    finalizePlayback(token, true);
+    return;
+  }
+
   const prefs = getAudioPrefs();
   const synth = window.speechSynthesis;
-  try {
-    if (synth.paused) {
-      synth.resume();
+  const voices = getAvailablePaVoices();
+  const voice = isFallback
+    ? pickFallbackLocalVoice(voices, excludeUri)
+    : pickBestPaVoice(voices, prefs.paVoiceUri);
+
+  let fallbackTriggered = false;
+  const attemptFallback = (reason: string): void => {
+    if (token !== playbackToken || fallbackTriggered) return;
+    if (isFallback) {
+      finalizePlayback(token, false, reason);
+      return;
     }
-    const voices = getAvailablePaVoices();
-    const voice = isFallback
-      ? pickFallbackLocalVoice(voices, excludeUri)
-      : pickBestPaVoice(voices, prefs.paVoiceUri);
-    const utterance = new SpeechSynthesisUtterance(normalizePaSpeechText(line.text));
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-    } else {
-      utterance.lang = 'en-US';
+    fallbackTriggered = true;
+    if (beatTimer !== null) {
+      clearTimeout(beatTimer);
+      beatTimer = null;
     }
-    utterance.volume = Math.max(0, Math.min(1, prefs.paVolume));
-    utterance.rate = Math.max(0.75, Math.min(1.25, prefs.paRate));
-    utterance.pitch = Math.max(0.75, Math.min(1.25, prefs.paPitch));
-
-    let speechStarted = false;
-    let fallbackTriggered = false;
-    const attemptFallback = (reason: string): void => {
-      if (token !== playbackToken || fallbackTriggered) return;
-      if (isFallback) {
-        finalizePlayback(token, false, reason);
-        return;
-      }
-      fallbackTriggered = true;
-      if (startTimer !== null) {
-        clearTimeout(startTimer);
-        startTimer = null;
-      }
-      clearActiveUtterance();
-      cancelNativeSpeech();
-      speakWithTts(line, token, true, voice?.voiceURI);
-    };
-
-    utterance.onstart = () => {
-      if (token !== playbackToken) return;
-      speechStarted = true;
-      lastErrorReason = null;
-      if (startTimer !== null) {
-        clearTimeout(startTimer);
-        startTimer = null;
-      }
-    };
-    utterance.onend = () => {
-      if (token !== playbackToken || fallbackTriggered) return;
-      finalizePlayback(token, true);
-    };
-    utterance.onerror = (ev) => {
-      if (token !== playbackToken || fallbackTriggered) return;
-      const errName = ev?.error || 'synthesis-failed';
-      if (errName === 'canceled' || errName === 'interrupted') {
-        finalizePlayback(token, false);
-        return;
-      }
-      attemptFallback(`TTS error: ${errName}`);
-    };
-
-    activeUtterance = utterance;
     if (startTimer !== null) {
       clearTimeout(startTimer);
-    }
-    startTimer = setTimeout(() => {
       startTimer = null;
-      if (token !== playbackToken || speechStarted || fallbackTriggered) return;
-      attemptFallback('TTS voice timed out before starting');
-    }, PA_START_STALL_MS) as unknown as number;
+    }
+    clearActiveUtterance();
+    cancelNativeSpeech();
+    speakWithTts(line, token, true, voice?.voiceURI);
+  };
 
-    synth.speak(utterance);
-  } catch {
-    finalizePlayback(token, false, 'Speech synthesis threw an error');
-  }
+  const playBeat = (beatIndex: number): void => {
+    if (token !== playbackToken || fallbackTriggered) return;
+    const latestPrefs = getAudioPrefs();
+    if (
+      isAudioSuppressed() ||
+      latestPrefs.muted ||
+      !latestPrefs.paEnabled ||
+      !latestPrefs.paVoiceEnabled
+    ) {
+      finalizePlayback(token, false);
+      return;
+    }
+    const beat = beats[beatIndex];
+    try {
+      if (synth.paused) {
+        synth.resume();
+      }
+      const utterance = new SpeechSynthesisUtterance(beat.text);
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      } else {
+        utterance.lang = 'en-US';
+      }
+      utterance.volume = Math.max(0, Math.min(1, latestPrefs.paVolume));
+      utterance.rate = Math.max(0.75, Math.min(1.25, latestPrefs.paRate + beat.rateOffset));
+      utterance.pitch = Math.max(0.75, Math.min(1.25, latestPrefs.paPitch + beat.pitchOffset));
+
+      let speechStarted = false;
+      utterance.onstart = () => {
+        if (token !== playbackToken) return;
+        speechStarted = true;
+        lastErrorReason = null;
+        if (startTimer !== null) {
+          clearTimeout(startTimer);
+          startTimer = null;
+        }
+      };
+      utterance.onend = () => {
+        if (token !== playbackToken || fallbackTriggered) return;
+        clearActiveUtterance();
+        const nextIdx = beatIndex + 1;
+        if (nextIdx >= beats.length) {
+          finalizePlayback(token, true);
+          return;
+        }
+        const pauseMs = beats[nextIdx].pauseBeforeMs;
+        beatTimer = setTimeout(() => {
+          beatTimer = null;
+          playBeat(nextIdx);
+        }, pauseMs) as unknown as number;
+      };
+      utterance.onerror = (ev) => {
+        if (token !== playbackToken || fallbackTriggered) return;
+        const errName = ev?.error || 'synthesis-failed';
+        if (errName === 'canceled' || errName === 'interrupted') {
+          finalizePlayback(token, false);
+          return;
+        }
+        if (beatIndex === 0) {
+          attemptFallback(`TTS error: ${errName}`);
+        } else {
+          finalizePlayback(token, false, `TTS error: ${errName}`);
+        }
+      };
+
+      activeUtterance = utterance;
+      if (beatIndex === 0) {
+        if (startTimer !== null) {
+          clearTimeout(startTimer);
+        }
+        startTimer = setTimeout(() => {
+          startTimer = null;
+          if (token !== playbackToken || speechStarted || fallbackTriggered) return;
+          attemptFallback('TTS voice timed out before starting');
+        }, PA_START_STALL_MS) as unknown as number;
+      }
+
+      synth.speak(utterance);
+    } catch {
+      finalizePlayback(token, false, 'Speech synthesis threw an error');
+    }
+  };
+
+  playBeat(0);
 }
 
 function playClipOrFallback(line: PaVoiceLine, clipFile: string, token: number): void {

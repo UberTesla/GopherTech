@@ -10,6 +10,7 @@ import {
   pickFallbackLocalVoice,
   resolvePaSpeechAction,
   speakPaLine,
+  splitPaDeadpanBeats,
   stopPaSpeech,
 } from './paVoice';
 import type { PaVoiceCandidate } from './paVoice';
@@ -23,10 +24,41 @@ describe('paVoice pure helpers & headless safety', () => {
     // Word-boundary safety: substrings like VRAM, basis, ramp, mealtime stay intact
     expect(normalizePaSpeechText('VRAM basis ramp mealtime')).toBe('VRAM basis ramp mealtime');
 
-    // Cleans slashes, dashes, brackets, and collapses whitespace
-    expect(normalizePaSpeechText('Door/BV —  (check [now])   please')).toBe(
-      'Door, bill validator, check now please',
+    // Cleans slashes, dashes, brackets, ellipses, and collapses whitespace
+    expect(normalizePaSpeechText('Door/BV —  (check [now])...   please')).toBe(
+      'Door, bill validator, check now, please',
     );
+  });
+
+  it('splits deadpan beats on ellipses and sentences with downward rate/pitch offsets', () => {
+    expect(splitPaDeadpanBeats('   ')).toEqual([]);
+
+    // Single short sentence stays 1 beat
+    expect(splitPaDeadpanBeats('Kindly check the BV.')).toEqual([
+      { text: 'Kindly check the bill validator.', pauseBeforeMs: 0, rateOffset: 0, pitchOffset: 0 },
+    ]);
+
+    // Ellipsis split yields 2-3 timed comic beats with flatter punchline/coda
+    const ellipsisBeats = splitPaDeadpanBeats(
+      'Patrons are reminded not to kick the cabinets... it voids the warranty... Thank you.',
+    );
+    expect(ellipsisBeats).toHaveLength(3);
+    expect(ellipsisBeats[0]).toEqual({
+      text: 'Patrons are reminded not to kick the cabinets',
+      pauseBeforeMs: 0,
+      rateOffset: 0,
+      pitchOffset: 0,
+    });
+    expect(ellipsisBeats[1].pauseBeforeMs).toBeGreaterThanOrEqual(400);
+    expect(ellipsisBeats[1].rateOffset).toBeLessThan(0);
+    expect(ellipsisBeats[1].pitchOffset).toBeLessThan(0);
+    expect(ellipsisBeats[2].text).toBe('Thank you.');
+    expect(ellipsisBeats[2].pitchOffset).toBeLessThan(ellipsisBeats[1].pitchOffset);
+
+    // Multi-sentence fallback splits cleanly and caps at 3 beats
+    const sentenceBeats = splitPaDeadpanBeats('First line. Second line. Third line. Fourth line.');
+    expect(sentenceBeats).toHaveLength(3);
+    expect(sentenceBeats[2].text).toBe('Third line. Fourth line.');
   });
 
   it('picks preferredUri exactly, scores quality English voices on auto, and returns null on empty', () => {
@@ -44,6 +76,16 @@ describe('paVoice pure helpers & headless safety', () => {
     const autoPick = pickBestPaVoice(voices, 'missing-uri');
     expect(autoPick).not.toBeNull();
     expect(['ms-aria-nat', 'google-uk-f']).toContain(autoPick!.voiceURI);
+    // Explicit comparison: crisp en-GB deadpan beats equivalent en-US voice on auto
+    expect(
+      pickBestPaVoice(
+        [
+          { voiceURI: 'us-nat', name: 'Microsoft Aria Online (Natural)', lang: 'en-US', localService: false },
+          { voiceURI: 'gb-nat', name: 'Microsoft Sonia Online (Natural)', lang: 'en-GB', localService: false },
+        ],
+        '',
+      )?.voiceURI,
+    ).toBe('gb-nat');
     // Explicit comparison: natural en-US beats robotic eSpeak
     expect(
       pickBestPaVoice(

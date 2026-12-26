@@ -51,8 +51,8 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   paVoiceEnabled: true,
   paVolume: 0.9,
   paVoiceUri: '',
-  paRate: 0.96,
-  paPitch: 0.98,
+  paRate: 0.93,
+  paPitch: 0.94,
   paIntercomFx: true,
 };
 
