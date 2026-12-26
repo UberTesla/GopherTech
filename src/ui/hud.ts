@@ -12,8 +12,8 @@ import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { SAVE_KEY } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
-import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CheckInDigest, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
+import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, isTerrariumEnabled, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -35,6 +35,7 @@ import { createRoomsPanel } from './roomsPanel';
 import { createSettingsPanel } from './settingsPanel';
 import { createStaffLogView } from './staffLogView';
 import { createStaffPanel } from './staffPanel';
+import { createCheckInDigestModal } from './terrariumModals';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
 import { createTooltipController } from './tooltip';
@@ -146,6 +147,11 @@ export interface HudCallbacks {
   onSetAudioVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
   variant?: GameVariant;
+  onGetDigest?: () => CheckInDigest;
+  onAcknowledgeDigest?: () => void;
+  onSimulateNextShift?: (pauseOnCritical: boolean) => void;
+  onStartStressTest?: () => void;
+  onFocusRoom?: (roomId: CasinoRoomId) => void;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -182,6 +188,7 @@ export interface HudController {
   setProjectionDisplay: (mode: ProjectionMode) => void;
   updateGraphicsConfig: (config: GraphicsConfig) => void;
   updateAudioPrefs: (prefs: AudioPrefs) => void;
+  openDigestModal: (digest: CheckInDigest, note?: string) => void;
   setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
   setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
@@ -193,7 +200,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.2';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -236,7 +243,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let currentAudio: AudioPrefs = callbacks.initialAudio ?? { muted: false, volume: 0.8, paEnabled: true };
   let dismissedPaKey: string | null = null;
   let activePaKey: string | null = null;
+  let watchModeActive = false;
+  let currentSpeedVal: SimSpeed = callbacks.initialSpeed ?? 1;
   const activeVariant: GameVariant = callbacks.variant ?? DEFAULT_VARIANT;
+  const terrariumUiEnabled = isTerrariumEnabled(activeVariant);
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -312,6 +322,123 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       });
     }
     topBar.append(modeBadge);
+  }
+
+  const digestModal = terrariumUiEnabled
+    ? createCheckInDigestModal({
+        onAcknowledge: () => {
+          callbacks.onAcknowledgeDigest?.();
+          announce('Digest acknowledged & reset');
+        },
+        onFocusMachine: (id) => {
+          if (watchModeActive) toggleWatchMode(false);
+          callbacks.onFocusMachine?.(id);
+        },
+        onFocusRoom: (roomId) => {
+          if (watchModeActive) toggleWatchMode(false);
+          callbacks.onFocusRoom?.(roomId);
+        },
+      })
+    : null;
+
+  const openCurrentDigest = (): void => {
+    const d = callbacks.onGetDigest?.();
+    if (d && digestModal) digestModal.open(d);
+  };
+
+  const handsOffPill = createEl('span', 'hud-terrarium-pill', 'Hands-Off: 0');
+  const digestBtn = createEl('button', 'hud-btn hud-terrarium-btn', 'Digest');
+  digestBtn.type = 'button';
+  const digestDot = createEl('span', 'hud-digest-dot');
+  digestDot.hidden = true;
+  digestBtn.append(digestDot);
+  digestBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCurrentDigest();
+  });
+  const pauseCritLabel = createEl('label', 'hud-terrarium-pause-lbl');
+  const pauseCritChk = document.createElement('input');
+  pauseCritChk.type = 'checkbox';
+  pauseCritChk.checked = true;
+  pauseCritLabel.append(pauseCritChk, document.createTextNode('Pause crit.'));
+  const simShiftBtn = createEl('button', 'hud-btn hud-terrarium-btn', '+1 Shift');
+  simShiftBtn.type = 'button';
+  simShiftBtn.dataset.tooltip = 'Synchronously fast-forward to next shift rollover';
+  simShiftBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    callbacks.onSimulateNextShift?.(pauseCritChk.checked);
+  });
+  const stressBtn = createEl('button', 'hud-btn hud-terrarium-btn', 'Stress Test');
+  stressBtn.type = 'button';
+  stressBtn.dataset.tooltip = 'Siege My Castle: VIP Surge + Power Flicker + Gaming check';
+  stressBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    callbacks.onStartStressTest?.();
+  });
+  const watchBtn = createEl('button', 'hud-btn hud-terrarium-btn', 'Watch');
+  watchBtn.type = 'button';
+  watchBtn.dataset.tooltip = 'Toggle Watch Mode (Hotkey: H)';
+
+  const stressBanner = createEl('div', 'hud-stress-banner', 'STRESS TEST');
+  stressBanner.hidden = true;
+
+  // Slim floating Watch Mode strip
+  const watchStrip = createEl('div', 'hud-watch-strip');
+  watchStrip.addEventListener('pointerdown', (e) => e.stopPropagation());
+  const watchCashEl = createEl('span', 'hud-watch-stat', '$0');
+  const watchStreakEl = createEl('span', 'hud-watch-stat', 'Hands-Off: 0 shifts');
+  const watchSpeedBtns = new Map<SimSpeed, HTMLButtonElement>();
+  for (const sp of [1, 2, 4, 8] as const) {
+    const sb = createEl('button', 'hud-btn hud-watch-speed-btn', `${sp}x`);
+    sb.type = 'button';
+    sb.setAttribute('aria-pressed', String(sp === currentSpeedVal));
+    sb.addEventListener('click', (e) => {
+      e.stopPropagation();
+      syncSpeedButtons(sp);
+      callbacks.onSetSpeed(sp);
+    });
+    watchSpeedBtns.set(sp, sb);
+  }
+  const watchDigestBtn = createEl('button', 'hud-btn hud-terrarium-btn', 'Digest');
+  watchDigestBtn.type = 'button';
+  const watchDigestDot = createEl('span', 'hud-digest-dot');
+  watchDigestDot.hidden = true;
+  watchDigestBtn.append(watchDigestDot);
+  watchDigestBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openCurrentDigest();
+  });
+  const exitWatchBtn = createEl('button', 'hud-btn hud-terrarium-btn', 'Exit Watch');
+  exitWatchBtn.type = 'button';
+  watchStrip.append(
+    watchCashEl,
+    watchStreakEl,
+    ...watchSpeedBtns.values(),
+    watchDigestBtn,
+    exitWatchBtn,
+  );
+
+  function toggleWatchMode(force?: boolean): void {
+    if (!terrariumUiEnabled) return;
+    watchModeActive = force ?? !watchModeActive;
+    overlay.classList.toggle('hud-watch-mode', watchModeActive);
+    if (watchModeActive) {
+      drawers.closeAll();
+      callbacks.onCloseInspector?.();
+      callbacks.onCloseEntityCard?.();
+    }
+  }
+  watchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleWatchMode();
+  });
+  exitWatchBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleWatchMode(false);
+  });
+
+  if (terrariumUiEnabled) {
+    topBar.append(handsOffPill, digestBtn, simShiftBtn, pauseCritLabel, stressBtn, watchBtn);
   }
 
   const paTickerEl = createEl('div', 'hud-pa-ticker');
@@ -431,6 +558,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     initialViewMode: callbacks.initialViewMode ?? 'solid',
     initialProjection: callbacks.initialProjection ?? 'iso',
     initialAudioMuted: currentAudio.muted,
+    allowHighSpeeds: terrariumUiEnabled,
   });
 
   topRow.append(topBar, controlStrip.element);
@@ -856,6 +984,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     if (event.key === 'Escape' && currentPlacementMode !== null) {
       event.preventDefault();
       cancelPlacement();
+    } else if ((event.key === 'h' || event.key === 'H') && !event.ctrlKey && !event.metaKey && !event.altKey && terrariumUiEnabled) {
+      event.preventDefault();
+      toggleWatchMode();
     } else if ((event.key === 'r' || event.key === 'R') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       if (
         currentPlacementMode === 'cabinet' ||
@@ -996,8 +1127,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   });
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
-  overlay.append(topRow, paTickerEl, bottomWrap);
+  overlay.append(topRow, stressBanner, paTickerEl, watchStrip, bottomWrap);
   mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
+  if (digestModal) mountTarget.append(digestModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
@@ -1257,6 +1389,25 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         paTickerEl.hidden = true;
       }
     }
+
+    if (terrariumUiEnabled && snapshot.terrarium) {
+      const tr = snapshot.terrarium;
+      handsOffPill.textContent = `Hands-Off: ${tr.handsOffShifts}`;
+      handsOffPill.dataset.tooltip =
+        `Best: ${tr.bestHandsOffShifts} shift(s) · Events survived: ${tr.eventsSurvived} · Fortified: ${tr.fortifiedCount}` +
+        (tr.lastResetReason ? ` · Last reset: ${tr.lastResetReason}` : '');
+      digestDot.hidden = !tr.digestReady;
+      watchDigestDot.hidden = !tr.digestReady;
+      watchCashEl.textContent = currencyFmt.format(snapshot.cash);
+      watchStreakEl.textContent = `Hands-Off: ${tr.handsOffShifts} shifts`;
+      stressBanner.hidden = !tr.stressTestActive;
+      if (tr.stressTestActive) {
+        stressBanner.dataset.clean = String(tr.stressTestClean);
+        stressBanner.textContent = tr.stressTestClean
+          ? `STRESS TEST • Hands-Off (${Math.ceil(tr.stressTestRemainingSec)}s)`
+          : `STRESS TEST • ${Math.ceil(tr.stressTestRemainingSec)}s`;
+      }
+    }
   }
 
   function updateAudioPrefs(prefs: AudioPrefs): void {
@@ -1266,6 +1417,18 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     if (!prefs.paEnabled) {
       paTickerEl.hidden = true;
     }
+  }
+
+  function syncSpeedButtons(speed: SimSpeed): void {
+    currentSpeedVal = speed;
+    controlStrip.setSpeedDisplay(speed);
+    for (const [sp, btn] of watchSpeedBtns.entries()) {
+      btn.setAttribute('aria-pressed', String(sp === speed));
+    }
+  }
+
+  function openDigestModal(digest: CheckInDigest, note?: string): void {
+    digestModal?.open(digest, note);
   }
 
   function updateGraphicsConfig(config: GraphicsConfig): void {
@@ -1287,6 +1450,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     diagnosticModal.element.remove();
     auditReportModal.close();
     auditReportModal.element.remove();
+    digestModal?.close();
+    digestModal?.element.remove();
     fpsPill.remove();
     overlay.remove();
   }
@@ -1298,11 +1463,12 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       diagnosticModal.refresh(data);
     },
     updateEntityCard: entityCard.update,
-    setSpeedDisplay: controlStrip.setSpeedDisplay,
+    setSpeedDisplay: syncSpeedButtons,
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,
     updateGraphicsConfig,
     updateAudioPrefs,
+    openDigestModal,
     setPlacementMode,
     setCanvasHover: (info) => {
       if (info) tooltip.showCanvasHover(info);

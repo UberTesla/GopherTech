@@ -6,6 +6,7 @@ import type {
   SlotTech,
 } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { recordTerrariumAudit } from './terrariumLoop';
 import { findCabinetInteractionTile } from './cabinets';
 import { hasRemainingServiceBlocker, isFineOosReason } from './coinTest';
 import { appendDisciplineEntry, formatDottedInitials } from './disciplineLog';
@@ -272,6 +273,7 @@ export function completeMachineAudit(
   }
 
   let machine = state.machines[idx];
+  recordTerrariumAudit(state);
   const mode: MachineAuditMode = machine.pendingAudit?.mode ?? 'remediate';
 
   if (mode === 'remediate' && machine.diagnosticCase?.disputedJackpot) {

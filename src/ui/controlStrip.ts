@@ -19,6 +19,7 @@ export interface ControlStripCallbacks {
   initialViewMode: ViewMode;
   initialProjection: ProjectionMode;
   initialAudioMuted?: boolean;
+  allowHighSpeeds?: boolean;
 }
 
 export interface ControlStripController {
@@ -139,7 +140,14 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
 
   // 1. Speed controls
   const speedButtons = new Map<SimSpeed, HTMLButtonElement>();
-  for (const opt of SPEED_OPTIONS) {
+  const speedOptions = callbacks.allowHighSpeeds
+    ? [
+        ...SPEED_OPTIONS,
+        { value: 4 as SimSpeed, text: '4x', label: 'Very fast speed (4x)' },
+        { value: 8 as SimSpeed, text: '8x', label: 'Watch speed (8x)' },
+      ]
+    : SPEED_OPTIONS;
+  for (const opt of speedOptions) {
     const btn = makeBtn(opt.text, opt.label, () => {
       setSpeedDisplay(opt.value);
       callbacks.onSetSpeed(opt.value);

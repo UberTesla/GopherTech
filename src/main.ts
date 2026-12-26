@@ -5,6 +5,7 @@ import {
   getAudioPrefs,
   initAudioUnlock,
   playSfx,
+  setAudioSuppressed,
   setMuted,
   setPaEnabled,
   setVolume,
@@ -23,6 +24,7 @@ import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomVal
 import {
   CABINET_TYPE_DEFS,
   CASINO_ROOM_DEFS,
+  acknowledgeCheckInDigest,
   addStaffNote,
   assignTechToMachine,
   canDismissInspectorEarly,
@@ -34,6 +36,7 @@ import {
   completeDeepDiagnosticCase,
   completeDiagnosticRepair,
   completeManualDiagnosis,
+  computeCheckInDigest,
   computeOpsKpis,
   countPartsCages,
   debugAdjustCash,
@@ -124,6 +127,7 @@ import {
   prioritizeTicket,
   promoteStaff,
   recallTechToFloor,
+  recordManualIntervention,
   recycleBrokenPart,
   reinstateStaff,
   resizeRoom,
@@ -145,12 +149,15 @@ import {
   setPartParLevel,
   setSpeed,
   setStaffShift,
+  simulateNextShift,
   startDiagnosticSession,
+  startStressTest,
   storeMachine,
   storePartsCage,
   suspendStaff,
   swapPartFromDonor,
   sweepCoinTests,
+  tickWorld,
   toggleMachinePower,
   toggleStaffLogTag,
   toggleTechTaskPriority,
@@ -251,6 +258,33 @@ export const hud = initHud({
   initialGraphics,
   initialAudio: getAudioPrefs(),
   variant: activeVariant,
+  onGetDigest: () => computeCheckInDigest(gameScene.getSimState()),
+  onAcknowledgeDigest: () => {
+    acknowledgeCheckInDigest(gameScene.getSimState());
+    gameScene.notifyHud();
+  },
+  onSimulateNextShift: (pauseOnCritical) => {
+    setAudioSuppressed(true);
+    let res;
+    try {
+      res = simulateNextShift(gameScene.getSimState(), tickWorld, { pauseOnCritical });
+    } finally {
+      setAudioSuppressed(false);
+    }
+    gameScene.notifyHud();
+    const note =
+      res.stoppedReason === 'shift_complete'
+        ? `Advanced +1 shift (${res.steps} steps)`
+        : `Stopped early: ${res.stoppedReason.replaceAll('_', ' ')}`;
+    hud.openDigestModal(res.digest, note);
+    hud.announce(note);
+  },
+  onStartStressTest: () => {
+    const ok = startStressTest(gameScene.getSimState());
+    gameScene.notifyHud();
+    hud.announce(ok ? 'Stress Test started: VIP Surge + Power Flicker + Gaming check' : 'Stress Test requires terrarium variant');
+  },
+  onFocusRoom: (roomId) => gameScene.selectRoom(roomId),
   getRenderDiagnostics: () => gameScene.getRenderDiagnostics(),
   onApplyGraphicsPreset: (preset) => {
     const cur = gameScene.getGraphicsConfig();
@@ -1086,6 +1120,32 @@ export const hud = initHud({
     onPreviewSfx: (cue) => {
       const played = playSfx(cue);
       hud.announce(played ? `[DEBUG] SFX: ${cue}` : `[DEBUG] SFX suppressed/muted: ${cue}`);
+    },
+    onTerrariumSimulateShift: () => {
+      setAudioSuppressed(true);
+      let res;
+      try {
+        res = simulateNextShift(gameScene.getSimState(), tickWorld, { pauseOnCritical: true });
+      } finally {
+        setAudioSuppressed(false);
+      }
+      gameScene.notifyHud();
+      hud.openDigestModal(res.digest, `[DEBUG] ${res.stoppedReason} (${res.steps} steps)`);
+    },
+    onTerrariumStartStressTest: () => {
+      const ok = startStressTest(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(ok ? '[DEBUG] Stress Test started!' : '[DEBUG] Requires terrarium variant');
+    },
+    onTerrariumTriggerBottleneck: () => {
+      const count = debugFlagMultipleCoinTests(gameScene.getSimState());
+      gameScene.notifyHud();
+      hud.announce(`[DEBUG] Flagged ${count} coin test(s) for bottleneck test`);
+    },
+    onTerrariumResetHandsOff: () => {
+      recordManualIntervention(gameScene.getSimState(), 'Debug manual reset');
+      gameScene.notifyHud();
+      hud.announce('[DEBUG] Hands-Off streak reset');
     },
   },
 });

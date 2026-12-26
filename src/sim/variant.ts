@@ -1,8 +1,8 @@
 export type GameVariant = 'base' | 'arcade' | 'terrarium' | 'hybrid';
 
-export const DEFAULT_VARIANT: GameVariant = 'base';
+export const DEFAULT_VARIANT: GameVariant = 'terrarium';
 
-export const AVAILABLE_VARIANTS: readonly GameVariant[] = ['base'];
+export const AVAILABLE_VARIANTS: readonly GameVariant[] = ['base', 'terrarium'];
 
 export const VARIANT_BADGE_LABELS: Readonly<Record<GameVariant, string>> = {
   base: 'BASE',

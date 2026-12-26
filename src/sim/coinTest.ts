@@ -17,6 +17,7 @@ import { isPolicyEffective } from './policyConfig';
 import { getTechTier } from './progression';
 import { getEffectiveShiftState, isTechOnDuty } from './shiftConfig';
 import { appendStaffLog } from './staffLog';
+import { recordTerrariumCoinTest } from './terrariumLoop';
 import { clampStat } from './techHelpers';
 
 export const COIN_TEST_TUNING = {
@@ -253,6 +254,7 @@ export function resolveCoinTest(
     });
     appendTechLog(state, tech, 'COIN TEST OK', `${nextMachine.id.toUpperCase()} — ${mealNote}`, 'ok', nextMachine.id);
     emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'COIN TEST OK', 'repair');
+    recordTerrariumCoinTest(state, true);
     return {
       ok: true,
       passed: true,
@@ -345,6 +347,7 @@ export function resolveCoinTest(
     'error',
   );
   emitPaLine(state, 'shady', { priority: 'high' });
+  recordTerrariumCoinTest(state, false);
 
   // Tiered consequences: rookie tuition tax vs. Tech I+ progressive discipline
   if (tech.role === 'green_tech' && getTechTier(tech) === '0') {

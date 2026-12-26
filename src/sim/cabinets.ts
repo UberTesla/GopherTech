@@ -16,6 +16,7 @@ import {
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { emitPaLine } from './flavor';
 import { appendStaffLog } from './staffLog';
+import { recordTerrariumHandpay } from './terrariumLoop';
 import {
   GUEST_TUNING,
   applyJackpotHappinessAura,
@@ -586,5 +587,6 @@ export function completeHandPay(
     grantTipBoost(tech, state);
   }
   emitCabinetEvent(state, updated.pos.x, updated.pos.y, `PAID $${payout.toLocaleString()}`, 'repair');
+  recordTerrariumHandpay(state);
   return true;
 }

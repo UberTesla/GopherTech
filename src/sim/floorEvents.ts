@@ -8,6 +8,7 @@ import { triggerFault } from './machine';
 import { findEntranceTile, spawnPatronToIdleMachine } from './patron';
 import { getGamingMood } from './policyConfig';
 import { getEffectiveShiftState } from './shiftConfig';
+import { recordTerrariumEventSurvived } from './terrariumLoop';
 import { getCounters } from './worldSetup';
 
 function applyPowerFlicker(state: SimState, rng: () => number): number {
@@ -214,6 +215,9 @@ export function tickGlobalEvent(state: SimState, dtSec: number): boolean {
     }
   }
   for (const ev of expired) {
+    if (ev.id === 'POWER_FLICKER' || ev.id === 'VIP_SURGE') {
+      recordTerrariumEventSurvived(state, false);
+    }
     appendFloorLog(state, {
       category: 'system',
       tone: 'info',

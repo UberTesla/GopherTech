@@ -1,0 +1,221 @@
+.hud-terrarium-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid #4ade80;
+  border-radius: 999px;
+  background: rgba(20, 83, 45, 0.55);
+  color: #dcfce7;
+  font-size: 0.66rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-terrarium-btn {
+  position: relative;
+  min-inline-size: auto;
+  min-block-size: 1.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.hud-digest-dot {
+  position: absolute;
+  inset: -2px -2px auto auto;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 999px;
+  background: var(--hud-gold);
+  border: 1px solid #0f172a;
+}
+
+.hud-terrarium-pause-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  color: var(--hud-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hud-stress-banner {
+  pointer-events: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border: 1px solid var(--hud-warn);
+  border-radius: 999px;
+  background: rgba(120, 53, 15, 0.85);
+  color: #fef3c7;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-stress-banner[data-clean='true'] {
+  border-color: #4ade80;
+  background: rgba(20, 83, 45, 0.85);
+  color: #dcfce7;
+}
+
+.hud-watch-strip {
+  pointer-events: auto;
+  align-self: center;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 5px 10px;
+  border: 1px solid #4ade80;
+  border-radius: 999px;
+  background: rgba(6, 24, 32, 0.94);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.55);
+}
+
+.hud-overlay.hud-watch-mode .hud-top-row,
+.hud-overlay.hud-watch-mode .hud-bottom-wrap {
+  display: none !important;
+}
+
+.hud-overlay.hud-watch-mode .hud-watch-strip {
+  display: inline-flex;
+}
+
+.hud-watch-stat {
+  font-size: 0.74rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-text);
+  white-space: nowrap;
+}
+
+.hud-watch-speed-btn {
+  min-inline-size: 2rem;
+  min-block-size: 1.7rem;
+  padding: 2px 6px;
+  font-size: 0.7rem;
+}
+
+.hud-digest-modal {
+  padding: 0;
+  border: 1px solid #4ade80;
+  border-radius: 14px;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  box-shadow: 0 22px 48px rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(10px);
+  inline-size: min(440px, calc(100vw - 24px));
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.hud-digest-modal::backdrop {
+  background: rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(2px);
+}
+
+.hud-digest-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px;
+}
+
+.hud-digest-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #86efac;
+}
+
+.hud-digest-sub {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--hud-muted);
+}
+
+.hud-digest-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.hud-digest-cell {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-surface-strong);
+}
+
+.hud-digest-cell-lbl {
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.hud-digest-cell-val {
+  font-size: 0.88rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-digest-bottlenecks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hud-digest-bn-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  text-align: left;
+  border: 1px solid var(--hud-warn);
+  border-radius: 8px;
+  background: rgba(120, 53, 15, 0.35);
+  color: var(--hud-text);
+  cursor: pointer;
+}
+
+.hud-digest-bn-btn[data-severity='high'] {
+  border-color: var(--hud-danger);
+  background: rgba(127, 29, 29, 0.35);
+}
+
+.hud-digest-bn-btn strong {
+  font-size: 0.78rem;
+}
+
+.hud-digest-bn-btn span {
+  font-size: 0.7rem;
+  color: var(--hud-muted);
+}
+
+.hud-digest-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.gfx-no-hud-fx .hud-watch-strip,
+.gfx-no-hud-fx .hud-digest-modal,
+.gfx-no-hud-fx .hud-digest-modal::backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}

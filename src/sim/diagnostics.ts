@@ -12,6 +12,7 @@ import type {
 import { FAULTS_BY_ID } from './faults';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
+import { recordManualIntervention } from './terrariumLoop';
 import {
   HR_COMPLIANCE_TUNING,
   getMealInitialsForTech,
@@ -274,6 +275,7 @@ export function runDiagnosticAction(
 ): DiagnosticActionResult {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return { ok: false, session: null };
+  recordManualIntervention(state, 'Manual workbench step');
   const machine = state.machines[idx];
   const session = machine.diagnosticSession;
   if (!session || machine.activeFaultId === null) {

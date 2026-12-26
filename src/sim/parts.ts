@@ -4,6 +4,7 @@ import { isHighLimitMachine } from './cabinetConfig';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID, getEffectiveRepairTime } from './faults';
 import { emitFloorEvent } from './floorActions';
+import { recordManualIntervention } from './terrariumLoop';
 import { getEffectivePartPriceMultiplier, getEffectiveStandardOrderEtaMultiplier } from './floorEventConfig';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { setAwaitingPart, startDiagnosis, startRepair } from './machine';
@@ -449,6 +450,7 @@ export function swapPartFromDonor(
   const targetIdx = state.machines.findIndex((m) => m.id === targetMachineId);
   const donorIdx = state.machines.findIndex((m) => m.id === donorMachineId);
   if (targetIdx === -1 || donorIdx === -1) return false;
+  recordManualIntervention(state, 'Manual donor part swap');
 
   const target = state.machines[targetIdx];
   const donor = state.machines[donorIdx];

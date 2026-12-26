@@ -14,6 +14,7 @@ import { POLICY_TUNING, getEffectiveAutoCompMode } from './policyConfig';
 import { isSupportRole } from './roomConfig';
 import { recordShiftMetric } from './shiftConfig';
 import { findNearestTilePath, roundPos } from './techHelpers';
+import { recordManualIntervention } from './terrariumLoop';
 
 export const PATRON_TIER_ORDER: readonly PatronTier[] = ['bronze', 'silver', 'gold', 'platinum'];
 
@@ -200,6 +201,9 @@ export function getPatronDisplayName(
     return patron.playerName;
   }
   const tier = getPatronTier(patron);
+  if (reason === 'manual') {
+    recordManualIntervention(state, 'Manual Clear Seat');
+  }
   return tier === 'bronze' ? 'Non-Member' : `${PATRON_TIER_CONFIG[tier].label} Guest`;
 }
 
@@ -414,6 +418,9 @@ export function kickGuestFromMachine(
   if (!patron) return true;
 
   const tier = getPatronTier(patron);
+  if (reason === 'manual') {
+    recordManualIntervention(state, 'Manual Clear Seat');
+  }
   const tierDef = PATRON_TIER_CONFIG[tier];
   const drop = reason === 'manual' ? tierDef.kickHappinessDrop : Math.round(tierDef.kickHappinessDrop * 0.85);
   patron.happiness = clampHappiness(getPatronHappiness(patron) - drop);
@@ -499,6 +506,7 @@ export function kickGuestFromMachine(
 export function moveStaffToTile(state: SimState, techId: string, x: number, y: number): boolean {
   if (!Number.isInteger(x) || !Number.isInteger(y)) return false;
   if (!isInBounds(state.grid, { x, y }) || !isWalkableTile(state.grid, { x, y })) return false;
+  recordManualIntervention(state, 'Manual staff move');
 
   const tech = state.techs.find((t) => t.id === techId);
   if (!tech || tech.suspended) return false;

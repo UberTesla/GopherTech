@@ -88,6 +88,10 @@ export interface DebugPanelCallbacks {
   onBurstVisualLoad?: () => void;
   onFirePa?: (category: PaCategory) => void;
   onPreviewSfx?: (cue: SfxCue) => void;
+  onTerrariumSimulateShift?: () => void;
+  onTerrariumStartStressTest?: () => void;
+  onTerrariumTriggerBottleneck?: () => void;
+  onTerrariumResetHandsOff?: () => void;
 }
 
 export interface DebugPanelController {
@@ -606,6 +610,15 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     );
   }
 
+  // 23. Task 45B: Terrarium
+  const task45bSection = makeSection('Task 45B: Terrarium');
+  task45bSection.body.append(
+    makeDebugBtn('Simulate +1 Shift', () => callbacks.onTerrariumSimulateShift?.(), 'ok'),
+    makeDebugBtn('Start Stress Test', () => callbacks.onTerrariumStartStressTest?.(), 'warn'),
+    makeDebugBtn('Trigger Bottleneck', () => callbacks.onTerrariumTriggerBottleneck?.(), 'danger'),
+    makeDebugBtn('Reset Hands-Off', () => callbacks.onTerrariumResetHandsOff?.(), 'danger'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -625,6 +638,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task43Section.root,
     task44Section.root,
     task45Section.root,
+    task45bSection.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

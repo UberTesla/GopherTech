@@ -1,5 +1,6 @@
 import type { InspectorState, InspectorVisitType, SimState } from './types';
 import { appendFloorLog } from './activityLog';
+import { recordTerrariumEventSurvived } from './terrariumLoop';
 import { findCabinetInteractionTile } from './cabinets';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
@@ -192,6 +193,9 @@ function finalizeInspectorDeparture(
   const cleared = inspector.sealedClearedThisVisit ?? 0;
   const violations = inspector.violationsThisVisit ?? 0;
   const wasSurprise = Boolean(inspector.isSurpriseAudit);
+  if (wasSurprise) {
+    recordTerrariumEventSurvived(state, violations > 0);
+  }
 
   state.lastGamingVisitSec = state.elapsedSec;
   if (cleared >= 2) {

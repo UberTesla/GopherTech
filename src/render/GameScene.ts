@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { getAudioPrefs, playEventSfx, playSfx } from '../audio/sfx';
+import { detectFloorBottlenecks, isTerrariumState } from '../sim/terrariumLoop';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
@@ -864,7 +865,16 @@ export class GameScene extends Phaser.Scene {
   public update(_time: number, delta: number): void {
     const dtSec = delta / 1000;
     this.cameraInput?.update(dtSec);
-    tickWorld(this.simState, dtSec);
+    if (this.simState.speed >= 4 && dtSec > 0.05) {
+      let rem = dtSec;
+      while (rem > 1e-6) {
+        const slice = Math.min(0.05, rem);
+        tickWorld(this.simState, slice);
+        rem -= slice;
+      }
+    } else {
+      tickWorld(this.simState, dtSec);
+    }
     this.flashElapsedMs += delta;
     if (this.visualBurstTimerMs > 0) {
       this.visualBurstTimerMs = Math.max(0, this.visualBurstTimerMs - delta);
@@ -1410,6 +1420,9 @@ export class GameScene extends Phaser.Scene {
           const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
           if (nearCab?.patronId) this.spawnMicroBark(nearCab.patronId, pickMicroBark('jackpot'));
         }
+      } else if (upper.includes('CASTLE FORTIFIED')) {
+        playSfx('clutch_save');
+        this.spawnFloorBurst(ev.x, ev.y, 'fix_pop');
       } else if (upper.includes('COIN TEST FAIL')) {
         this.spawnFloorBurst(ev.x, ev.y, 'spark_zap');
       }
@@ -1442,6 +1455,9 @@ export class GameScene extends Phaser.Scene {
       elapsedMs: this.flashElapsedMs,
       wobbleOffsets: this.floorReactions?.getCabinetWobbleOffsets(),
       staffHops: this.floorReactions?.getStaffHopOffsets(),
+      topBottleneck: isTerrariumState(this.simState)
+        ? (detectFloorBottlenecks(this.simState)[0] ?? null)
+        : null,
     });
   }
 

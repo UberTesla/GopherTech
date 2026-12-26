@@ -48,7 +48,16 @@ function isValidPartStock(value: unknown): value is PartStock {
 function isValidSavedState(value: unknown): value is SimState {
   if (!isRecord(value)) return false;
   if (typeof value.elapsedSec !== 'number' || !Number.isFinite(value.elapsedSec)) return false;
-  if (value.speed !== 0 && value.speed !== 1 && value.speed !== 2 && value.speed !== 3) return false;
+  if (
+    value.speed !== 0 &&
+    value.speed !== 1 &&
+    value.speed !== 2 &&
+    value.speed !== 3 &&
+    value.speed !== 4 &&
+    value.speed !== 8
+  ) {
+    return false;
+  }
   if (typeof value.cash !== 'number' || !Number.isFinite(value.cash)) return false;
   if (typeof value.reputation !== 'number' || !Number.isFinite(value.reputation)) return false;
 

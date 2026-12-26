@@ -13,6 +13,7 @@ import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
+import { recordTerrariumAudit, recordTerrariumFine } from './terrariumLoop';
 import { getEffectiveGraceTimerMultiplier } from './floorEventConfig';
 import {
   PATRON_TIER_CONFIG,
@@ -106,6 +107,7 @@ export function applyGamingFine(
   state.cash -= cashFine;
   state.reputation = clampReputation(state.reputation - repHit);
   recordShiftMetric(state, 'gamingFines', cashFine);
+  recordTerrariumFine(state);
   emitPaLine(state, 'shady', { priority: 'high' });
   if (onSite) {
     state.inspector.violationsThisVisit = (state.inspector.violationsThisVisit ?? 0) + 1;
@@ -399,6 +401,7 @@ export function completeInternalAudit(
   let mealFixed = 0;
   let coinTestsQueued = 0;
   let sealsStaged = 0;
+  recordTerrariumAudit(state);
   let escalatedToCoinTest = 0;
   let fineOosEscalated = 0;
   const findings: string[] = [];
@@ -663,7 +666,7 @@ export function sweepCoinTests(state: SimState): number {
       !m.pendingRemoval &&
       (m.state === 'IDLE' || m.state === 'OUT_OF_SERVICE')
     ) {
-      if (runCoinTest(state, m.id)) queued += 1;
+      if (runCoinTest(state, m.id, undefined, { fromSweep: true })) queued += 1;
     }
   }
   if (queued > 0) {

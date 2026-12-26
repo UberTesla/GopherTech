@@ -7,7 +7,7 @@ import { isInBounds, isWalkableTile } from '../sim/pathfinding';
 import { PARTS_TUNING } from '../sim/parts';
 import { CASINO_ROOM_DEFS, getRoom, isRoomStaffed } from '../sim/roomConfig';
 import { validateRoomFootprint } from '../sim/roomLayout';
-import type { GridPos, Machine, Patron, SimEvent, SimEventKind, SimState, SlotTech } from '../sim/types';
+import type { FloorBottleneck, GridPos, Machine, Patron, SimEvent, SimEventKind, SimState, SlotTech } from '../sim/types';
 import type { StaffHopOffset } from './floorReactions';
 import { classifySimEventPriority, shouldShowPopup } from './graphicsSettings';
 import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
@@ -62,6 +62,7 @@ export interface WorldRenderOptions {
   readonly elapsedMs: number;
   readonly wobbleOffsets?: ReadonlyMap<string, number>;
   readonly staffHops?: ReadonlyMap<string, StaffHopOffset>;
+  readonly topBottleneck?: FloorBottleneck | null;
 }
 
 export class WorldRenderer {
@@ -160,6 +161,7 @@ export class WorldRenderer {
       elapsedMs,
       wobbleOffsets,
       staffHops,
+      topBottleneck,
     } = opts;
     const { halfW, halfH, scale } = layout;
 
@@ -204,6 +206,7 @@ export class WorldRenderer {
           escalatedIds,
           wobbleOffsets,
           staffHops,
+          topBottleneck,
         },
       );
       const activeRoomIds = new Set<string>();
@@ -480,6 +483,13 @@ export class WorldRenderer {
           g, item.machine, layout, flashBright, item.machine.id === selectedMachineId,
           slowPulseAlpha, isEscalated, viewMode, elapsedMs, effectiveGlow,
         );
+        if (topBottleneck?.targetMachineId === item.machine.id && effectiveGlow !== 'off') {
+          const bnPt = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
+          const bnAlpha = effectiveGlow === 'static' ? 0.85 : 0.45 + 0.5 * slowPulseAlpha;
+          g.lineStyle(2.5, 0xf59e0b, bnAlpha);
+          diamondPath(g, bnPt.sx, bnPt.sy, halfW * 1.02, halfH * 1.02);
+          g.strokePath();
+        }
         if (visualBurstActive && effectiveGlow === 'animated' && state.machines.indexOf(item.machine) < 4) {
           const bPt = gridToIso(item.machine.pos.x, item.machine.pos.y, layout);
           const ringY = isTopDown ? bPt.sy : bPt.sy - TILE_W * scale * RENDER_CONFIG.cabinetHeightRatio * layout.verticalScale - 6 * scale;

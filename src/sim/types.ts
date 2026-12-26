@@ -813,7 +813,85 @@ export interface PartOrder {
   cost?: number;
 }
 
-export type SimSpeed = 0 | 1 | 2 | 3;
+export type SimSpeed = 0 | 1 | 2 | 3 | 4 | 8;
+
+export type BottleneckCode =
+  | 'empty_part_sku'
+  | 'senior_coin_test_blocked'
+  | 'coin_test_backlog'
+  | 'gaming_hold_backlog'
+  | 'stumped_tech'
+  | 'fine_oos_unremediated'
+  | 'repeat_call_hotspot'
+  | 'fatigue_queue';
+
+export type BottleneckSeverity = 'high' | 'medium' | 'low';
+
+export interface FloorBottleneck {
+  readonly id: string;
+  readonly code: BottleneckCode;
+  readonly severity: BottleneckSeverity;
+  readonly title: string;
+  readonly detail: string;
+  readonly targetMachineId?: string;
+  readonly targetRoomId?: CasinoRoomId;
+}
+
+export interface TerrariumDigestWindow {
+  startedAtSec: number;
+  startDay: number;
+  startShift: ShiftName;
+  startCash: number;
+  shiftsElapsed: number;
+  autoRepairs: number;
+  coinTestsPassed: number;
+  coinTestsFailed: number;
+  auditsCompleted: number;
+  handpays: number;
+  fines: number;
+  eventsAbsorbed: number;
+  manualInterventions: number;
+}
+
+export interface TerrariumStressTestState {
+  active: boolean;
+  startedAtSec: number;
+  endsAtSec: number;
+  hadIntervention: boolean;
+  hadFine: boolean;
+  eventsTotal: number;
+  eventsCleared: number;
+}
+
+export interface TerrariumState {
+  handsOffSinceSec: number;
+  handsOffShifts: number;
+  bestHandsOffShifts: number;
+  eventsSurvived: number;
+  fortifiedCount: number;
+  lastResetReason?: string;
+  shiftHadIntervention?: boolean;
+  digestWindow: TerrariumDigestWindow;
+  digestReady: boolean;
+  stressTest?: TerrariumStressTestState;
+}
+
+export interface CheckInDigest {
+  readonly elapsedSec: number;
+  readonly shiftsElapsed: number;
+  readonly startDay: number;
+  readonly startShift: ShiftName;
+  readonly netCashDelta: number;
+  readonly autoRepairs: number;
+  readonly coinTestsPassed: number;
+  readonly coinTestsFailed: number;
+  readonly auditsCompleted: number;
+  readonly handpays: number;
+  readonly fines: number;
+  readonly eventsAbsorbed: number;
+  readonly manualInterventions: number;
+  readonly topBottlenecks: readonly FloorBottleneck[];
+}
 
 export interface SimState {
   elapsedSec: number;
@@ -856,5 +934,6 @@ export interface SimState {
   debugRevealHiddenCause?: boolean;
   variant?: GameVariant;
   paState?: PaState;
+  terrarium?: TerrariumState;
   inspector: InspectorState;
 }

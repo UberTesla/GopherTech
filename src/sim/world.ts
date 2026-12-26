@@ -8,6 +8,32 @@ import {
   mapLegacyModelToDenom,
   pickThemeNameByType,
 } from './cabinetConfig';
+import {
+  detectFloorBottlenecks,
+  isTerrariumState,
+  recordTerrariumAutoRepair,
+  tickTerrariumLoop,
+} from './terrariumLoop';
+export {
+  TERRARIUM_TUNING,
+  acknowledgeCheckInDigest,
+  computeCheckInDigest,
+  detectFloorBottlenecks,
+  ensureTerrariumState,
+  isTerrariumState,
+  onTerrariumShiftRollover,
+  recordManualIntervention,
+  recordTerrariumAudit,
+  recordTerrariumAutoRepair,
+  recordTerrariumCoinTest,
+  recordTerrariumEventSurvived,
+  recordTerrariumFine,
+  recordTerrariumHandpay,
+  simulateNextShift,
+  startStressTest,
+  tickTerrariumLoop,
+} from './terrariumLoop';
+export type { SimulateNextShiftResult } from './terrariumLoop';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
 import { CABINET_MODELS, PAR_HOLD_TUNING, getEffectiveParHoldPct, pickThemeName } from './cabinets';
 import {
@@ -907,6 +933,7 @@ export function tickWorld(
       state.cash += WORLD_TUNING.repairBonusCash;
       state.reputation = clampReputation(state.reputation + WORLD_TUNING.repairReputationBonus);
       recordShiftMetric(state, 'faultsCleared', 1);
+      recordTerrariumAutoRepair(state);
       recordMttrSample(state, Math.max(0, state.elapsedSec - ticket.createdAtSec));
       const machine = state.machines.find((m) => m.id === ticket.machineId);
       if (machine) {
@@ -919,6 +946,8 @@ export function tickWorld(
   maybeSampleMetrics(state);
   // Advance PA announcer queue (expiry + occasional ambient line)
   tickPaQueue(state, rng);
+  // Advance terrarium stress test timer when terrarium mode is active
+  tickTerrariumLoop(state, dtSec, rng);
 
   // Periodic tech payroll deduction
   const wageTicks =
@@ -1291,5 +1320,27 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
     partPriceMultiplier: getEffectivePartPriceMultiplier(state),
     variant: state.variant ?? DEFAULT_VARIANT,
     paCurrent: state.paState?.current ?? null,
+    terrarium: isTerrariumState(state)
+      ? (() => {
+          const ts = state.terrarium;
+          const top = detectFloorBottlenecks(state)[0] ?? null;
+          return {
+            handsOffShifts: ts?.handsOffShifts ?? 0,
+            bestHandsOffShifts: ts?.bestHandsOffShifts ?? 0,
+            eventsSurvived: ts?.eventsSurvived ?? 0,
+            fortifiedCount: ts?.fortifiedCount ?? 0,
+            ...(ts?.lastResetReason ? { lastResetReason: ts.lastResetReason } : {}),
+            digestReady: Boolean(ts?.digestReady),
+            stressTestActive: Boolean(ts?.stressTest?.active),
+            stressTestRemainingSec: ts?.stressTest?.active
+              ? Math.max(0, ts.stressTest.endsAtSec - state.elapsedSec)
+              : 0,
+            stressTestClean: Boolean(
+              ts?.stressTest && !ts.stressTest.hadIntervention && !ts.stressTest.hadFine,
+            ),
+            topBottleneck: top,
+          };
+        })()
+      : null,
   };
 }

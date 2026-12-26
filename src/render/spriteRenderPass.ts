@@ -3,7 +3,7 @@ import { getEffectiveCabinetType, isHighLimitMachine } from '../sim/cabinetConfi
 import { getStaffInitials } from '../sim/meal';
 import { getRoomDoorTile, isRoomStaffed, CASINO_ROOM_DEFS } from '../sim/roomConfig';
 import { getTechTier } from '../sim/progression';
-import type { CasinoRoom, SimState } from '../sim/types';
+import type { CasinoRoom, FloorBottleneck, SimState } from '../sim/types';
 import {
   getCabinetFrameKey,
   getChairTileOffset,
@@ -37,6 +37,7 @@ export interface SpritePassOptions {
   readonly escalatedIds: ReadonlySet<string>;
   readonly wobbleOffsets?: ReadonlyMap<string, number>;
   readonly staffHops?: ReadonlyMap<string, StaffHopOffset>;
+  readonly topBottleneck?: FloorBottleneck | null;
 }
 
 const ROOM_WALL_COLORS: Readonly<Record<string, { back: number; front: number; border: number }>> = {
@@ -154,6 +155,7 @@ export function renderSpritePass(
     escalatedIds,
     wobbleOffsets,
     staffHops,
+    topBottleneck,
   } = opts;
   const { halfW, halfH, scale } = layout;
   const roomLabels = new Map<string, { sx: number; y: number; text: string; color: string }>();
@@ -301,6 +303,12 @@ export function renderSpritePass(
       }
     }
     const center = gridToIso(room.x + (room.width - 1) / 2, room.y + (room.height - 1) / 2, layout);
+    if (topBottleneck?.targetRoomId === room.id && effectiveGlow !== 'off') {
+      const bnAlpha = effectiveGlow === 'static' ? 0.8 : 0.4 + 0.5 * slowPulseAlpha;
+      gFloor.lineStyle(2.5, 0xf59e0b, bnAlpha);
+      diamondPath(gFloor, center.sx, center.sy, halfW * room.width * 0.52, halfH * room.height * 0.52);
+      gFloor.strokePath();
+    }
     const staffed = isRoomStaffed(state, room.id);
     const def = CASINO_ROOM_DEFS[room.id];
     roomLabels.set(room.id, {
@@ -331,6 +339,11 @@ export function renderSpritePass(
     if (m.id === selectedMachineId) {
       gFloor.lineStyle(2.8, RENDER_CONFIG.selectionAccentColor, 1);
       diamondPath(gFloor, sx, sy, halfW * 0.98, halfH * 0.98);
+      gFloor.strokePath();
+    } else if (topBottleneck?.targetMachineId === m.id && effectiveGlow !== 'off') {
+      const bnAlpha = effectiveGlow === 'static' ? 0.85 : 0.45 + 0.5 * slowPulseAlpha;
+      gFloor.lineStyle(2.6, 0xf59e0b, bnAlpha);
+      diamondPath(gFloor, sx, sy, halfW * 1.02, halfH * 1.02);
       gFloor.strokePath();
     }
 

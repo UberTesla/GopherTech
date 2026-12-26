@@ -19,6 +19,7 @@ import { FAULTS_BY_ID } from './faults';
 import { appendFloorLog } from './activityLog';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
+import { recordManualIntervention } from './terrariumLoop';
 import { appendStaffLog } from './staffLog';
 import { clampHappiness, getPatronHappiness } from './guests';
 import {
@@ -268,6 +269,7 @@ export function runDeepDiagnosticAction(
 ): DeepActionResult {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return { ok: false, status: 'ok', message: 'Cabinet not found', diagnosticCase: null };
+  recordManualIntervention(state, 'Manual diagnostic step');
   const machine = state.machines[idx];
   const dc = machine.diagnosticCase;
   if (!dc || machine.activeFaultId === null) {

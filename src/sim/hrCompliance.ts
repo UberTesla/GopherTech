@@ -3,6 +3,7 @@ import { appendFineLog, appendFloorLog, appendTechLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
 import { appendDisciplineEntry, disciplineLevelToAction } from './disciplineLog';
 import { emitFloorEvent } from './floorActions';
+import { recordManualIntervention } from './terrariumLoop';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath } from './pathfinding';
@@ -367,11 +368,19 @@ export function reinstateStaff(
   return true;
 }
 
-export function runCoinTest(state: SimState, machineId: string, techId?: string): boolean {
+export function runCoinTest(
+  state: SimState,
+  machineId: string,
+  techId?: string,
+  opts?: { fromSweep?: boolean },
+): boolean {
   const idx = state.machines.findIndex(
     (m) => m.id === machineId && m.needsCoinTest === true && !m.pendingInstall && !m.pendingRemoval,
   );
   if (idx === -1) return false;
+  if (!opts?.fromSweep) {
+    recordManualIntervention(state, 'Manual coin test dispatch');
+  }
   const machine = state.machines[idx];
   if (machine.coinTestQueued && techId === undefined) return false;
 

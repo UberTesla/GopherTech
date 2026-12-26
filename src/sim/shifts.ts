@@ -16,6 +16,7 @@ import {
   isTechScheduledForShift,
 } from './shiftConfig';
 import { appendStaffLog } from './staffLog';
+import { onTerrariumShiftRollover } from './terrariumLoop';
 
 export function isTechBusyWithUrgentWork(tech: SlotTech): boolean {
   return (
@@ -72,6 +73,7 @@ export function transitionToShift(
 
   if (!Array.isArray(state.shiftRecaps)) state.shiftRecaps = [];
   state.shiftRecaps.push(recap);
+  onTerrariumShiftRollover(state);
   if (state.shiftRecaps.length > SHIFT_TUNING.maxRecapEntries) {
     state.shiftRecaps.splice(0, state.shiftRecaps.length - SHIFT_TUNING.maxRecapEntries);
   }

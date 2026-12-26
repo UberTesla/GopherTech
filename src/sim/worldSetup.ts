@@ -1,4 +1,4 @@
-import type { ActiveFloorEvent, ActivePaMessage, GameVariant, GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
+import type { ActiveFloorEvent, ActivePaMessage, FloorBottleneck, GameVariant, GamingMoodTier, Grid, GridPos, GridTile, InspectorStatus, InspectorVisitType, Machine, ShiftName, SimEventKind, SimState, SlotTech, StaffRole } from './types';
 import { createDefaultInspector } from './compliance';
 import { createMachine } from './machine';
 import { createDefaultPartsInventory } from './parts';
@@ -40,6 +40,18 @@ export interface WorldStatsSnapshot {
   readonly partPriceMultiplier: number;
   readonly variant?: GameVariant;
   readonly paCurrent?: ActivePaMessage | null;
+  readonly terrarium?: {
+    readonly handsOffShifts: number;
+    readonly bestHandsOffShifts: number;
+    readonly eventsSurvived: number;
+    readonly fortifiedCount: number;
+    readonly lastResetReason?: string;
+    readonly digestReady: boolean;
+    readonly stressTestActive: boolean;
+    readonly stressTestRemainingSec: number;
+    readonly stressTestClean: boolean;
+    readonly topBottleneck: FloorBottleneck | null;
+  } | null;
 }
 
 export const WORLD_TUNING = {
