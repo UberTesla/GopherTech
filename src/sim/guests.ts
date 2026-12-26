@@ -201,9 +201,6 @@ export function getPatronDisplayName(
     return patron.playerName;
   }
   const tier = getPatronTier(patron);
-  if (reason === 'manual') {
-    recordManualIntervention(state, 'Manual Clear Seat');
-  }
   return tier === 'bronze' ? 'Non-Member' : `${PATRON_TIER_CONFIG[tier].label} Guest`;
 }
 
