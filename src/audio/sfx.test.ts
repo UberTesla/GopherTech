@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_SFX_CUES,
+  DEFAULT_AUDIO_PREFS,
+  PA_INTERCOM_CUES,
   computeComboPitch,
   isAudioSuppressed,
   playSfx,
+  sanitizeAudioPrefs,
   setAudioSuppressed,
+  setSfxDucked,
   shouldPlayThrottledSfx,
+  startPaIntercomBed,
+  stopPaIntercomBed,
 } from './sfx';
 
 describe('sfx helpers & headless safety', () => {
@@ -25,17 +31,74 @@ describe('sfx helpers & headless safety', () => {
     expect(shouldPlayThrottledSfx(1000, 1350, 350)).toBe(true);
   });
 
-  it('supports suppression and safe headless no-op playback for all 8 cues', () => {
+  it('sanitizes legacy and out-of-range slot_sim_audio_v1 payloads safely', () => {
+    expect(sanitizeAudioPrefs(null)).toEqual(DEFAULT_AUDIO_PREFS);
+    expect(sanitizeAudioPrefs([])).toEqual(DEFAULT_AUDIO_PREFS);
+
+    // Legacy v1 object with only muted, volume, paEnabled
+    const legacy = sanitizeAudioPrefs({ muted: true, volume: 0.4, paEnabled: false });
+    expect(legacy).toEqual({
+      ...DEFAULT_AUDIO_PREFS,
+      muted: true,
+      volume: 0.4,
+      paEnabled: false,
+    });
+
+    // Out-of-range numeric values & invalid types
+    const clamped = sanitizeAudioPrefs({
+      muted: 'yes',
+      volume: 5,
+      paEnabled: 1,
+      paVoiceEnabled: false,
+      paVolume: -2,
+      paVoiceUri: 42,
+      paRate: 3,
+      paPitch: 0.2,
+      paIntercomFx: false,
+    });
+    expect(clamped).toEqual({
+      muted: DEFAULT_AUDIO_PREFS.muted,
+      volume: 1,
+      paEnabled: DEFAULT_AUDIO_PREFS.paEnabled,
+      paVoiceEnabled: false,
+      paVolume: 0,
+      paVoiceUri: '',
+      paRate: 1.25,
+      paPitch: 0.75,
+      paIntercomFx: false,
+    });
+
+    // Non-finite numbers fall back to defaults
+    const nonFinite = sanitizeAudioPrefs({ volume: Number.NaN, paVolume: Infinity, paRate: -Infinity, paPitch: Number.NaN });
+    expect(nonFinite.volume).toBe(DEFAULT_AUDIO_PREFS.volume);
+    expect(nonFinite.paVolume).toBe(DEFAULT_AUDIO_PREFS.paVolume);
+    expect(nonFinite.paRate).toBe(DEFAULT_AUDIO_PREFS.paRate);
+    expect(nonFinite.paPitch).toBe(DEFAULT_AUDIO_PREFS.paPitch);
+  });
+
+  it('supports suppression and safe headless no-op playback for all cues & intercom FX', () => {
     expect(ALL_SFX_CUES.length).toBe(8);
+    expect(PA_INTERCOM_CUES).toContain('pa_key_open');
+    expect(PA_INTERCOM_CUES).toContain('pa_key_close');
     setAudioSuppressed(true);
     expect(isAudioSuppressed()).toBe(true);
     for (const cue of ALL_SFX_CUES) {
       expect(playSfx(cue)).toBe(false);
     }
+    for (const cue of PA_INTERCOM_CUES) {
+      expect(playSfx(cue)).toBe(false);
+    }
+    expect(startPaIntercomBed()).toBe(false);
     setAudioSuppressed(false);
     expect(isAudioSuppressed()).toBe(false);
-    // In headless Vitest without AudioContext, playSfx safely returns false without throwing
+    // In headless Vitest without AudioContext, all Web Audio helpers safely no-op
     expect(() => playSfx('jackpot_fanfare')).not.toThrow();
     expect(playSfx('jackpot_fanfare')).toBe(false);
+    expect(playSfx('pa_key_open')).toBe(false);
+    expect(playSfx('pa_key_close')).toBe(false);
+    expect(startPaIntercomBed()).toBe(false);
+    expect(() => stopPaIntercomBed()).not.toThrow();
+    expect(() => setSfxDucked(true)).not.toThrow();
+    expect(() => setSfxDucked(false)).not.toThrow();
   });
 });

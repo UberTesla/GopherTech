@@ -1,3 +1,5 @@
+import { getActivePaSpeechId, isPaSpeaking, onPaSpeakingChange, stopPaSpeech } from '../audio/paVoice';
+import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
 import type { AudioPrefs } from '../audio/sfx';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { applyGraphicsPreset } from '../render/graphicsSettings';
@@ -145,6 +147,13 @@ export interface HudCallbacks {
   initialAudio?: AudioPrefs;
   onSetAudioVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
+  onSetPaVoiceEnabled?: (enabled: boolean) => void;
+  onSetPaVolume?: (volume: number) => void;
+  onSetPaVoiceUri?: (uri: string) => void;
+  onSetPaRate?: (rate: number) => void;
+  onSetPaPitch?: (pitch: number) => void;
+  onSetPaIntercomFx?: (enabled: boolean) => void;
+  onTestPaVoice?: () => void;
   variant?: GameVariant;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
@@ -193,7 +202,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.46.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -233,9 +242,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let lastSeenAuditId: string | null = null;
   let latestSweepContext = { batchEnabled: false, pendingCoinTests: 0 };
   let currentGraphics: GraphicsConfig = callbacks.initialGraphics ?? applyGraphicsPreset('medium');
-  let currentAudio: AudioPrefs = callbacks.initialAudio ?? { muted: false, volume: 0.8, paEnabled: true };
+  let currentAudio: AudioPrefs = callbacks.initialAudio ?? DEFAULT_AUDIO_PREFS;
   let dismissedPaKey: string | null = null;
   let activePaKey: string | null = null;
+  let heldPa: { id: string; key: string; text: string; priority: 'low' | 'high' } | null = null;
   const activeVariant: GameVariant = callbacks.variant ?? DEFAULT_VARIANT;
 
   const overlay = createEl('div', 'hud-overlay');
@@ -320,12 +330,30 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   paTickerEl.hidden = true;
   const paIconEl = createEl('span', 'hud-pa-icon', '📢');
   paIconEl.setAttribute('aria-hidden', 'true');
+  const paSpeakingDot = createEl('span', 'hud-pa-speaking-dot');
+  paSpeakingDot.setAttribute('aria-hidden', 'true');
   const paTextEl = createEl('span', 'hud-pa-text', '');
-  paTickerEl.append(paIconEl, paTextEl);
+  paTickerEl.append(paIconEl, paSpeakingDot, paTextEl);
   paTickerEl.addEventListener('click', (e) => {
     e.stopPropagation();
     dismissedPaKey = activePaKey;
+    heldPa = null;
+    paTickerEl.dataset.speaking = 'false';
     paTickerEl.hidden = true;
+    stopPaSpeech();
+  });
+
+  const syncPaTickerSpeaking = (): void => {
+    const speakingNow =
+      heldPa !== null && isPaSpeaking() && getActivePaSpeechId() === heldPa.id;
+    paTickerEl.dataset.speaking = String(speakingNow);
+    if (!speakingNow && heldPa !== null && activePaKey === null) {
+      heldPa = null;
+      paTickerEl.hidden = true;
+    }
+  };
+  const unsubscribePaSpeaking = onPaSpeakingChange(() => {
+    syncPaTickerSpeaking();
   });
 
   const diagnosticModal = createDiagnosticModal({
@@ -365,6 +393,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetAudioMuted: (muted) => callbacks.onToggleAudio?.(muted),
     onSetAudioVolume: (volume) => callbacks.onSetAudioVolume?.(volume),
     onSetPaEnabled: (enabled) => callbacks.onSetPaEnabled?.(enabled),
+    onSetPaVoiceEnabled: (enabled) => callbacks.onSetPaVoiceEnabled?.(enabled),
+    onSetPaVolume: (volume) => callbacks.onSetPaVolume?.(volume),
+    onSetPaVoiceUri: (uri) => callbacks.onSetPaVoiceUri?.(uri),
+    onSetPaRate: (rate) => callbacks.onSetPaRate?.(rate),
+    onSetPaPitch: (pitch) => callbacks.onSetPaPitch?.(pitch),
+    onSetPaIntercomFx: (enabled) => callbacks.onSetPaIntercomFx?.(enabled),
+    onTestPaVoice: () => callbacks.onTestPaVoice?.(),
   }, currentAudio);
   settingsDrawer.body.append(settingsPanel.element);
 
@@ -1243,17 +1278,34 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     }
 
     const pa = snapshot.paCurrent ?? null;
-    if (!pa || !currentAudio.paEnabled) {
+    if (!currentAudio.paEnabled) {
       activePaKey = null;
+      heldPa = null;
+      paTickerEl.dataset.speaking = 'false';
       paTickerEl.hidden = true;
+    } else if (!pa) {
+      activePaKey = null;
+      if (heldPa !== null && isPaSpeaking() && getActivePaSpeechId() === heldPa.id && heldPa.key !== dismissedPaKey) {
+        paTickerEl.dataset.priority = heldPa.priority;
+        paTextEl.textContent = heldPa.text;
+        paTickerEl.dataset.speaking = 'true';
+        paTickerEl.hidden = false;
+      } else {
+        heldPa = null;
+        paTickerEl.dataset.speaking = 'false';
+        paTickerEl.hidden = true;
+      }
     } else {
       const nextKey = `${pa.id}@${pa.expiresAt}`;
       activePaKey = nextKey;
+      heldPa = { id: pa.id, key: nextKey, text: pa.text, priority: pa.priority };
       if (nextKey !== dismissedPaKey) {
         paTickerEl.dataset.priority = pa.priority;
         paTextEl.textContent = pa.text;
+        paTickerEl.dataset.speaking = String(isPaSpeaking() && getActivePaSpeechId() === pa.id);
         paTickerEl.hidden = false;
       } else {
+        paTickerEl.dataset.speaking = 'false';
         paTickerEl.hidden = true;
       }
     }
@@ -1264,6 +1316,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     settingsPanel.updateAudio(prefs);
     controlStrip.setAudioMutedDisplay(prefs.muted);
     if (!prefs.paEnabled) {
+      heldPa = null;
+      paTickerEl.dataset.speaking = 'false';
       paTickerEl.hidden = true;
     }
   }
@@ -1276,6 +1330,8 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
 
   function destroy(): void {
+    unsubscribePaSpeaking();
+    settingsPanel.destroy();
     window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
     window.removeEventListener('keydown', handleKeyDown);

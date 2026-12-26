@@ -1,4 +1,6 @@
 import './settingsPanel.css';
+import { getAvailablePaVoices, isPaVoiceSupported, onVoicesChanged } from '../audio/paVoice';
+import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
 import type { AudioPrefs } from '../audio/sfx';
 import {
   FPS_CAP_OPTIONS,
@@ -29,12 +31,20 @@ export interface SettingsPanelCallbacks {
   onSetAudioMuted?: (muted: boolean) => void;
   onSetAudioVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
+  onSetPaVoiceEnabled?: (enabled: boolean) => void;
+  onSetPaVolume?: (volume: number) => void;
+  onSetPaVoiceUri?: (uri: string) => void;
+  onSetPaRate?: (rate: number) => void;
+  onSetPaPitch?: (pitch: number) => void;
+  onSetPaIntercomFx?: (enabled: boolean) => void;
+  onTestPaVoice?: () => void;
 }
 
 export interface SettingsPanelController {
   readonly element: HTMLElement;
   update: (config: GraphicsConfig) => void;
   updateAudio: (prefs: AudioPrefs) => void;
+  destroy: () => void;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -92,7 +102,7 @@ function makeCheckRow(
 export function createSettingsPanel(
   initialConfig: GraphicsConfig,
   callbacks: SettingsPanelCallbacks,
-  initialAudio: AudioPrefs = { muted: false, volume: 0.8, paEnabled: true },
+  initialAudio: AudioPrefs = DEFAULT_AUDIO_PREFS,
 ): SettingsPanelController {
   const root = createEl('div', 'hud-settings-panel');
   root.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -232,8 +242,132 @@ export function createSettingsPanel(
   volRow.append(volWrap);
 
   const paRow = makeCheckRow('PA Announcer Ticker', (enabled) => callbacks.onSetPaEnabled?.(enabled));
-  audioRows.append(muteRow.row, volRow, paRow.row);
-  audioSection.append(audioHead, audioRows);
+  const paVoiceRow = makeCheckRow('PA Voice', (enabled) => callbacks.onSetPaVoiceEnabled?.(enabled));
+
+  const makeAudioSlider = (
+    label: string,
+    ariaLabel: string,
+    min: number,
+    max: number,
+    step: number,
+    formatVal: (v: number) => string,
+    onChange: (v: number) => void,
+  ): { row: HTMLLabelElement; slider: HTMLInputElement; valEl: HTMLSpanElement } => {
+    const row = createEl('label', 'hud-settings-row');
+    row.append(createEl('span', 'hud-settings-row-label', label));
+    const wrap = createEl('div', 'hud-settings-slider-wrap');
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = String(min);
+    slider.max = String(max);
+    slider.step = String(step);
+    slider.className = 'hud-settings-slider';
+    slider.setAttribute('aria-label', ariaLabel);
+    const valEl = createEl('span', 'hud-settings-slider-val', formatVal(min));
+    slider.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const v = Number(slider.value);
+      valEl.textContent = formatVal(v);
+      onChange(v);
+    });
+    wrap.append(slider, valEl);
+    row.append(wrap);
+    return { row, slider, valEl };
+  };
+
+  const paVolRow = makeAudioSlider(
+    'PA Volume',
+    'PA announcer volume',
+    0,
+    100,
+    5,
+    (pct) => `${Math.round(pct)}%`,
+    (pct) => callbacks.onSetPaVolume?.(pct / 100),
+  );
+
+  const paFxRow = makeCheckRow('Intercom FX', (enabled) => callbacks.onSetPaIntercomFx?.(enabled));
+  paFxRow.row.dataset.tooltip = 'Casino chime, desk mic clicks, and subtle speaker hiss bed';
+
+  const voiceSupported = isPaVoiceSupported();
+  const voiceRow = createEl('label', 'hud-settings-row');
+  voiceRow.append(createEl('span', 'hud-settings-row-label', 'Voice'));
+  const voiceSelect = document.createElement('select');
+  voiceSelect.className = 'hud-settings-select hud-settings-voice-select';
+  voiceSelect.setAttribute('aria-label', 'PA announcer voice');
+  voiceSelect.disabled = !voiceSupported;
+  voiceSelect.addEventListener('change', (e) => {
+    e.stopPropagation();
+    callbacks.onSetPaVoiceUri?.(voiceSelect.value);
+  });
+  voiceRow.append(voiceSelect);
+
+  const voiceNote = createEl('p', 'hud-settings-note', 'Browser TTS unavailable');
+  voiceNote.hidden = voiceSupported;
+
+  let lastVoiceUri = initialAudio.paVoiceUri;
+  const populateVoices = (): void => {
+    const prev = lastVoiceUri;
+    voiceSelect.textContent = '';
+    const autoOpt = document.createElement('option');
+    autoOpt.value = '';
+    autoOpt.textContent = 'Auto (Recommended)';
+    voiceSelect.append(autoOpt);
+    if (voiceSupported) {
+      for (const v of getAvailablePaVoices()) {
+        const opt = document.createElement('option');
+        opt.value = v.voiceURI;
+        opt.textContent = `${v.name} (${v.lang})`;
+        voiceSelect.append(opt);
+      }
+    }
+    const hasMatch = Array.from(voiceSelect.options).some((o) => o.value === prev);
+    voiceSelect.value = hasMatch ? prev : '';
+  };
+  populateVoices();
+  const unsubscribeVoices = onVoicesChanged(populateVoices);
+
+  const paRateRow = makeAudioSlider(
+    'Rate',
+    'PA speech rate',
+    0.75,
+    1.25,
+    0.01,
+    (v) => `${v.toFixed(2)}×`,
+    (v) => callbacks.onSetPaRate?.(v),
+  );
+  const paPitchRow = makeAudioSlider(
+    'Pitch',
+    'PA speech pitch',
+    0.75,
+    1.25,
+    0.01,
+    (v) => `${v.toFixed(2)}×`,
+    (v) => callbacks.onSetPaPitch?.(v),
+  );
+
+  const audioFooter = createEl('div', 'hud-settings-footer');
+  const testPaBtn = createEl('button', 'hud-btn hud-settings-reset-btn', 'Test PA');
+  testPaBtn.type = 'button';
+  testPaBtn.dataset.tooltip = 'Preview current PA voice, rate, pitch, and intercom FX';
+  testPaBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    callbacks.onTestPaVoice?.();
+  });
+  audioFooter.append(testPaBtn);
+
+  audioRows.append(
+    muteRow.row,
+    volRow,
+    paRow.row,
+    paVoiceRow.row,
+    paVolRow.row,
+    paFxRow.row,
+    voiceRow,
+    voiceNote,
+    paRateRow.row,
+    paPitchRow.row,
+  );
+  audioSection.append(audioHead, audioRows, audioFooter);
 
   displaySection.append(head, presetRow, summaryEl, advDetails, footer);
   root.append(displaySection, audioSection);
@@ -266,9 +400,33 @@ export function createSettingsPanel(
     }
     volVal.textContent = `${pct}%`;
     paRow.input.checked = prefs.paEnabled;
+    paVoiceRow.input.checked = prefs.paVoiceEnabled;
+    const paPct = Math.round(prefs.paVolume * 100);
+    if (document.activeElement !== paVolRow.slider) {
+      paVolRow.slider.value = String(paPct);
+    }
+    paVolRow.valEl.textContent = `${paPct}%`;
+    paFxRow.input.checked = prefs.paIntercomFx;
+    lastVoiceUri = prefs.paVoiceUri;
+    if (document.activeElement !== voiceSelect) {
+      const hasMatch = Array.from(voiceSelect.options).some((o) => o.value === prefs.paVoiceUri);
+      voiceSelect.value = hasMatch ? prefs.paVoiceUri : '';
+    }
+    if (document.activeElement !== paRateRow.slider) {
+      paRateRow.slider.value = String(prefs.paRate);
+    }
+    paRateRow.valEl.textContent = `${prefs.paRate.toFixed(2)}×`;
+    if (document.activeElement !== paPitchRow.slider) {
+      paPitchRow.slider.value = String(prefs.paPitch);
+    }
+    paPitchRow.valEl.textContent = `${prefs.paPitch.toFixed(2)}×`;
+  }
+
+  function destroy(): void {
+    unsubscribeVoices();
   }
 
   update(initialConfig);
   updateAudio(initialAudio);
-  return { element: root, update, updateAudio };
+  return { element: root, update, updateAudio, destroy };
 }

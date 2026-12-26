@@ -1,12 +1,19 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
+import { initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import {
   getAudioPrefs,
   initAudioUnlock,
   playSfx,
   setMuted,
   setPaEnabled,
+  setPaIntercomFx,
+  setPaPitch,
+  setPaRate,
+  setPaVoiceEnabled,
+  setPaVoiceUri,
+  setPaVolume,
   setVolume,
 } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
@@ -175,6 +182,8 @@ document.body.style.overflow = 'hidden';
 document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
 initAudioUnlock();
+initPaVoice();
+let lastSpokenPaKey: string | null = null;
 
 function applyGraphicsDomClasses(config: GraphicsConfig): void {
   document.documentElement.classList.toggle('gfx-no-hud-fx', !config.hudEffects);
@@ -288,6 +297,43 @@ export const hud = initHud({
   onSetPaEnabled: (enabled) => {
     setPaEnabled(enabled);
     hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaVoiceEnabled: (enabled) => {
+    setPaVoiceEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaVolume: (volume) => {
+    setPaVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaVoiceUri: (uri) => {
+    setPaVoiceUri(uri);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaRate: (rate) => {
+    setPaRate(rate);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaPitch: (pitch) => {
+    setPaPitch(pitch);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaIntercomFx: (enabled) => {
+    setPaIntercomFx(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onTestPaVoice: () => {
+    const state = gameScene.getSimState();
+    const msg = emitPaLine(state, 'ambient', { priority: 'high', force: true });
+    if (msg) {
+      lastSpokenPaKey = `${msg.id}@${msg.expiresAt}`;
+      const spoke = speakPaLine(
+        { id: msg.id, text: msg.text, priority: msg.priority },
+        { force: true },
+      );
+      gameScene.notifyHud();
+      hud.announce(spoke ? 'Playing test PA announcement' : 'PA voice muted, disabled, or unavailable');
+    }
   },
   onPlacementModeChange: (mode) => {
     placementMode = mode;
@@ -1080,12 +1126,41 @@ export const hud = initHud({
     },
     onFirePa: (category) => {
       const msg = emitPaLine(gameScene.getSimState(), category, { priority: 'high', force: true });
+      if (msg) {
+        lastSpokenPaKey = `${msg.id}@${msg.expiresAt}`;
+        speakPaLine({ id: msg.id, text: msg.text, priority: msg.priority }, { force: true });
+      }
       gameScene.notifyHud();
       if (msg) hud.announce(`[DEBUG] PA (${category}): ${msg.text}`);
     },
     onPreviewSfx: (cue) => {
       const played = playSfx(cue);
       hud.announce(played ? `[DEBUG] SFX: ${cue}` : `[DEBUG] SFX suppressed/muted: ${cue}`);
+    },
+    onTestPaDuckedSfx: () => {
+      const msg = emitPaLine(gameScene.getSimState(), 'win', { priority: 'high', force: true });
+      if (msg) {
+        lastSpokenPaKey = `${msg.id}@${msg.expiresAt}`;
+        const spoke = speakPaLine(
+          { id: msg.id, text: msg.text, priority: msg.priority },
+          { force: true },
+        );
+        playSfx('ka_ching', { nowMs: performance.now() });
+        window.setTimeout(() => {
+          playSfx('ka_ching', { nowMs: performance.now() });
+        }, 450);
+        gameScene.notifyHud();
+        hud.announce(
+          spoke
+            ? '[DEBUG] Testing PA voice + ducked ka_ching SFX'
+            : '[DEBUG] PA test blocked (muted/disabled/unavailable)',
+        );
+      }
+    },
+    onStopPa: () => {
+      stopPaSpeech();
+      gameScene.notifyHud();
+      hud.announce('[DEBUG] PA speech stopped');
     },
   },
 });
@@ -1100,6 +1175,20 @@ gameScene.setGraphicsConfigChangeHandler((cfg) => {
 
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
+  const pa = state.paState?.current;
+  if (pa) {
+    const paKey = `${pa.id}@${pa.expiresAt}`;
+    if (paKey !== lastSpokenPaKey) {
+      lastSpokenPaKey = paKey;
+      const spoke = speakPaLine({ id: pa.id, text: pa.text, priority: pa.priority });
+      if (!spoke) {
+        const prefs = getAudioPrefs();
+        if (prefs.paEnabled && prefs.paIntercomFx && !prefs.paVoiceEnabled && pa.priority === 'high') {
+          playSfx('pa_chime');
+        }
+      }
+    }
+  }
   hud.updateHud(
     snapshot,
     state.tickets,

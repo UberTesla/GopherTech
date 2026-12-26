@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { getAudioPrefs, playEventSfx, playSfx } from '../audio/sfx';
+import { playEventSfx } from '../audio/sfx';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
@@ -337,7 +337,6 @@ export class GameScene extends Phaser.Scene {
   private showDepthGrid = false;
   private effectiveDpr = 1;
   private visualBurstTimerMs = 0;
-  private lastSeenPaKey: string | null = null;
   private prevFaultedIds = new Set<string>();
   private onProjectionChange?: (mode: ProjectionMode) => void;
   private onGraphicsConfigChange?: (config: GraphicsConfig) => void;
@@ -421,7 +420,6 @@ export class GameScene extends Phaser.Scene {
     this.focusedTechTimerMs = 0;
     this.statsAccumulatorMs = 0;
     this.autoSaveAccumulatorMs = 0;
-    this.lastSeenPaKey = null;
     this.prevFaultedIds.clear();
     this.floorReactions?.clear();
     this.worldRenderer?.clearPooledLabels();
@@ -1363,18 +1361,6 @@ export class GameScene extends Phaser.Scene {
   }
 
   private detectFloorReactions(): void {
-    // Play PA chime on newly arrived high-priority announcement
-    const pa = this.simState.paState?.current;
-    if (pa) {
-      const paKey = `${pa.id}@${pa.expiresAt}`;
-      if (paKey !== this.lastSeenPaKey) {
-        this.lastSeenPaKey = paKey;
-        if (pa.priority === 'high' && getAudioPrefs().paEnabled) {
-          playSfx('pa_chime');
-        }
-      }
-    }
-
     // Wobble newly faulted cabinets
     const curFaulted = new Set<string>();
     for (const m of this.simState.machines) {
