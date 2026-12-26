@@ -1,7 +1,14 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
-import { initAudioUnlock, setSfxMuted } from './audio/sfx';
+import {
+  getAudioPrefs,
+  initAudioUnlock,
+  playSfx,
+  setMuted,
+  setPaEnabled,
+  setVolume,
+} from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
 import {
   applyGraphicsPreset,
@@ -92,6 +99,7 @@ import {
   debugVerifyRoomPathing,
   deployStoredMachine,
   dismissInspectorEarly,
+  emitPaLine,
   findFirstPartsCage,
   forceReopenWithoutCoinTest,
   getDebugSnapshot,
@@ -119,6 +127,7 @@ import {
   recycleBrokenPart,
   reinstateStaff,
   resizeRoom,
+  resolveVariantFromUrl,
   requestMachineAudit,
   restoreDonorMachine,
   returnRoomToBlueprint,
@@ -175,7 +184,9 @@ function applyGraphicsDomClasses(config: GraphicsConfig): void {
 const initialGraphics = loadGraphicsConfig(readBrowserGraphicsEnv());
 applyGraphicsDomClasses(initialGraphics);
 
-export const gameScene = new GameScene({ initialGraphics });
+const activeVariant = resolveVariantFromUrl(window.location.search, window.location.pathname);
+
+export const gameScene = new GameScene({ initialGraphics, variant: activeVariant });
 
 let placementMode: PlacementMode = null;
 let placementModelId: CabinetModelId = 'video';
@@ -238,6 +249,8 @@ export const hud = initHud({
   initialViewMode: gameScene.getViewMode(),
   initialProjection: gameScene.getProjection(),
   initialGraphics,
+  initialAudio: getAudioPrefs(),
+  variant: activeVariant,
   getRenderDiagnostics: () => gameScene.getRenderDiagnostics(),
   onApplyGraphicsPreset: (preset) => {
     const cur = gameScene.getGraphicsConfig();
@@ -264,7 +277,18 @@ export const hud = initHud({
   onCycleViewMode: () => gameScene.cycleViewMode(),
   onToggleProjection: () => gameScene.toggleProjection(),
   onRecenterCamera: () => gameScene.recenterCamera(),
-  onToggleAudio: (muted) => setSfxMuted(muted),
+  onToggleAudio: (muted) => {
+    setMuted(muted);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetAudioVolume: (volume) => {
+    setVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetPaEnabled: (enabled) => {
+    setPaEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
   onPlacementModeChange: (mode) => {
     placementMode = mode;
     if (mode !== 'move_machine') movingMachineId = null;
@@ -1054,6 +1078,15 @@ export const hud = initHud({
       const res = gameScene.triggerVisualLoadBurst();
       hud.announce(`[DEBUG] Visual burst: ${res.spawned} shown, ${res.culled} culled`);
     },
+    onFirePa: (category) => {
+      const msg = emitPaLine(gameScene.getSimState(), category, { priority: 'high', force: true });
+      gameScene.notifyHud();
+      if (msg) hud.announce(`[DEBUG] PA (${category}): ${msg.text}`);
+    },
+    onPreviewSfx: (cue) => {
+      const played = playSfx(cue);
+      hud.announce(played ? `[DEBUG] SFX: ${cue}` : `[DEBUG] SFX suppressed/muted: ${cue}`);
+    },
   },
 });
 
@@ -1128,6 +1161,8 @@ gameScene.setHoverHandler((hover) => {
 gameScene.setStaffContextCommandHandler((techId, pos) => {
   const res = commandStaffContextually(gameScene.getSimState(), techId, pos);
   if (res.ok) {
+    playSfx('drop_thud');
+    gameScene.triggerStaffDispatchReaction(techId, pos);
     gameScene.notifyHud();
     hud.announce(res.message);
   } else if (res.message) {

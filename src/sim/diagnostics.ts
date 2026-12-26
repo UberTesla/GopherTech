@@ -10,6 +10,7 @@ import type {
   SlotTech,
 } from './types';
 import { FAULTS_BY_ID } from './faults';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import {
   HR_COMPLIANCE_TUNING,
@@ -482,6 +483,7 @@ export function runDiagnosticAction(
     }
     state.machines[idx] = nextMachine;
     emitFloorEvent(state, nextMachine.pos.x, nextMachine.pos.y, 'PART FRIED!', 'error');
+    emitPaLine(state, 'chaos', { priority: 'high' });
     const entry: DiagnosticActionLogEntry = {
       actionId: action.id,
       label: action.label,

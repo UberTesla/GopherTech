@@ -13,6 +13,7 @@ import {
   getStaffFrameKey,
 } from './assetManifest';
 import { ISO_DEPTH_LAYERS, computeFloorDepth, computeIsoDepth, computeShadowDepth } from './depthSort';
+import type { StaffHopOffset } from './floorReactions';
 import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
 import { gridToIso, rotateGrid } from './iso';
 import type { IsoLayout } from './iso';
@@ -34,6 +35,8 @@ export interface SpritePassOptions {
   readonly cameraZoom: number;
   readonly showDepthGrid: boolean;
   readonly escalatedIds: ReadonlySet<string>;
+  readonly wobbleOffsets?: ReadonlyMap<string, number>;
+  readonly staffHops?: ReadonlyMap<string, StaffHopOffset>;
 }
 
 const ROOM_WALL_COLORS: Readonly<Record<string, { back: number; front: number; border: number }>> = {
@@ -149,6 +152,8 @@ export function renderSpritePass(
     selectedMachineId,
     showDepthGrid,
     escalatedIds,
+    wobbleOffsets,
+    staffHops,
   } = opts;
   const { halfW, halfH, scale } = layout;
   const roomLabels = new Map<string, { sx: number; y: number; text: string; color: string }>();
@@ -319,7 +324,8 @@ export function renderSpritePass(
   for (const m of state.machines) {
     const facing = m.facing ?? 'S';
     const cabType = getEffectiveCabinetType(m);
-    const { sx, sy } = gridToIso(m.pos.x, m.pos.y, layout);
+    const { sx: baseSx, sy } = gridToIso(m.pos.x, m.pos.y, layout);
+    const sx = baseSx + (wobbleOffsets?.get(m.id) ?? 0);
     const cabDepth = getRotDepth(m.pos.x, m.pos.y, ISO_DEPTH_LAYERS.cabinet, layout);
 
     if (m.id === selectedMachineId) {
@@ -420,7 +426,21 @@ export function renderSpritePass(
     if (shadowRef) pool.place(shadowRef, sx, sy + 1, getRotShadowDepth(t.pos.x, t.pos.y, layout));
     const tRef = registry.get(getStaffFrameKey(t.role, getTechTier(t)));
     if (tRef) {
-      pool.place(tRef, sx, sy - (moving ? bob : 0), d, { flipX, scale: 0.92, alpha: t.suspended ? 0.5 : 1 });
+      const hop = staffHops?.get(t.id);
+      const baseScale = 0.92;
+      pool.place(
+        tRef,
+        sx,
+        sy - (moving ? bob : 0) + (hop?.dy ?? 0),
+        d,
+        {
+          flipX,
+          scale: baseScale,
+          scaleX: baseScale * (hop?.scaleX ?? 1),
+          scaleY: baseScale * (hop?.scaleY ?? 1),
+          alpha: t.suspended ? 0.5 : 1,
+        },
+      );
     }
     if (showDepthGrid) {
       pool.placeDebugText(sx, sy + 10, `${getStaffInitials(t)}:${Math.round(d)}`, '#86efac');

@@ -1,5 +1,6 @@
 import type { ShiftName, ShiftRecapEntry, SimState, SlotTech, StaffShiftAssignment } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import { rollShiftFloorEvent } from './floorEvents';
 import { sampleMetricsSnapshot } from './metrics';
@@ -127,6 +128,7 @@ export function transitionToShift(
 
   const entrance = findEntranceTile(state.grid);
   emitFloorEvent(state, entrance.x, entrance.y, `D${nextDay} · ${SHIFT_LABELS[nextShift]}`, 'warn');
+  emitPaLine(state, 'shift', { priority: 'low', rng });
   appendFloorLog(state, {
     category: 'system',
     tone: 'info',

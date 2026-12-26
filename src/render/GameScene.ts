@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
-import { playEventSfx } from '../audio/sfx';
+import { getAudioPrefs, playEventSfx, playSfx } from '../audio/sfx';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
 import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
+import { pickMicroBark } from '../sim/flavor';
 import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { FAULTS_BY_ID } from '../sim/faults';
 import {
@@ -42,6 +43,7 @@ import {
 } from '../sim/progression';
 import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
+import { DEFAULT_VARIANT } from '../sim/variant';
 import type {
   ActivityLogEntry,
   CabinetFacing,
@@ -50,6 +52,7 @@ import type {
   DisciplineLevel,
   FaultDef,
   FaultId,
+  GameVariant,
   GridPos,
   InspectorState,
   InspectorVisitType,
@@ -83,6 +86,8 @@ import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldSta
 import { ATLAS_DATA_PATH, ATLAS_IMAGE_PATH, ATLAS_KEY } from './assetManifest';
 import { IsoCameraInput } from './cameraInput';
 import { pickMovingEntityAtWorld } from './entityPicking';
+import { FloorReactionsManager } from './floorReactions';
+import type { FloorBurstKind } from './floorReactions';
 import {
   computeEffectiveDpr,
   loadGraphicsConfig,
@@ -294,6 +299,7 @@ export interface GameSceneOptions {
   onSelectMachine?: SelectMachineHandler;
   onSelectEntity?: SelectEntityHandler;
   initialGraphics?: GraphicsConfig;
+  variant?: GameVariant;
 }
 
 export class GameScene extends Phaser.Scene {
@@ -315,6 +321,7 @@ export class GameScene extends Phaser.Scene {
   private focusedTechTimerMs = 0;
   private isPlacementActive = false;
   private worldRenderer?: WorldRenderer;
+  private floorReactions?: FloorReactionsManager;
   private cameraInput?: IsoCameraInput;
   private cameraTween?: Phaser.Tweens.Tween;
   private hasManualCameraControl = false;
@@ -325,10 +332,13 @@ export class GameScene extends Phaser.Scene {
   private rotation: IsoRotation = DEFAULT_CAMERA.rotation;
   private viewMode: ViewMode = loadSavedViewMode();
   private graphicsConfig: GraphicsConfig;
+  private readonly variant: GameVariant;
   private renderMode: 'sprites' | 'placeholder' = 'sprites';
   private showDepthGrid = false;
   private effectiveDpr = 1;
   private visualBurstTimerMs = 0;
+  private lastSeenPaKey: string | null = null;
+  private prevFaultedIds = new Set<string>();
   private onProjectionChange?: (mode: ProjectionMode) => void;
   private onGraphicsConfigChange?: (config: GraphicsConfig) => void;
   private onApplyResolutionCap?: (dpr: number) => void;
@@ -337,14 +347,16 @@ export class GameScene extends Phaser.Scene {
   private statsAccumulatorMs = 0;
   private autoSaveAccumulatorMs = 0;
   private flashElapsedMs = 0;
-  private readonly handleBeforeUnload = (): void => { saveWorld(this.simState); };
+  private readonly handleBeforeUnload = (): void => { saveWorld(this.simState, undefined, this.variant); };
   private readonly handleVisibilityChange = (): void => {
-    if (document.visibilityState === 'hidden') saveWorld(this.simState);
+    if (document.visibilityState === 'hidden') saveWorld(this.simState, undefined, this.variant);
   };
 
   constructor(options: GameSceneOptions = {}) {
     super({ key: GameScene.SCENE_KEY });
-    this.simState = loadWorld() ?? createDefaultWorld();
+    this.variant = options.variant ?? DEFAULT_VARIANT;
+    this.simState = loadWorld(undefined, this.variant) ?? createDefaultWorld();
+    this.simState.variant = this.variant;
     this.graphicsConfig = options.initialGraphics ?? loadGraphicsConfig(readBrowserGraphicsEnv());
     this.renderMode = this.graphicsConfig.spriteMode === 'minimal' ? 'placeholder' : 'sprites';
     this.effectiveDpr = computeEffectiveDpr(
@@ -371,8 +383,10 @@ export class GameScene extends Phaser.Scene {
   public setStaffContextCommandHandler(handler?: StaffContextCommandHandler): void { this.onStaffContextCommand = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
+  public getVariant(): GameVariant { return this.variant; }
+
   public manualSave(): boolean {
-    const saved = saveWorld(this.simState);
+    const saved = saveWorld(this.simState, undefined, this.variant);
     if (saved) {
       this.simState.events.push({
         id: `save-${Date.now()}`,
@@ -397,8 +411,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   public resetFloor(): void {
-    clearSave();
+    clearSave(undefined, this.variant);
     this.simState = createDefaultWorld();
+    this.simState.variant = this.variant;
     this.selectedMachineId = null;
     this.selectedEntity = null;
     this.pendingDownEntity = null;
@@ -406,6 +421,9 @@ export class GameScene extends Phaser.Scene {
     this.focusedTechTimerMs = 0;
     this.statsAccumulatorMs = 0;
     this.autoSaveAccumulatorMs = 0;
+    this.lastSeenPaKey = null;
+    this.prevFaultedIds.clear();
+    this.floorReactions?.clear();
     this.worldRenderer?.clearPooledLabels();
     this.rebuildWorldLayout();
     this.recenterCamera(false);
@@ -659,6 +677,7 @@ export class GameScene extends Phaser.Scene {
     const nextDpr = computeEffectiveDpr(config, deviceDpr);
     this.effectiveDpr = nextDpr;
     this.worldRenderer?.setTextResolution(nextDpr);
+    this.floorReactions?.setTextResolution(nextDpr);
     if (Math.abs(nextDpr - prevDpr) > 1e-3) {
       const cam = this.cameras?.main;
       const savedCenterX = cam ? cam.scrollX + cam.width / 2 : 0;
@@ -751,6 +770,23 @@ export class GameScene extends Phaser.Scene {
     return { spawned, culled };
   }
 
+  public spawnFloorBurst(gridX: number, gridY: number, kind: FloorBurstKind): void {
+    this.floorReactions?.spawnFloorBurst(gridX, gridY, kind, this.layout, this.graphicsConfig);
+  }
+
+  public spawnMicroBark(entityId: string, text: string): void {
+    const cssZoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
+    this.floorReactions?.spawnMicroBark(entityId, text, this.simState, this.layout, this.graphicsConfig, cssZoom);
+  }
+
+  public triggerCabinetWobble(machineId: string): void {
+    this.floorReactions?.triggerCabinetWobble(machineId, this.graphicsConfig);
+  }
+
+  public triggerStaffDispatchReaction(techId: string, targetPos: GridPos): void {
+    this.floorReactions?.triggerStaffDispatch(techId, targetPos, this.graphicsConfig);
+  }
+
   public getRenderMode(): 'sprites' | 'placeholder' { return this.renderMode; }
   public toggleRenderMode(): 'sprites' | 'placeholder' {
     const nextSpriteMode = this.graphicsConfig.spriteMode === 'sprites' ? 'minimal' : 'sprites';
@@ -775,6 +811,10 @@ export class GameScene extends Phaser.Scene {
     const sprites = ensureFloorSprites(this);
     this.worldRenderer = new WorldRenderer(this, sprites);
     this.worldRenderer.setTextResolution(this.effectiveDpr);
+    this.floorReactions = new FloorReactionsManager(this, this.effectiveDpr);
+    this.prevFaultedIds = new Set(
+      this.simState.machines.filter((m) => m.state === 'FAULTED').map((m) => m.id),
+    );
     this.applyFpsCap(this.graphicsConfig.fpsCap);
     this.rebuildWorldLayout();
     this.recenterCamera(false);
@@ -834,6 +874,9 @@ export class GameScene extends Phaser.Scene {
       if (this.focusedTechTimerMs === 0) this.focusedTechId = null;
     }
     this.playPendingEventSfx();
+    this.detectFloorReactions();
+    const cssZoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
+    this.floorReactions?.update(delta, this.simState, this.layout, this.graphicsConfig, cssZoom);
     this.worldRenderer?.drainEvents(this.simState, this.layout, this.graphicsConfig);
     this.worldRenderer?.updatePopups(delta, this.graphicsConfig.reducedMotion);
     this.renderFrame();
@@ -842,7 +885,7 @@ export class GameScene extends Phaser.Scene {
       this.autoSaveAccumulatorMs += delta;
       if (this.autoSaveAccumulatorMs >= RENDER_CONFIG.autoSaveIntervalMs) {
         this.autoSaveAccumulatorMs %= RENDER_CONFIG.autoSaveIntervalMs;
-        saveWorld(this.simState);
+        saveWorld(this.simState, undefined, this.variant);
       }
     }
     this.statsAccumulatorMs += delta;
@@ -1214,6 +1257,13 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    // 0. Thought-bubble quick-pick
+    const bubbleHit = this.floorReactions?.pickBubbleAtWorld(worldPt.x, worldPt.y);
+    if (bubbleHit) {
+      this.selectEntity(bubbleHit);
+      return;
+    }
+
     // 1–3. Moving entities (Tech -> Gaming Inspector -> Guest), with pointerdown capture fallback
     const zoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     const movingHit = pickMovingEntityAtWorld(this.simState, this.layout, worldPt.x, worldPt.y, zoom, isTouch);
@@ -1307,7 +1357,63 @@ export class GameScene extends Phaser.Scene {
     window.removeEventListener('beforeunload', this.handleBeforeUnload);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.cameraInput?.destroy();
+    this.floorReactions?.destroy();
+    this.floorReactions = undefined;
     this.worldRenderer?.clearPooledLabels();
+  }
+
+  private detectFloorReactions(): void {
+    // Play PA chime on newly arrived high-priority announcement
+    const pa = this.simState.paState?.current;
+    if (pa) {
+      const paKey = `${pa.id}@${pa.expiresAt}`;
+      if (paKey !== this.lastSeenPaKey) {
+        this.lastSeenPaKey = paKey;
+        if (pa.priority === 'high' && getAudioPrefs().paEnabled) {
+          playSfx('pa_chime');
+        }
+      }
+    }
+
+    // Wobble newly faulted cabinets
+    const curFaulted = new Set<string>();
+    for (const m of this.simState.machines) {
+      if (m.state === 'FAULTED') {
+        curFaulted.add(m.id);
+        if (!this.prevFaultedIds.has(m.id)) {
+          this.triggerCabinetWobble(m.id);
+          if (m.patronId && Math.random() < 0.35) {
+            this.spawnMicroBark(m.patronId, pickMicroBark('tilt'));
+          }
+        }
+      }
+    }
+    this.prevFaultedIds = curFaulted;
+
+    // Trigger particle bursts & occasional barks from newly emitted events
+    for (const ev of this.simState.events) {
+      const upper = ev.text.toUpperCase();
+      if (upper.includes('PART FRIED') || upper.includes('FLEX DAMAGED') || upper.includes('POWER FLICKER')) {
+        this.spawnFloorBurst(ev.x, ev.y, 'spark_zap');
+        const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+        if (nearCab) this.triggerCabinetWobble(nearCab.id);
+      } else if (upper === 'FIXED' || upper === 'COIN TEST OK') {
+        this.spawnFloorBurst(ev.x, ev.y, 'fix_pop');
+        if (upper === 'FIXED' && Math.random() < 0.25) {
+          const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+          if (nearCab) this.spawnMicroBark(nearCab.id, pickMicroBark('clutch'));
+        }
+      } else if (ev.kind === 'cash' && /^\+\$[\d,]+!$/.test(upper)) {
+        const amount = Number(upper.replace(/[^0-9]/g, ''));
+        if (amount >= 1200) {
+          this.spawnFloorBurst(ev.x, ev.y, 'jackpot_fanfare');
+          const nearCab = this.simState.machines.find((m) => m.pos.x === Math.round(ev.x) && m.pos.y === Math.round(ev.y));
+          if (nearCab?.patronId) this.spawnMicroBark(nearCab.patronId, pickMicroBark('jackpot'));
+        }
+      } else if (upper.includes('COIN TEST FAIL')) {
+        this.spawnFloorBurst(ev.x, ev.y, 'spark_zap');
+      }
+    }
   }
 
   private playPendingEventSfx(): void {
@@ -1334,6 +1440,8 @@ export class GameScene extends Phaser.Scene {
       placementPreview: this.placementPreview,
       focusedTechId: this.focusedTechId,
       elapsedMs: this.flashElapsedMs,
+      wobbleOffsets: this.floorReactions?.getCabinetWobbleOffsets(),
+      staffHops: this.floorReactions?.getStaffHopOffsets(),
     });
   }
 

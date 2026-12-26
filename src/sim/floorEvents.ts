@@ -1,6 +1,7 @@
 import type { ActiveFloorEvent, FaultId, FloorEventId, SimState } from './types';
 import { appendFloorLog } from './activityLog';
 import { FAULTS_BY_ID } from './faults';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import { FLOOR_EVENT_DEFS, FLOOR_EVENT_IDS, FLOOR_EVENT_TUNING } from './floorEventConfig';
 import { triggerFault } from './machine';
@@ -151,9 +152,11 @@ export function triggerGlobalEvent(
   if (id === 'POWER_FLICKER') {
     const tilted = applyPowerFlicker(state, rng);
     extra = ` (${tilted} cab${tilted === 1 ? '' : 's'} tilted)`;
+    emitPaLine(state, 'chaos', { priority: 'high', rng });
   } else if (id === 'VIP_SURGE') {
     const spawned = applyVipSurgeSpawns(state, rng);
     extra = spawned > 0 ? ` (+${spawned} VIP guest${spawned === 1 ? '' : 's'})` : '';
+    emitPaLine(state, 'rush', { priority: 'high', rng });
   }
 
   appendFloorLog(state, {

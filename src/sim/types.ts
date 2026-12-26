@@ -78,6 +78,12 @@ export type PartType =
   | 'TOUCHSCREEN'
   | 'POWER_SUPPLY';
 
+import type { ActivePaMessage, PaState } from './flavor';
+import type { GameVariant } from './variant';
+
+export type { ActivePaMessage, MicroBarkCategory, PaCategory, PaLineDef, PaPriority, PaState } from './flavor';
+export type { GameVariant } from './variant';
+
 export type FaultId =
   | 'TITO_PAPER_OUT'
   | 'TITO_JAM'
@@ -848,5 +854,7 @@ export interface SimState {
   rooms?: CasinoRoom[];
   debugFreeRoomEdits?: boolean;
   debugRevealHiddenCause?: boolean;
+  variant?: GameVariant;
+  paState?: PaState;
   inspector: InspectorState;
 }

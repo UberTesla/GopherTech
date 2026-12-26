@@ -140,6 +140,28 @@
   font-size: 0.74rem;
 }
 
+.hud-settings-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 132px;
+}
+
+.hud-settings-slider {
+  flex: 1 1 auto;
+  accent-color: var(--hud-accent);
+  cursor: pointer;
+}
+
+.hud-settings-slider-val {
+  min-inline-size: 32px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-accent);
+}
+
 @media (forced-colors: active) {
   .hud-settings-section,
   .hud-settings-select {

@@ -17,6 +17,7 @@ import {
 import type { DeepDiagnosticActionDef } from './faultCatalog';
 import { FAULTS_BY_ID } from './faults';
 import { appendFloorLog } from './activityLog';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import { appendStaffLog } from './staffLog';
 import { clampHappiness, getPatronHappiness } from './guests';
@@ -516,6 +517,7 @@ export function runDeepDiagnosticAction(
         }
       }
       emitFloorEvent(state, machine.pos.x, machine.pos.y, 'PART FRIED!', 'error');
+      emitPaLine(state, 'chaos', { priority: 'high' });
       return { ok: false, status: 'broken_part', message: 'Wrong part fried and routed to Core Bin!', diagnosticCase: dc };
     }
     return { ok: true, status: 'clue', message: res.clueText, diagnosticCase: dc };
@@ -695,6 +697,7 @@ export function tickRepeatCalls(state: SimState, rng: () => number = Math.random
       detail: `${machine.id.toUpperCase()} re-tilted (${DEEP_FAULT_CATALOG[pending.symptomId].displayTitle} ×${pending.repeatCount})`,
       machineId: machine.id,
     });
+    emitPaLine(state, 'chaos', { priority: 'high', rng });
 
     spawnDeepDiagnosticCase(state, pending.symptomId, {
       machineId: machine.id,

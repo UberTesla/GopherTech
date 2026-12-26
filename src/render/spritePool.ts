@@ -3,6 +3,8 @@ import type { ResolvedSpriteRef } from './proceduralSprites';
 
 export interface SpritePlaceOptions {
   readonly scale?: number;
+  readonly scaleX?: number;
+  readonly scaleY?: number;
   readonly flipX?: boolean;
   readonly alpha?: number;
   readonly tint?: number;
@@ -50,7 +52,7 @@ export class SpritePool {
       .setVisible(true)
       .setOrigin(ref.originX, ref.originY)
       .setDepth(depth)
-      .setScale(opts?.scale ?? 1)
+      .setScale(opts?.scaleX ?? opts?.scale ?? 1, opts?.scaleY ?? opts?.scale ?? 1)
       .setFlipX(Boolean(opts?.flipX))
       .setAlpha(opts?.alpha ?? 1);
     if (opts?.tint !== undefined) {

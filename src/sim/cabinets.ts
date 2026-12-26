@@ -14,6 +14,7 @@ import {
   mapLegacyModelToDenom,
 } from './cabinetConfig';
 import { appendFloorLog, appendPatronLog, appendTechLog } from './activityLog';
+import { emitPaLine } from './flavor';
 import { appendStaffLog } from './staffLog';
 import {
   GUEST_TUNING,
@@ -477,6 +478,7 @@ export function triggerJackpotLockup(
     `+$${payout.toLocaleString()}!`,
     lowCash ? 'warn' : 'cash',
   );
+  emitPaLine(state, 'win', { priority: 'high' });
   return true;
 }
 

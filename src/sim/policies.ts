@@ -11,6 +11,7 @@ import { findCabinetInteractionTile } from './cabinets';
 import { hasRemainingServiceBlocker, isFineOosReason } from './coinTest';
 import { appendDisciplineEntry } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import { getEffectiveGraceTimerMultiplier } from './floorEventConfig';
 import {
@@ -105,6 +106,7 @@ export function applyGamingFine(
   state.cash -= cashFine;
   state.reputation = clampReputation(state.reputation - repHit);
   recordShiftMetric(state, 'gamingFines', cashFine);
+  emitPaLine(state, 'shady', { priority: 'high' });
   if (onSite) {
     state.inspector.violationsThisVisit = (state.inspector.violationsThisVisit ?? 0) + 1;
   }

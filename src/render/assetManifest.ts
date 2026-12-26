@@ -1,8 +1,8 @@
 import type { CabinetFacing, CabinetType, CasinoRoomId, GridPos, PatronTier, StaffRole, TechTier } from '../sim/types';
 
 export const ATLAS_KEY = 'floor_atlas';
-export const ATLAS_IMAGE_PATH = 'assets/floor-atlas.png';
-export const ATLAS_DATA_PATH = 'assets/floor-atlas.json';
+export const ATLAS_IMAGE_PATH = './assets/floor-atlas.png';
+export const ATLAS_DATA_PATH = './assets/floor-atlas.json';
 
 export type SpriteCategory = 'cabinet' | 'overlay' | 'tile' | 'prop' | 'character' | 'shadow';
 

@@ -1,6 +1,7 @@
 import type { CoinTestOrigin, CoinTestReason, LastCoinTestRecord, Machine, OosReason, SimState, SlotTech } from './types';
 import { appendFloorLog, appendTechLog } from './activityLog';
 import { appendDisciplineEntry } from './disciplineLog';
+import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
 import {
   getMealInitialsForTech,
@@ -343,6 +344,7 @@ export function resolveCoinTest(
     requiresSenior ? 'COIN TEST FAIL — SENIOR REQ!' : 'COIN TEST FAIL!',
     'error',
   );
+  emitPaLine(state, 'shady', { priority: 'high' });
 
   // Tiered consequences: rookie tuition tax vs. Tech I+ progressive discipline
   if (tech.role === 'green_tech' && getTechTier(tech) === '0') {

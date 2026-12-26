@@ -1,7 +1,11 @@
 import './debugPanel.css';
+import { ALL_SFX_CUES } from '../audio/sfx';
+import type { SfxCue } from '../audio/sfx';
 import { GRAPHICS_PRESET_META, NAMED_GRAPHICS_PRESETS } from '../render/graphicsSettings';
 import type { GraphicsPreset, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
 import { PAR_HOLD_TUNING } from '../sim/cabinets';
+import { PA_CATEGORIES } from '../sim/flavor';
+import type { PaCategory } from '../sim/flavor';
 import { DEBUG_CONFIG } from '../sim/debug';
 import type { DebugGamingMode, DebugPartsMode, DebugSnapshot, DebugStaffAction, DebugVarianceMode } from '../sim/debug';
 import { DEEP_FAULT_CATALOG, DEEP_FAULT_IDS } from '../sim/faultCatalog';
@@ -82,6 +86,8 @@ export interface DebugPanelCallbacks {
   onClearStaffLog?: () => void;
   onSetGraphicsPreset?: (preset: NamedGraphicsPreset) => void;
   onBurstVisualLoad?: () => void;
+  onFirePa?: (category: PaCategory) => void;
+  onPreviewSfx?: (cue: SfxCue) => void;
 }
 
 export interface DebugPanelController {
@@ -576,6 +582,30 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Burst Visual Load', () => callbacks.onBurstVisualLoad?.(), 'warn'),
   );
 
+  // 22. Task 45: PA & SFX
+  const task45Section = makeSection('Task 45: PA & SFX');
+  const paSelect = document.createElement('select');
+  paSelect.className = 'hud-debug-select';
+  paSelect.setAttribute('aria-label', 'Select PA category');
+  for (const cat of PA_CATEGORIES) {
+    const opt = document.createElement('option');
+    opt.value = cat;
+    opt.textContent = `PA: ${cat.toUpperCase()}`;
+    paSelect.append(opt);
+  }
+  const paRow = createEl('div', 'hud-debug-selects');
+  paRow.append(
+    paSelect,
+    makeDebugBtn('Fire PA', () => callbacks.onFirePa?.(paSelect.value as PaCategory), 'accent'),
+  );
+  task45Section.root.insertBefore(paRow, task45Section.body);
+  task45Section.body.classList.add('hud-debug-grid-3');
+  for (const cue of ALL_SFX_CUES) {
+    task45Section.body.append(
+      makeDebugBtn(cue.replace('_', ' '), () => callbacks.onPreviewSfx?.(cue)),
+    );
+  }
+
   panel.append(
     telSection,
     faultSection,
@@ -594,6 +624,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task42Section.root,
     task43Section.root,
     task44Section.root,
+    task45Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

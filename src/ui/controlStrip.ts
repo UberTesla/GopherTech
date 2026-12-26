@@ -18,6 +18,7 @@ export interface ControlStripCallbacks {
   initialSpeed: SimSpeed;
   initialViewMode: ViewMode;
   initialProjection: ProjectionMode;
+  initialAudioMuted?: boolean;
 }
 
 export interface ControlStripController {
@@ -25,6 +26,7 @@ export interface ControlStripController {
   setSpeedDisplay: (speed: SimSpeed) => void;
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
+  setAudioMutedDisplay: (muted: boolean) => void;
   destroy: () => void;
 }
 
@@ -124,7 +126,7 @@ function makeSep(): HTMLSpanElement {
 export function createControlStrip(callbacks: ControlStripCallbacks): ControlStripController {
   let currentViewMode: ViewMode = callbacks.initialViewMode;
   let currentProjection: ProjectionMode = callbacks.initialProjection;
-  let sfxMuted = loadSfxMuted();
+  let sfxMuted = callbacks.initialAudioMuted ?? loadSfxMuted();
   let saveFlashTimer: number | undefined;
   let resetConfirmTimer: number | undefined;
   let resetArmed = false;
@@ -176,16 +178,11 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   viewBtn.dataset.mode = currentViewMode;
   strip.append(viewBtn);
 
-  // 4. System controls (Audio SFX, Save, 2-tap Reset)
+  // 4. System controls (Save, 2-tap Reset)
   strip.append(makeSep());
   const audioBtn = makeBtn(sfxMuted ? '🔇' : '🔊', sfxMuted ? 'Unmute audio SFX' : 'Mute audio SFX', () => {
-    sfxMuted = !sfxMuted;
+    setAudioMutedDisplay(!sfxMuted);
     try { globalThis.localStorage?.setItem(SFX_MUTED_KEY, String(sfxMuted)); } catch { /* noop */ }
-    audioBtn.textContent = sfxMuted ? '🔇' : '🔊';
-    const label = sfxMuted ? 'Unmute audio SFX' : 'Mute audio SFX';
-    audioBtn.setAttribute('aria-label', label);
-    audioBtn.dataset.tooltip = label;
-    audioBtn.setAttribute('aria-pressed', String(!sfxMuted));
     callbacks.onToggleAudio?.(sfxMuted);
   });
   audioBtn.setAttribute('aria-pressed', String(!sfxMuted));
@@ -235,7 +232,7 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   });
   resetBtn.classList.add('hud-reset-btn');
 
-  strip.append(audioBtn, saveBtn, resetBtn);
+  strip.append(saveBtn, resetBtn);
 
   let cleanupFullscreen: (() => void) | undefined;
   if (typeof document !== 'undefined' && document.fullscreenEnabled) {
@@ -259,8 +256,11 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     strip.append(fsBtn);
   }
 
+  // Place compact Speaker/Mute toggle right beside Settings gear
+  strip.append(makeSep());
+  strip.append(audioBtn);
+
   if (callbacks.onToggleSettings) {
-    strip.append(makeSep());
     const settingsBtn = makeBtn('⚙', 'Display & Graphics Settings', () => {
       callbacks.onToggleSettings?.();
     });
@@ -268,7 +268,6 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
   }
 
   if (callbacks.onToggleDebug) {
-    if (!callbacks.onToggleSettings) strip.append(makeSep());
     const debugBtn = makeBtn('🐛', 'Toggle Debug Panel', () => {
       callbacks.onToggleDebug?.();
     });
@@ -300,11 +299,20 @@ export function createControlStrip(callbacks: ControlStripCallbacks): ControlStr
     projBtn.dataset.tooltip = label;
   }
 
+  function setAudioMutedDisplay(muted: boolean): void {
+    sfxMuted = muted;
+    audioBtn.textContent = muted ? '🔇' : '🔊';
+    const label = muted ? 'Unmute audio SFX' : 'Mute audio SFX';
+    audioBtn.setAttribute('aria-label', label);
+    audioBtn.dataset.tooltip = label;
+    audioBtn.setAttribute('aria-pressed', String(!muted));
+  }
+
   function destroy(): void {
     cleanupFullscreen?.();
     if (saveFlashTimer !== undefined) window.clearTimeout(saveFlashTimer);
     if (resetConfirmTimer !== undefined) window.clearTimeout(resetConfirmTimer);
   }
 
-  return { element: strip, setSpeedDisplay, setViewModeDisplay, setProjectionDisplay, destroy };
+  return { element: strip, setSpeedDisplay, setViewModeDisplay, setProjectionDisplay, setAudioMutedDisplay, destroy };
 }

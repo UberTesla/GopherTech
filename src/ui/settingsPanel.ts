@@ -1,4 +1,5 @@
 import './settingsPanel.css';
+import type { AudioPrefs } from '../audio/sfx';
 import {
   FPS_CAP_OPTIONS,
   GLOWS_MODE_OPTIONS,
@@ -25,11 +26,15 @@ export interface SettingsPanelCallbacks {
     value: GraphicsConfig[K],
   ) => void;
   onResetAuto: () => void;
+  onSetAudioMuted?: (muted: boolean) => void;
+  onSetAudioVolume?: (volume: number) => void;
+  onSetPaEnabled?: (enabled: boolean) => void;
 }
 
 export interface SettingsPanelController {
   readonly element: HTMLElement;
   update: (config: GraphicsConfig) => void;
+  updateAudio: (prefs: AudioPrefs) => void;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -87,6 +92,7 @@ function makeCheckRow(
 export function createSettingsPanel(
   initialConfig: GraphicsConfig,
   callbacks: SettingsPanelCallbacks,
+  initialAudio: AudioPrefs = { muted: false, volume: 0.8, paEnabled: true },
 ): SettingsPanelController {
   const root = createEl('div', 'hud-settings-panel');
   root.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -196,8 +202,41 @@ export function createSettingsPanel(
   });
   footer.append(resetBtn);
 
+  // Audio & PA sibling section
+  const audioSection = createEl('section', 'hud-settings-section');
+  audioSection.dataset.section = 'audio';
+  audioSection.setAttribute('aria-label', 'Audio and PA announcer settings');
+  const audioHead = createEl('div', 'hud-settings-head');
+  audioHead.append(createEl('h3', 'hud-settings-heading', 'Audio & PA'));
+  const audioRows = createEl('div', 'hud-settings-rows');
+
+  const muteRow = makeCheckRow('Mute SFX', (muted) => callbacks.onSetAudioMuted?.(muted));
+  const volRow = createEl('label', 'hud-settings-row');
+  volRow.append(createEl('span', 'hud-settings-row-label', 'Volume'));
+  const volWrap = createEl('div', 'hud-settings-slider-wrap');
+  const volSlider = document.createElement('input');
+  volSlider.type = 'range';
+  volSlider.min = '0';
+  volSlider.max = '100';
+  volSlider.step = '5';
+  volSlider.className = 'hud-settings-slider';
+  volSlider.setAttribute('aria-label', 'SFX volume');
+  const volVal = createEl('span', 'hud-settings-slider-val', '80%');
+  volSlider.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const pct = Number(volSlider.value);
+    volVal.textContent = `${pct}%`;
+    callbacks.onSetAudioVolume?.(pct / 100);
+  });
+  volWrap.append(volSlider, volVal);
+  volRow.append(volWrap);
+
+  const paRow = makeCheckRow('PA Announcer Ticker', (enabled) => callbacks.onSetPaEnabled?.(enabled));
+  audioRows.append(muteRow.row, volRow, paRow.row);
+  audioSection.append(audioHead, audioRows);
+
   displaySection.append(head, presetRow, summaryEl, advDetails, footer);
-  root.append(displaySection);
+  root.append(displaySection, audioSection);
 
   function update(config: GraphicsConfig): void {
     for (const [preset, btn] of presetBtns.entries()) {
@@ -219,6 +258,17 @@ export function createSettingsPanel(
     showFpsRow.input.checked = config.showFps;
   }
 
+  function updateAudio(prefs: AudioPrefs): void {
+    muteRow.input.checked = prefs.muted;
+    const pct = Math.round(prefs.volume * 100);
+    if (document.activeElement !== volSlider) {
+      volSlider.value = String(pct);
+    }
+    volVal.textContent = `${pct}%`;
+    paRow.input.checked = prefs.paEnabled;
+  }
+
   update(initialConfig);
-  return { element: root, update };
+  updateAudio(initialAudio);
+  return { element: root, update, updateAudio };
 }

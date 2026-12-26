@@ -25,6 +25,28 @@ import { tickRepeatCalls } from './deepDiagnostics';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
+import { emitPaLine, tickPaQueue } from './flavor';
+import { DEFAULT_VARIANT } from './variant';
+export {
+  MICRO_BARKS,
+  PA_CATEGORIES,
+  PA_LINES,
+  PA_TUNING,
+  emitPaLine,
+  ensurePaState,
+  pickMicroBark,
+  pickPaLine,
+  tickPaQueue,
+} from './flavor';
+export {
+  AVAILABLE_VARIANTS,
+  DEFAULT_VARIANT,
+  VARIANT_BADGE_LABELS,
+  getVariantSaveKey,
+  isArcadeEnabled,
+  isTerrariumEnabled,
+  resolveVariantFromUrl,
+} from './variant';
 import {
   getActiveFloorEventModifiers,
   getActiveFloorEvents,
@@ -770,6 +792,7 @@ export function tickWorld(
         });
       }
       applyJackpotHappinessAura(state, result.machine.pos, seatedPatron?.id);
+      emitPaLine(state, 'win', { priority: 'high', rng });
       pushEvent(
         state,
         result.machine.pos.x,
@@ -840,6 +863,7 @@ export function tickWorld(
           assignedRole: FAULTS_BY_ID[result.machine.activeFaultId].initialRole,
           escalated: false,
         });
+        emitPaLine(state, 'chaos', { priority: 'low', rng });
       }
     }
 
@@ -893,6 +917,8 @@ export function tickWorld(
 
   // Periodic operations KPI / chart snapshot sampling
   maybeSampleMetrics(state);
+  // Advance PA announcer queue (expiry + occasional ambient line)
+  tickPaQueue(state, rng);
 
   // Periodic tech payroll deduction
   const wageTicks =
@@ -1263,5 +1289,7 @@ export function getStatsSnapshot(state: SimState): WorldStatsSnapshot {
       };
     })(),
     partPriceMultiplier: getEffectivePartPriceMultiplier(state),
+    variant: state.variant ?? DEFAULT_VARIANT,
+    paCurrent: state.paState?.current ?? null,
   };
 }

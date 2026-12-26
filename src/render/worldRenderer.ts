@@ -8,6 +8,7 @@ import { PARTS_TUNING } from '../sim/parts';
 import { CASINO_ROOM_DEFS, getRoom, isRoomStaffed } from '../sim/roomConfig';
 import { validateRoomFootprint } from '../sim/roomLayout';
 import type { GridPos, Machine, Patron, SimEvent, SimEventKind, SimState, SlotTech } from '../sim/types';
+import type { StaffHopOffset } from './floorReactions';
 import { classifySimEventPriority, shouldShowPopup } from './graphicsSettings';
 import type { GlowsAndBeaconsMode, GraphicsConfig } from './graphicsSettings';
 import { TILE_W, getIsoDepth, gridToIso } from './iso';
@@ -59,6 +60,8 @@ export interface WorldRenderOptions {
   readonly placementPreview?: PlacementPreview | null;
   readonly focusedTechId: string | null;
   readonly elapsedMs: number;
+  readonly wobbleOffsets?: ReadonlyMap<string, number>;
+  readonly staffHops?: ReadonlyMap<string, StaffHopOffset>;
 }
 
 export class WorldRenderer {
@@ -155,6 +158,8 @@ export class WorldRenderer {
       placementPreview,
       focusedTechId,
       elapsedMs,
+      wobbleOffsets,
+      staffHops,
     } = opts;
     const { halfW, halfH, scale } = layout;
 
@@ -197,6 +202,8 @@ export class WorldRenderer {
           cameraZoom,
           showDepthGrid,
           escalatedIds,
+          wobbleOffsets,
+          staffHops,
         },
       );
       const activeRoomIds = new Set<string>();

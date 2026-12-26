@@ -5,6 +5,8 @@ import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
 import { ensureStarterBreakRoom, syncRoomWalkability } from './roomLayout';
+import { DEFAULT_VARIANT, getVariantSaveKey } from './variant';
+import type { GameVariant } from './variant';
 
 export const SAVE_KEY = 'slot-tech-sim-save';
 export const SAVE_VERSION = 1;
@@ -102,16 +104,24 @@ function isValidSavedState(value: unknown): value is SimState {
 export function saveWorld(
   state: SimState,
   store: SaveStorage | null = getDefaultStorage(),
+  variant?: GameVariant,
 ): boolean {
   if (!store) return false;
   try {
-    const sanitized: SimState = { ...state, events: [] };
+    const resolvedVariant: GameVariant = variant ?? state.variant ?? DEFAULT_VARIANT;
+    const key = getVariantSaveKey(SAVE_KEY, resolvedVariant);
+    const sanitized: SimState = {
+      ...state,
+      variant: resolvedVariant,
+      events: [],
+      paState: undefined,
+    };
     const envelope: SavedWorldEnvelope = {
       version: SAVE_VERSION,
       savedAt: Date.now(),
       state: sanitized,
     };
-    store.setItem(SAVE_KEY, JSON.stringify(envelope));
+    store.setItem(key, JSON.stringify(envelope));
     return true;
   } catch {
     return false;
@@ -190,16 +200,21 @@ function reconcileLoadedWorld(state: SimState): SimState {
   return reconciled;
 }
 
-export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimState | null {
+export function loadWorld(
+  store: SaveStorage | null = getDefaultStorage(),
+  variant: GameVariant = DEFAULT_VARIANT,
+): SimState | null {
   if (!store) return null;
   try {
-    const raw = store.getItem(SAVE_KEY);
+    const raw = store.getItem(getVariantSaveKey(SAVE_KEY, variant));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed) || parsed.version !== SAVE_VERSION) return null;
     if (!isValidSavedState(parsed.state)) return null;
     return reconcileLoadedWorld({
       ...parsed.state,
+      variant: parsed.state.variant ?? variant,
+      paState: undefined,
       machines: parsed.state.machines.map(ensureMachineMealAndMetrics),
       storedMachines: parsed.state.storedMachines.map(ensureMachineMealAndMetrics),
       techs: parsed.state.techs.map(ensureTechHierarchyFields),
@@ -211,10 +226,13 @@ export function loadWorld(store: SaveStorage | null = getDefaultStorage()): SimS
   }
 }
 
-export function clearSave(store: SaveStorage | null = getDefaultStorage()): void {
+export function clearSave(
+  store: SaveStorage | null = getDefaultStorage(),
+  variant: GameVariant = DEFAULT_VARIANT,
+): void {
   if (!store) return;
   try {
-    store.removeItem(SAVE_KEY);
+    store.removeItem(getVariantSaveKey(SAVE_KEY, variant));
   } catch {
     // Ignore storage removal errors in restricted browsing contexts.
   }

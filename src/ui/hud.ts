@@ -1,3 +1,4 @@
+import type { AudioPrefs } from '../audio/sfx';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { applyGraphicsPreset } from '../render/graphicsSettings';
 import type { GraphicsConfig, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
@@ -9,9 +10,10 @@ import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diag
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
+import { SAVE_KEY } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
-import { BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, rotateFacing } from '../sim/world';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
+import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
@@ -140,6 +142,10 @@ export interface HudCallbacks {
   onResetGraphicsAuto?: () => void;
   getRenderDiagnostics?: () => RenderDiagnostics;
   initialGraphics?: GraphicsConfig;
+  initialAudio?: AudioPrefs;
+  onSetAudioVolume?: (volume: number) => void;
+  onSetPaEnabled?: (enabled: boolean) => void;
+  variant?: GameVariant;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
   initialViewMode?: ViewMode;
@@ -175,6 +181,7 @@ export interface HudController {
   setViewModeDisplay: (mode: ViewMode) => void;
   setProjectionDisplay: (mode: ProjectionMode) => void;
   updateGraphicsConfig: (config: GraphicsConfig) => void;
+  updateAudioPrefs: (prefs: AudioPrefs) => void;
   setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
   setCanvasHover: (info: CanvasHoverInfo | null) => void;
   announce: (message: string) => void;
@@ -186,7 +193,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.44.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.45.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -226,6 +233,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   let lastSeenAuditId: string | null = null;
   let latestSweepContext = { batchEnabled: false, pendingCoinTests: 0 };
   let currentGraphics: GraphicsConfig = callbacks.initialGraphics ?? applyGraphicsPreset('medium');
+  let currentAudio: AudioPrefs = callbacks.initialAudio ?? { muted: false, volume: 0.8, paEnabled: true };
+  let dismissedPaKey: string | null = null;
+  let activePaKey: string | null = null;
+  const activeVariant: GameVariant = callbacks.variant ?? DEFAULT_VARIANT;
 
   const overlay = createEl('div', 'hud-overlay');
   const drawers = new DrawerManager();
@@ -277,6 +288,45 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   );
 
   topBar.append(statsWrap, shiftChip, eventChipsWrap, gamingMoodChip, versionPill);
+  if (activeVariant !== 'base') {
+    const saveKeyLabel = getVariantSaveKey(SAVE_KEY, activeVariant);
+    const canCycle = AVAILABLE_VARIANTS.length > 1;
+    const modeBadge = createEl(
+      canCycle ? 'button' : 'span',
+      'hud-mode-badge',
+      VARIANT_BADGE_LABELS[activeVariant],
+    );
+    modeBadge.dataset.variant = activeVariant;
+    modeBadge.dataset.tooltip = canCycle
+      ? `Variant: ${VARIANT_BADGE_LABELS[activeVariant]} · Isolated save key: ${saveKeyLabel} (Click to switch)`
+      : `Variant: ${VARIANT_BADGE_LABELS[activeVariant]} · Isolated save key: ${saveKeyLabel}`;
+    if (canCycle) {
+      (modeBadge as HTMLButtonElement).type = 'button';
+      modeBadge.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = AVAILABLE_VARIANTS.indexOf(activeVariant);
+        const nextVariant = AVAILABLE_VARIANTS[(idx + 1) % AVAILABLE_VARIANTS.length];
+        const params = new URLSearchParams(window.location.search);
+        params.set('mode', nextVariant);
+        window.location.search = params.toString();
+      });
+    }
+    topBar.append(modeBadge);
+  }
+
+  const paTickerEl = createEl('div', 'hud-pa-ticker');
+  paTickerEl.setAttribute('role', 'status');
+  paTickerEl.setAttribute('aria-live', 'polite');
+  paTickerEl.hidden = true;
+  const paIconEl = createEl('span', 'hud-pa-icon', '📢');
+  paIconEl.setAttribute('aria-hidden', 'true');
+  const paTextEl = createEl('span', 'hud-pa-text', '');
+  paTickerEl.append(paIconEl, paTextEl);
+  paTickerEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismissedPaKey = activePaKey;
+    paTickerEl.hidden = true;
+  });
 
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
@@ -312,7 +362,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onApplyPreset: (preset) => callbacks.onApplyGraphicsPreset?.(preset),
     onUpdateSetting: (key, value) => callbacks.onUpdateGraphicsSetting?.(key, value),
     onResetAuto: () => callbacks.onResetGraphicsAuto?.(),
-  });
+    onSetAudioMuted: (muted) => callbacks.onToggleAudio?.(muted),
+    onSetAudioVolume: (volume) => callbacks.onSetAudioVolume?.(volume),
+    onSetPaEnabled: (enabled) => callbacks.onSetPaEnabled?.(enabled),
+  }, currentAudio);
   settingsDrawer.body.append(settingsPanel.element);
 
   const fpsPill = createEl('div', 'hud-fps-pill', 'FPS --');
@@ -377,6 +430,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     initialSpeed: callbacks.initialSpeed ?? 1,
     initialViewMode: callbacks.initialViewMode ?? 'solid',
     initialProjection: callbacks.initialProjection ?? 'iso',
+    initialAudioMuted: currentAudio.muted,
   });
 
   topRow.append(topBar, controlStrip.element);
@@ -942,7 +996,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   });
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
-  overlay.append(topRow, bottomWrap);
+  overlay.append(topRow, paTickerEl, bottomWrap);
   mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
@@ -1187,6 +1241,31 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     if (debug && debugPanel) {
       debugPanel.update(debug, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
     }
+
+    const pa = snapshot.paCurrent ?? null;
+    if (!pa || !currentAudio.paEnabled) {
+      activePaKey = null;
+      paTickerEl.hidden = true;
+    } else {
+      const nextKey = `${pa.id}@${pa.expiresAt}`;
+      activePaKey = nextKey;
+      if (nextKey !== dismissedPaKey) {
+        paTickerEl.dataset.priority = pa.priority;
+        paTextEl.textContent = pa.text;
+        paTickerEl.hidden = false;
+      } else {
+        paTickerEl.hidden = true;
+      }
+    }
+  }
+
+  function updateAudioPrefs(prefs: AudioPrefs): void {
+    currentAudio = prefs;
+    settingsPanel.updateAudio(prefs);
+    controlStrip.setAudioMutedDisplay(prefs.muted);
+    if (!prefs.paEnabled) {
+      paTickerEl.hidden = true;
+    }
   }
 
   function updateGraphicsConfig(config: GraphicsConfig): void {
@@ -1223,6 +1302,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     setViewModeDisplay: controlStrip.setViewModeDisplay,
     setProjectionDisplay: controlStrip.setProjectionDisplay,
     updateGraphicsConfig,
+    updateAudioPrefs,
     setPlacementMode,
     setCanvasHover: (info) => {
       if (info) tooltip.showCanvasHover(info);
