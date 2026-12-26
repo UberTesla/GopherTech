@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
-import { initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
+import { initPaVoice, isPaVoiceSupported, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import {
   getAudioPrefs,
   initAudioUnlock,
@@ -327,12 +327,31 @@ export const hud = initHud({
     const msg = emitPaLine(state, 'ambient', { priority: 'high', force: true });
     if (msg) {
       lastSpokenPaKey = `${msg.id}@${msg.expiresAt}`;
+      const prefs = getAudioPrefs();
       const spoke = speakPaLine(
         { id: msg.id, text: msg.text, priority: msg.priority },
-        { force: true },
+        {
+          force: true,
+          onError: (reason) => hud.announce(`PA Voice error: ${reason}`),
+        },
       );
       gameScene.notifyHud();
-      hud.announce(spoke ? 'Playing test PA announcement' : 'PA voice muted, disabled, or unavailable');
+      if (spoke) {
+        hud.announce('Playing test PA announcement');
+      } else {
+        const why = prefs.muted
+          ? 'Audio is muted'
+          : !prefs.paEnabled
+            ? 'PA Ticker is off'
+            : !prefs.paVoiceEnabled
+              ? 'PA Voice is off'
+              : prefs.paVolume <= 0
+                ? 'PA Volume is 0%'
+                : !isPaVoiceSupported()
+                  ? 'Browser TTS unavailable'
+                  : 'PA playback blocked';
+        hud.announce(`Test PA blocked: ${why}`);
+      }
     }
   },
   onPlacementModeChange: (mode) => {
@@ -1143,7 +1162,10 @@ export const hud = initHud({
         lastSpokenPaKey = `${msg.id}@${msg.expiresAt}`;
         const spoke = speakPaLine(
           { id: msg.id, text: msg.text, priority: msg.priority },
-          { force: true },
+          {
+            force: true,
+            onError: (reason) => hud.announce(`PA Voice error: ${reason}`),
+          },
         );
         playSfx('ka_ching', { nowMs: performance.now() });
         window.setTimeout(() => {

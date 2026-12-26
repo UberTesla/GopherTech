@@ -7,6 +7,7 @@ import {
   isPaVoiceSupported,
   normalizePaSpeechText,
   pickBestPaVoice,
+  pickFallbackLocalVoice,
   resolvePaSpeechAction,
   speakPaLine,
   stopPaSpeech,
@@ -53,6 +54,17 @@ describe('paVoice pure helpers & headless safety', () => {
         '',
       )?.voiceURI,
     ).toBe('sam');
+  });
+
+  it('picks local fallback voice skipping excluded failed URI and returns null when none are local', () => {
+    const voices: readonly PaVoiceCandidate[] = [
+      { voiceURI: 'remote-google', name: 'Google UK English Female', lang: 'en-GB', localService: false },
+      { voiceURI: 'local-dan', name: 'Daniel', lang: 'en-GB', localService: true },
+      { voiceURI: 'local-sam', name: 'Samantha', lang: 'en-US', localService: true },
+    ];
+    expect(pickFallbackLocalVoice(voices, 'remote-google')?.voiceURI).toBe('local-dan');
+    expect(pickFallbackLocalVoice(voices, 'local-dan')?.voiceURI).toBe('local-sam');
+    expect(pickFallbackLocalVoice([voices[0]], 'other')).toBeNull();
   });
 
   it('resolves speech contention rules without queuing stale backlogs', () => {

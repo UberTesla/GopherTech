@@ -247,8 +247,9 @@ export function initAudioUnlock(): void {
   const handleGesture = (): void => {
     unlockAudio();
   };
-  window.addEventListener('pointerdown', handleGesture, { passive: true });
-  window.addEventListener('keydown', handleGesture, { passive: true });
+  window.addEventListener('pointerdown', handleGesture, { capture: true, passive: true });
+  window.addEventListener('click', handleGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', handleGesture, { capture: true, passive: true });
 }
 
 export function getAudioPrefs(): AudioPrefs {
@@ -424,7 +425,15 @@ export function startPaIntercomBed(): boolean {
     return false;
   }
   const ctx = ensureAudioContext();
-  if (!ctx || ctx.state !== 'running') return false;
+  if (!ctx) return false;
+  if (ctx.state === 'suspended') {
+    if (!audioUnlocked) return false;
+    ctx.resume().catch(() => {
+      // Ignore autoplay rejection until the next gesture.
+    });
+  } else if (ctx.state !== 'running') {
+    return false;
+  }
   try {
     const sampleRate = ctx.sampleRate || 44100;
     const length = Math.max(1, Math.floor(sampleRate * 1.5));
@@ -573,86 +582,100 @@ export function playSfx(
 
   const ctx = ensureAudioContext();
   if (!ctx) return false;
+  const scheduleCue = (): boolean => {
+    const sfxDest = getSfxDestination(ctx);
+    try {
+      switch (name) {
+        case 'ka_ching':
+          scheduleNotes(ctx, [
+            { freq: 987.77 * pitch, delay: 0, dur: 0.07, gain: 0.05, type: 'triangle' },
+            { freq: 1318.51 * pitch, delay: 0.055, dur: 0.14, gain: 0.06, type: 'sine' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'fix_pop':
+          scheduleNotes(ctx, [
+            { freq: 440 * pitch, endFreq: 784 * pitch, delay: 0, dur: 0.1, gain: 0.065, type: 'sine' },
+            { freq: 1046.5 * pitch, delay: 0.06, dur: 0.09, gain: 0.04, type: 'triangle' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'clutch_save':
+          scheduleNotes(ctx, [
+            { freq: 523.25, delay: 0, dur: 0.08, gain: 0.055, type: 'triangle' },
+            { freq: 659.25, delay: 0.06, dur: 0.08, gain: 0.06, type: 'triangle' },
+            { freq: 1046.5, delay: 0.12, dur: 0.2, gain: 0.07, type: 'sine' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'jackpot_fanfare':
+          scheduleNotes(ctx, [
+            { freq: 523.25, delay: 0, dur: 0.13, gain: 0.065, type: 'triangle' },
+            { freq: 659.25, delay: 0.085, dur: 0.13, gain: 0.065, type: 'triangle' },
+            { freq: 783.99, delay: 0.17, dur: 0.13, gain: 0.07, type: 'triangle' },
+            { freq: 1046.5, delay: 0.26, dur: 0.34, gain: 0.08, type: 'sine' },
+            { freq: 1318.51, delay: 0.3, dur: 0.28, gain: 0.045, type: 'sine' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'tilt_buzz':
+          scheduleNotes(ctx, [
+            { freq: 175, endFreq: 135, delay: 0, dur: 0.1, gain: 0.06, type: 'sawtooth' },
+            { freq: 155, endFreq: 115, delay: 0.12, dur: 0.11, gain: 0.055, type: 'sawtooth' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'spark_zap':
+          scheduleNoiseBurst(ctx, 0.11, 0.055 * activeVolume, sfxDest);
+          scheduleNotes(ctx, [
+            { freq: 1400, endFreq: 190, delay: 0, dur: 0.09, gain: 0.05, type: 'sawtooth' },
+          ], activeVolume, sfxDest);
+          break;
+        case 'pa_chime': {
+          const chimeScale = activeVolume * (opts?.subtle ? 0.55 : 1);
+          scheduleNotes(ctx, [
+            { freq: 783.99, delay: 0, dur: 0.22, gain: 0.055, type: 'sine' },
+            { freq: 659.25, delay: 0.2, dur: 0.3, gain: 0.05, type: 'sine' },
+          ], chimeScale, ctx.destination);
+          break;
+        }
+        case 'pa_key_open':
+          scheduleNoiseBurst(ctx, 0.032, 0.04 * activeVolume, ctx.destination, { centerFreq: 1600, q: 1.8 });
+          scheduleNotes(ctx, [
+            { freq: 280, endFreq: 180, delay: 0, dur: 0.022, gain: 0.035, type: 'triangle' },
+          ], activeVolume, ctx.destination);
+          break;
+        case 'pa_key_close':
+          scheduleNoiseBurst(ctx, 0.028, 0.035 * activeVolume, ctx.destination, { centerFreq: 1250, q: 2.0 });
+          scheduleNotes(ctx, [
+            { freq: 210, endFreq: 110, delay: 0, dur: 0.024, gain: 0.03, type: 'triangle' },
+          ], activeVolume, ctx.destination);
+          break;
+        case 'drop_thud':
+          scheduleNotes(ctx, [
+            { freq: 165, endFreq: 55, delay: 0, dur: 0.09, gain: 0.075, type: 'sine' },
+          ], activeVolume, sfxDest);
+          break;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
   if (ctx.state === 'suspended') {
+    if (audioUnlocked) {
+      ctx.resume()
+        .then(() => {
+          if (!audioSuppressed && !audioPrefs.muted) {
+            scheduleCue();
+          }
+        })
+        .catch(() => {
+          // Ignore autoplay rejection before user gesture.
+        });
+      return true;
+    }
     ctx.resume().catch(() => {
       // Ignore autoplay rejection before user gesture.
     });
     return false;
   }
-
-  const sfxDest = getSfxDestination(ctx);
-  try {
-    switch (name) {
-      case 'ka_ching':
-        scheduleNotes(ctx, [
-          { freq: 987.77 * pitch, delay: 0, dur: 0.07, gain: 0.05, type: 'triangle' },
-          { freq: 1318.51 * pitch, delay: 0.055, dur: 0.14, gain: 0.06, type: 'sine' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'fix_pop':
-        scheduleNotes(ctx, [
-          { freq: 440 * pitch, endFreq: 784 * pitch, delay: 0, dur: 0.1, gain: 0.065, type: 'sine' },
-          { freq: 1046.5 * pitch, delay: 0.06, dur: 0.09, gain: 0.04, type: 'triangle' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'clutch_save':
-        scheduleNotes(ctx, [
-          { freq: 523.25, delay: 0, dur: 0.08, gain: 0.055, type: 'triangle' },
-          { freq: 659.25, delay: 0.06, dur: 0.08, gain: 0.06, type: 'triangle' },
-          { freq: 1046.5, delay: 0.12, dur: 0.2, gain: 0.07, type: 'sine' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'jackpot_fanfare':
-        scheduleNotes(ctx, [
-          { freq: 523.25, delay: 0, dur: 0.13, gain: 0.065, type: 'triangle' },
-          { freq: 659.25, delay: 0.085, dur: 0.13, gain: 0.065, type: 'triangle' },
-          { freq: 783.99, delay: 0.17, dur: 0.13, gain: 0.07, type: 'triangle' },
-          { freq: 1046.5, delay: 0.26, dur: 0.34, gain: 0.08, type: 'sine' },
-          { freq: 1318.51, delay: 0.3, dur: 0.28, gain: 0.045, type: 'sine' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'tilt_buzz':
-        scheduleNotes(ctx, [
-          { freq: 175, endFreq: 135, delay: 0, dur: 0.1, gain: 0.06, type: 'sawtooth' },
-          { freq: 155, endFreq: 115, delay: 0.12, dur: 0.11, gain: 0.055, type: 'sawtooth' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'spark_zap':
-        scheduleNoiseBurst(ctx, 0.11, 0.055 * activeVolume, sfxDest);
-        scheduleNotes(ctx, [
-          { freq: 1400, endFreq: 190, delay: 0, dur: 0.09, gain: 0.05, type: 'sawtooth' },
-        ], activeVolume, sfxDest);
-        break;
-      case 'pa_chime': {
-        const chimeScale = activeVolume * (opts?.subtle ? 0.55 : 1);
-        scheduleNotes(ctx, [
-          { freq: 783.99, delay: 0, dur: 0.22, gain: 0.055, type: 'sine' },
-          { freq: 659.25, delay: 0.2, dur: 0.3, gain: 0.05, type: 'sine' },
-        ], chimeScale, ctx.destination);
-        break;
-      }
-      case 'pa_key_open':
-        scheduleNoiseBurst(ctx, 0.032, 0.04 * activeVolume, ctx.destination, { centerFreq: 1600, q: 1.8 });
-        scheduleNotes(ctx, [
-          { freq: 280, endFreq: 180, delay: 0, dur: 0.022, gain: 0.035, type: 'triangle' },
-        ], activeVolume, ctx.destination);
-        break;
-      case 'pa_key_close':
-        scheduleNoiseBurst(ctx, 0.028, 0.035 * activeVolume, ctx.destination, { centerFreq: 1250, q: 2.0 });
-        scheduleNotes(ctx, [
-          { freq: 210, endFreq: 110, delay: 0, dur: 0.024, gain: 0.03, type: 'triangle' },
-        ], activeVolume, ctx.destination);
-        break;
-      case 'drop_thud':
-        scheduleNotes(ctx, [
-          { freq: 165, endFreq: 55, delay: 0, dur: 0.09, gain: 0.075, type: 'sine' },
-        ], activeVolume, sfxDest);
-        break;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return scheduleCue();
 }
 
 export function playEventSfx(kind: SimEventKind, text?: string): void {
