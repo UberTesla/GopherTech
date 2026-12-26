@@ -106,7 +106,7 @@ export function pushEvent(state: SimState, x: number, y: number, text: string, k
 export const clampReputation = (value: number): number =>
   Math.max(WORLD_TUNING.minReputation, Math.min(WORLD_TUNING.maxReputation, value));
 
-function createFloorGrid(width: number, height: number): Grid {
+export function createFloorGrid(width: number, height: number): Grid {
   const tiles: GridTile[][] = [];
   for (let y = 0; y < height; y += 1) {
     const row: GridTile[] = [];

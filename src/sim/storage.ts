@@ -5,7 +5,7 @@ import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
 import { ensureStarterBreakRoom, syncRoomWalkability } from './roomLayout';
-import { DEFAULT_VARIANT, getVariantSaveKey } from './variant';
+import { getVariantSaveKey } from './variant';
 import type { GameVariant } from './variant';
 
 export const SAVE_KEY = 'slot-tech-sim-save';
@@ -108,7 +108,7 @@ export function saveWorld(
 ): boolean {
   if (!store) return false;
   try {
-    const resolvedVariant: GameVariant = variant ?? state.variant ?? DEFAULT_VARIANT;
+    const resolvedVariant: GameVariant = variant ?? state.variant ?? 'base';
     const key = getVariantSaveKey(SAVE_KEY, resolvedVariant);
     const sanitized: SimState = {
       ...state,
@@ -202,7 +202,7 @@ function reconcileLoadedWorld(state: SimState): SimState {
 
 export function loadWorld(
   store: SaveStorage | null = getDefaultStorage(),
-  variant: GameVariant = DEFAULT_VARIANT,
+  variant: GameVariant = 'base',
 ): SimState | null {
   if (!store) return null;
   try {
@@ -228,7 +228,7 @@ export function loadWorld(
 
 export function clearSave(
   store: SaveStorage | null = getDefaultStorage(),
-  variant: GameVariant = DEFAULT_VARIANT,
+  variant: GameVariant = 'base',
 ): void {
   if (!store) return;
   try {

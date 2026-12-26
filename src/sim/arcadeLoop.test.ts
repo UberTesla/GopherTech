@@ -78,6 +78,7 @@ describe('arcadeLoop', () => {
 
     // Timeout past 15s resets streak
     state.elapsedSec = 200;
+    state.machines[0] = { ...state.machines[0], state: 'IDLE', activeFaultId: null };
     state.machines[0] = triggerFault(state.machines[0], 'BILL_VAL_JAM');
     recordArcadeMachineTick(state, state.machines[0], { faultTriggered: true });
     state.elapsedSec = 216;

@@ -7,7 +7,7 @@ import { emitFloorEvent } from './floorActions';
 import { getMealInitialsForTech } from './hrCompliance';
 import { appendMealEntry } from './meal';
 import { assignTechToMachine } from './overrides';
-import { createFloorGrid, manhattanDistance } from './pathfinding';
+import { manhattanDistance } from './pathfinding';
 import { createDefaultPartsInventory, PART_TYPES } from './parts';
 import { getGamingMood } from './policyConfig';
 import { getTechTier } from './progression';
@@ -31,7 +31,7 @@ import type {
   SlotTech,
 } from './types';
 import { isArcadeEnabled } from './variant';
-import { clampReputation, createDefaultWorld } from './worldSetup';
+import { clampReputation, createDefaultWorld, createFloorGrid } from './worldSetup';
 
 export const ARCADE_TUNING = {
   hotStreakThreshold: 5,
