@@ -26,6 +26,7 @@ import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFA
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
+import { createAudioDebugPanel } from './audioDebugPanel';
 import { createAuditLogView } from './auditLogView';
 import { createAuditReportModal } from './auditReportModal';
 import { createControlStrip } from './controlStrip';
@@ -211,7 +212,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.6';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.7';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -517,11 +518,31 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   };
   const fpsTimer = window.setInterval(refreshFpsPill, 500);
 
+  const audioDebugDrawer = callbacks.debugCallbacks
+    ? drawers.createDrawer('hud-drawer-audio-lab', 'Deep Audio Lab (Temp)')
+    : null;
+  const audioDebugPanel = audioDebugDrawer
+    ? createAudioDebugPanel({
+        onAnnounce: (msg) => announce(msg),
+        onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
+        onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
+      })
+    : null;
+  if (audioDebugDrawer && audioDebugPanel) {
+    audioDebugDrawer.body.append(audioDebugPanel.element);
+  }
+
   const debugDrawer = callbacks.debugCallbacks
     ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
     : null;
   const debugPanel = callbacks.debugCallbacks && debugDrawer
-    ? createDebugPanel(callbacks.debugCallbacks)
+    ? createDebugPanel({
+        ...callbacks.debugCallbacks,
+        onOpenAudioDebug: () => {
+          audioDebugDrawer?.open();
+          callbacks.debugCallbacks?.onOpenAudioDebug?.();
+        },
+      })
     : null;
   if (debugDrawer && debugPanel) {
     debugDrawer.body.append(debugPanel.element);
@@ -1141,6 +1162,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   overlay.append(topRow, tickerStack, bottomWrap);
   mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
+  if (audioDebugDrawer) mountTarget.append(audioDebugDrawer.element);
 
   function setPlacementMode(mode: PlacementMode, message?: string, facing?: CabinetFacing): void {
     currentPlacementMode = mode;
@@ -1444,6 +1466,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     unsubscribePaSpeaking();
     unsubscribeRadioCaption();
     unsubscribeRadioReadiness();
+    audioDebugPanel?.destroy();
     settingsPanel.destroy();
     window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);

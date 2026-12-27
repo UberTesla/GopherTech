@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { setRadioEnhancedVoices } from './sfx';
 import {
+  DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
+  RADIO_STANDBY_WARM_VOICES,
   buildRadioServiceCallText,
   computeRadioVoiceReadiness,
   disableNeuralVoices,
@@ -11,15 +13,20 @@ import {
   getEffectiveNeuralVoicePool,
   getNeuralVoiceStatus,
   getRadioReadinessSnapshot,
+  getRadioTuning,
   getRadioUseAllVoices,
+  getWarmupNeuralVoicePool,
   initRadioAudio,
   normalizeRadioThemeName,
   pickNonRepeatingVoice,
   pickWeightedVoice,
   previewRogerBeep,
   prewarmRadioFloor,
+  resetRadioTuning,
+  sanitizeRadioTuning,
   selectBestNeuralVoice,
   setRadioStaffCount,
+  setRadioTuning,
   setRadioUseAllVoices,
   speakRadioCall,
   splitRadioCallClauses,
@@ -217,18 +224,77 @@ describe('radioAudio pure helpers & headless safety', () => {
     let snap = getRadioReadinessSnapshot();
     expect(getRadioUseAllVoices()).toBe(false);
     expect(snap.activePoolSize).toBe(4);
+    expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
+    expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
     expect(snap.clausesPerVoice).toBe(13); // Dragon Link + the floor (Neon Nights maps to loc_the_floor) + 11 faults
+    expect(snap.targetClauses).toBe(6 * 13);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
     expect(getRadioUseAllVoices()).toBe(true);
     expect(snap.activePoolSize).toBe(27);
+    expect(snap.warmPoolSize).toBe(27);
+    expect(snap.standbyTargetVoices).toBe(0);
     expect(snap.targetClauses).toBe(27 * 13);
 
     // Reset module flags cleanly for any subsequent test
     setRadioUseAllVoices(false);
     setRadioStaffCount(1);
+  });
+
+  it('always includes standby reserve voices in warmup pool and tracks standby readiness', () => {
+    const voices = NEURAL_RADIO_VOICES;
+    expect(getWarmupNeuralVoicePool([], 4, false)).toEqual([]);
+    expect(getWarmupNeuralVoicePool(voices, 1, false).length).toBe(3); // 1 + 2 standby
+    expect(getWarmupNeuralVoicePool(voices, 4, false).length).toBe(6); // 4 + 2 standby
+    expect(getWarmupNeuralVoicePool(voices, 26, false).length).toBe(27); // clamped to 27
+    expect(getWarmupNeuralVoicePool(voices, 2, true).length).toBe(27);
+
+    const active = getEffectiveNeuralVoicePool(voices, 2, false);
+    const warm = getWarmupNeuralVoicePool(voices, 2, false);
+    const clauses = [{ id: 'flt_a', text: 'ticket paper out.' }];
+    const cached = new Map<string, Set<string>>([
+      ['af_heart', new Set(['ticket paper out.'])],
+      ['am_michael', new Set(['ticket paper out.'])],
+      ['af_bella', new Set(['ticket paper out.'])], // first standby voice ready
+    ]);
+    const snap = computeRadioVoiceReadiness({
+      voices,
+      activePool: active,
+      warmPool: warm,
+      targetClauses: clauses,
+      cachedClausesByVoice: cached,
+      status: 'ready',
+      device: 'webgpu',
+      useAllVoices: false,
+      staffCount: 2,
+    });
+    expect(snap.readyVoices).toBe(2);
+    expect(snap.standbyReadyVoices).toBe(1);
+    expect(snap.standbyTargetVoices).toBe(2);
+    expect(snap.cachedClauses).toBe(3);
+    expect(snap.targetClauses).toBe(4);
+  });
+
+  it('sanitizes, updates, and resets live radio tuning parameters safely', () => {
+    expect(sanitizeRadioTuning({ clausePauseSec: 5, speedScale: 0.1, pitchCents: 9999, hissLevel: -1 })).toEqual({
+      clausePauseSec: 1.0,
+      speedScale: 0.7,
+      pitchCents: 600,
+      highpassHzOffset: 0,
+      lowpassHzOffset: 0,
+      hissLevel: 0,
+    });
+
+    const updated = setRadioTuning({ clausePauseSec: 0.42, speedScale: 1.12, pitchCents: -150 });
+    expect(updated.clausePauseSec).toBe(0.42);
+    expect(updated.speedScale).toBe(1.12);
+    expect(updated.pitchCents).toBe(-150);
+    expect(getRadioTuning().clausePauseSec).toBe(0.42);
+
+    const reset = resetRadioTuning();
+    expect(reset).toEqual(DEFAULT_RADIO_TUNING);
   });
 
   it('no-ops cleanly in headless Node/Vitest without Worker or speechSynthesis', async () => {

@@ -1293,7 +1293,7 @@ export const hud = initHud({
       hud.announce(
         next
           ? '[DEBUG] Radio pool: ALL 27 voices (warming gracefully)'
-          : `[DEBUG] Radio pool: staff-matched (${Math.max(1, Math.min(27, count))} voice(s))`,
+          : `[DEBUG] Radio pool: staff-matched (${Math.max(1, Math.min(27, count))} active + 2 standby)`,
       );
     },
   },

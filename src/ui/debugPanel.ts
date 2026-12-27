@@ -95,6 +95,7 @@ export interface DebugPanelCallbacks {
   onTestRadioBurst?: () => void;
   onStopRadio?: () => void;
   onToggleRadioAllVoices?: () => void;
+  onOpenAudioDebug?: () => void;
 }
 
 export interface DebugPanelController {
@@ -627,6 +628,14 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     'Debug override: use and warm all 27 Kokoro voices instead of matching current staff count';
   radioAllBtn.setAttribute('aria-pressed', 'false');
 
+  const audioLabBtn = makeDebugBtn(
+    '🎙 Deep Audio Lab',
+    () => callbacks.onOpenAudioDebug?.(),
+    'ok',
+  );
+  audioLabBtn.dataset.tooltip =
+    'Open temporary voice audition & live tuning workbench (pause, speed, pitch, EQ, hiss, custom phrases)';
+
   const paVoiceRow = createEl('div', 'hud-debug-grid');
   paVoiceRow.append(
     makeDebugBtn('Test PA + Ducked SFX', () => callbacks.onTestPaDuckedSfx?.(), 'accent'),
@@ -634,6 +643,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Test Radio x3', () => callbacks.onTestRadioBurst?.(), 'accent'),
     makeDebugBtn('Stop Radio', () => callbacks.onStopRadio?.(), 'warn'),
     radioAllBtn,
+    audioLabBtn,
   );
   task45Section.root.insertBefore(radioDiagGrid, task45Section.body);
   task45Section.root.insertBefore(paRow, task45Section.body);
@@ -721,14 +731,16 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
       radioReadyVal.textContent = 'Error';
       radioClausesVal.textContent = 'Unavailable';
     } else {
-      radioReadyVal.textContent = `${snap.readyVoices}/${snap.activePoolSize}`;
+      radioReadyVal.textContent = snap.useAllVoices
+        ? `${snap.readyVoices}/${snap.totalVoices}`
+        : `${snap.readyVoices}/${snap.activePoolSize} (+${snap.standbyReadyVoices}/${snap.standbyTargetVoices})`;
       radioClausesVal.textContent = devTag
         ? `${snap.cachedClauses}/${snap.targetClauses} · ${devTag}`
         : `${snap.cachedClauses}/${snap.targetClauses}`;
     }
     radioPoolVal.textContent = snap.useAllVoices
       ? `All (${snap.totalVoices})`
-      : `Staff (${snap.activePoolSize})`;
+      : `Staff (${snap.activePoolSize}+${snap.standbyTargetVoices})`;
     radioAllBtn.textContent = snap.useAllVoices
       ? `All ${snap.totalVoices} Voices: ON`
       : `All ${snap.totalVoices} Voices: OFF`;
