@@ -140,6 +140,7 @@ export function setMachineOos(
     state: 'OUT_OF_SERVICE',
     oosReason: reason,
     oosDetail: detail,
+    pendingOos: undefined,
     ...(reason === 'fine' || reason === 'GAMING_SHUTDOWN' || reason === 'gaming' || reason === 'AWAITING_BOARD'
       ? { lastAudited: undefined }
       : {}),
@@ -207,6 +208,7 @@ export function clearMachineOos(state: SimState, machineId: string, auto = false
     state: nextState,
     oosReason: undefined,
     oosDetail: undefined,
+    pendingOos: undefined,
     patronId: null,
     assignedTechId: null,
     frustrationSec: 0,

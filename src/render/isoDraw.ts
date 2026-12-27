@@ -252,7 +252,7 @@ export function drawCabinet(
 ): {
   sx: number;
   badgeY: number | null;
-  badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null;
+  badgeText: '?' | 'DONOR' | 'OOS' | 'OOS…' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null;
 } {
   const { scale, halfW: hw, halfH: hh, verticalScale } = layout;
   const { sx, sy } = gridToIso(machine.pos.x, machine.pos.y, layout);
@@ -308,6 +308,10 @@ export function drawCabinet(
     tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isOos) {
     g.lineStyle(2, 0xdc2626, 0.85);
+    tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
+  } else if (machine.pendingOos && !isOos) {
+    const pAlpha = glowMode === 'animated' ? 0.55 + 0.35 * slowPulseAlpha : 0.85;
+    g.lineStyle(2, 0xf59e0b, pAlpha);
     tilePath(g, sx, sy, hw * 0.96, hh * 0.96, isTopDown); g.strokePath();
   } else if (isEscalated) {
     g.lineStyle(2.5, flashBright ? 0xc084fc : 0xfbbf24, 0.55 + 0.45 * slowPulseAlpha);
@@ -484,7 +488,7 @@ export function drawCabinet(
   }
 
   let badgeY: number | null = null;
-  let badgeText: '?' | 'DONOR' | 'OOS' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null = null;
+  let badgeText: '?' | 'DONOR' | 'OOS' | 'OOS…' | 'COIN TEST' | 'JACKPOT!' | 'PAYOUT!' | 'REPEAT CALL' | 'STUMPED' | 'AUDIT!' | 'AUDITING' | null = null;
   if (isJackpot) {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = machine.needsPayout ? 'PAYOUT!' : 'JACKPOT!';
@@ -519,6 +523,9 @@ export function drawCabinet(
   } else if (machine.lastAudited?.status === 'flagged') {
     badgeY = stemTopY - br - Math.max(4, 6 * scale);
     badgeText = 'AUDIT!';
+  } else if (machine.pendingOos && !isOos) {
+    badgeY = stemTopY - br - Math.max(4, 6 * scale);
+    badgeText = 'OOS…';
   }
   return { sx, badgeY, badgeText };
 }

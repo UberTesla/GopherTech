@@ -75,6 +75,7 @@ import {
 } from './floorEventConfig';
 import { tickGlobalEvent } from './floorEvents';
 import { createMachine, tickMachine, togglePower } from './machine';
+import { sweepPendingOos } from './machineOos';
 import { maybeSampleMetrics, recordMttrSample } from './metrics';
 import { releaseTechAssignments } from './overrides';
 import { isInBounds, manhattanDistance } from './pathfinding';
@@ -201,6 +202,16 @@ export {
   requestMachineAudit,
 } from './machineAudit';
 export type { MachineAuditCompletionResult, MachineAuditRequestResult } from './machineAudit';
+export {
+  cancelPendingOos,
+  forceGuestLeaveForDebug,
+  isHardOosBlocker,
+  isMachineOccupied,
+  promotePendingOosOnSeatClear,
+  requestMachineOos,
+  sweepPendingOos,
+} from './machineOos';
+export type { RequestMachineOosOptions, RequestMachineOosResult } from './machineOos';
 export {
   DISCIPLINE_LABELS,
   HR_COMPLIANCE_TUNING,
@@ -402,6 +413,7 @@ export {
   debugFlagMachineMeal,
   debugFlagMultipleCoinTests,
   debugForceBlindSwapBreakage,
+  debugForceGuestLeave,
   debugInjectUnflaggedSealIssue,
   debugIssueGamingFine,
   debugJumpToShift,
@@ -409,6 +421,7 @@ export {
   debugMarkOosFine,
   debugMasterCoreFaults,
   debugPlayersClubAction,
+  debugQueueGracefulOos,
   debugRotateCabinet,
   debugSeedMetricsHistory,
   debugSeedStaffLog,
@@ -936,6 +949,7 @@ export function tickWorld(
   }
 
   // Periodic operations KPI / chart snapshot sampling
+  sweepPendingOos(state);
   maybeSampleMetrics(state);
   // Advance PA announcer queue (expiry + occasional ambient line)
   tickPaQueue(state, rng);

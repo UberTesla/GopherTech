@@ -532,6 +532,69 @@
   color: #fecaca;
 }
 
+.hud-oos-split-wrap {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.hud-oos-split-wrap[data-split='true'] {
+  grid-template-columns: 1.35fr 1fr;
+}
+
+.hud-oos-graceful-btn {
+  border-color: #f59e0b;
+  color: #fef3c7;
+}
+
+.hud-oos-graceful-btn[data-primary='true'] {
+  background: rgba(120, 53, 15, 0.72);
+  border-color: #fbbf24;
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.hud-oos-now-btn {
+  border-color: #dc2626;
+  color: #fecaca;
+}
+
+.hud-inspector-pending-oos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  background: rgba(120, 53, 15, 0.42);
+}
+
+.hud-pending-oos-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-pending-oos-badge {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #fde68a;
+}
+
+.hud-pending-oos-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.hud-pending-oos-cancel {
+  border-color: var(--hud-border);
+  color: var(--hud-text);
+}
+
 .hud-inspector-dispatch {
   display: flex;
   flex-direction: column;

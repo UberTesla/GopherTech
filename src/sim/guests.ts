@@ -5,6 +5,7 @@ import { getEffectiveDenom } from './cabinetConfig';
 import { findCabinetInteractionTile, getCabinetDisplayName } from './cabinets';
 import { getEffectiveDrinkCompBonus } from './floorEventConfig';
 import { runCoinTest } from './hrCompliance';
+import { isHardOosBlocker, promotePendingOosOnSeatClear } from './machineOos';
 import { recordOpsMetric } from './metrics';
 import { assignTechToMachine, releaseTechAssignments } from './overrides';
 import { tryStartBenchRefurb } from './parts';
@@ -445,6 +446,7 @@ export function kickGuestFromMachine(
         m.id !== machineId &&
         m.state === 'IDLE' &&
         !m.needsCoinTest &&
+        !m.pendingOos &&
         !m.pendingInstall &&
         !m.pendingRemoval &&
         !targetedIds.has(m.id) &&
@@ -457,6 +459,7 @@ export function kickGuestFromMachine(
             m.id !== machineId &&
             m.state === 'IDLE' &&
             !m.needsCoinTest &&
+            !m.pendingOos &&
             !m.pendingInstall &&
             !m.pendingRemoval &&
             !targetedIds.has(m.id),
@@ -479,6 +482,9 @@ export function kickGuestFromMachine(
         candidate.id,
       );
       emitGuestEvent(state, patron.x, patron.y, 'RE-SEATING', 'warn');
+      if (reason === 'manual' && !isHardOosBlocker(state.machines[mIdx])) {
+        promotePendingOosOnSeatClear(state, machineId);
+      }
       return true;
     }
   }
@@ -493,6 +499,9 @@ export function kickGuestFromMachine(
   );
   sendPatronLeaving(patron, state.grid);
   emitGuestEvent(state, patron.x, patron.y, reason === 'manual' ? 'SEAT CLEARED' : 'TILT EJECT', 'warn');
+  if (reason === 'manual' && !isHardOosBlocker(state.machines[mIdx])) {
+    promotePendingOosOnSeatClear(state, machineId);
+  }
   return true;
 }
 

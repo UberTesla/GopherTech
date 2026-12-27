@@ -164,6 +164,7 @@ export interface MachineInspectionSnapshot {
   readonly dismissGamingReason?: string;
   readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
+  readonly preferGracefulOos?: boolean;
 }
 
 export interface CanvasHoverSnapshot {
@@ -1497,6 +1498,7 @@ export class GameScene extends Phaser.Scene {
       ...(dismissCheck.reason ? { dismissGamingReason: dismissCheck.reason } : {}),
       hasEligibleAuditorOnShift: hasEligibleAuditorOnShift(this.simState),
       debugRevealHiddenCause: Boolean(this.simState.debugRevealHiddenCause),
+      preferGracefulOos: isPolicyEffective(this.simState, 'preferGracefulOos'),
     });
   }
 

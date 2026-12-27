@@ -96,6 +96,8 @@ export interface DebugPanelCallbacks {
   onStopRadio?: () => void;
   onToggleRadioAllVoices?: () => void;
   onOpenAudioDebug?: () => void;
+  onQueueGracefulOos?: (machineId?: string) => void;
+  onForceGuestLeave?: (machineId?: string) => void;
 }
 
 export interface DebugPanelController {
@@ -655,6 +657,14 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     );
   }
 
+  // 23. Task 49: Graceful OOS
+  const task49Section = makeSection('Task 49: Graceful OOS');
+  task49Section.body.classList.add('hud-debug-grid');
+  task49Section.body.append(
+    makeDebugBtn('Queue Graceful OOS (Selected)', () => callbacks.onQueueGracefulOos?.(cabSelect.value || undefined), 'warn'),
+    makeDebugBtn('Force Guest Leave (Selected)', () => callbacks.onForceGuestLeave?.(cabSelect.value || undefined), 'ok'),
+  );
+
   panel.append(
     telSection,
     faultSection,
@@ -674,6 +684,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task43Section.root,
     task44Section.root,
     task45Section.root,
+    task49Section.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,

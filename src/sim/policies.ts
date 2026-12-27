@@ -642,6 +642,7 @@ export function countPendingCoinTests(state: Pick<SimState, 'machines'>): number
     if (
       m.needsCoinTest &&
       !m.coinTestQueued &&
+      !m.pendingOos &&
       !m.pendingInstall &&
       !m.pendingRemoval &&
       !hasRemainingServiceBlocker(m) &&
@@ -660,6 +661,7 @@ export function sweepCoinTests(state: SimState): number {
     if (
       m.needsCoinTest &&
       !m.coinTestQueued &&
+      !m.pendingOos &&
       !m.pendingInstall &&
       !m.pendingRemoval &&
       !hasRemainingServiceBlocker(m) &&

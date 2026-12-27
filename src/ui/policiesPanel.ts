@@ -52,7 +52,8 @@ const BOOLEAN_POLICY_META: readonly (PolicyMeta & {
     | 'autoInternalAudit'
     | 'diagnosticFirst'
     | 'highLimitPriority'
-    | 'autoPairTrainees';
+    | 'autoPairTrainees'
+    | 'preferGracefulOos';
   readonly cost: number;
 })[] = [
   {
@@ -120,6 +121,12 @@ const BOOLEAN_POLICY_META: readonly (PolicyMeta & {
     label: 'Auto-Pair Trainees',
     cost: POLICY_TUNING.costs.autoPairTrainees,
     description: 'Pair Tech 0 / shadowing techs with an idle Tech II or Lead on risky calls.',
+  },
+  {
+    key: 'preferGracefulOos',
+    label: 'Prefer Graceful OOS',
+    cost: POLICY_TUNING.costs.preferGracefulOos,
+    description: 'Wait for seated guests to finish before placing cabinets OOS for routine maintenance or audits.',
   },
 ];
 
@@ -193,7 +200,8 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
     | 'autoInternalAudit'
     | 'diagnosticFirst'
     | 'highLimitPriority'
-    | 'autoPairTrainees',
+    | 'autoPairTrainees'
+    | 'preferGracefulOos',
     { row: HTMLDivElement; toggleBtn: HTMLButtonElement; pausedBadge: HTMLSpanElement; value: boolean }
   >();
 
@@ -377,7 +385,7 @@ export function createPoliciesPanel(callbacks: PoliciesPanelCallbacks): Policies
 
     for (const meta of BOOLEAN_POLICY_META) {
       const ref = boolRows.get(meta.key)!;
-      const enabled = snapshot.configured[meta.key];
+      const enabled = Boolean(snapshot.configured[meta.key]);
       const paused = pausedSet.has(meta.key);
       ref.value = enabled;
       ref.row.dataset.paused = String(paused);

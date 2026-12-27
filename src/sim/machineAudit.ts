@@ -12,6 +12,7 @@ import { appendDisciplineEntry, formatDottedInitials } from './disciplineLog';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { kickGuestFromMachine } from './guests';
+import { isHardOosBlocker, requestMachineOos } from './machineOos';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { releaseTechAssignments } from './overrides';
 import { findPath, manhattanDistance } from './pathfinding';
@@ -36,6 +37,7 @@ export interface MachineAuditRequestResult {
   readonly queued?: boolean;
   readonly assignedTechId?: string;
   readonly requiresSeatConfirm?: boolean;
+  readonly pendingOos?: boolean;
 }
 
 export interface MachineAuditCompletionResult {
@@ -126,7 +128,7 @@ export function requestMachineAudit(
   state: SimState,
   machineId: string,
   mode: MachineAuditMode,
-  opts?: { forceClearSeat?: boolean },
+  opts?: { forceClearSeat?: boolean; deferUntilGuestLeaves?: boolean },
 ): MachineAuditRequestResult {
   const idx = state.machines.findIndex((m) => m.id === machineId);
   if (idx === -1) return { ok: false, reason: 'Cabinet not found' };
@@ -141,13 +143,26 @@ export function requestMachineAudit(
 
   if (machine.patronId !== null || machine.state === 'IN_USE') {
     if (!opts?.forceClearSeat) {
-      return {
-        ok: false,
-        requiresSeatConfirm: true,
-        reason: 'Guest is seated — confirm Clear Seat to audit',
-      };
+      if (opts?.deferUntilGuestLeaves && !isHardOosBlocker(machine)) {
+        const res = requestMachineOos(state, machineId, {
+          mode: 'graceful',
+          reason: 'audit',
+          requestedBy: 'player',
+          followUp: mode,
+        });
+        if (res.outcome === 'queued') {
+          return { ok: true, queued: true, pendingOos: true };
+        }
+      } else {
+        return {
+          ok: false,
+          requiresSeatConfirm: true,
+          reason: 'Guest is seated — confirm Clear Seat to audit',
+        };
+      }
+    } else {
+      kickGuestFromMachine(state, machineId, 'manual');
     }
-    kickGuestFromMachine(state, machineId, 'manual');
   }
 
   const m = state.machines[idx];

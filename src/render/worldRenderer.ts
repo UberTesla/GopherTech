@@ -266,7 +266,9 @@ export class WorldRenderer {
                       ? 'AUDITING'
                       : !condenseBadges && m.lastAudited?.status === 'flagged'
                         ? 'AUDIT!'
-                        : null;
+                        : !condenseBadges && m.pendingOos && m.state !== 'OUT_OF_SERVICE'
+                          ? 'OOS…'
+                          : null;
         if (!txt) continue;
         activeBadgeIds.add(m.id);
         const pt = gridToIso(m.pos.x, m.pos.y, layout);
@@ -275,7 +277,8 @@ export class WorldRenderer {
           txt === 'JACKPOT!' ? '#fef08a'
             : txt === 'PAYOUT!' || txt === 'REPEAT CALL' || txt === 'AUDIT!' ? '#fecaca'
               : txt === 'AUDITING' ? '#bae6fd'
-                : '#e0f2fe';
+                : txt === 'OOS…' ? '#fde68a'
+                  : '#e0f2fe';
         let b = this.cabinetBadges.get(m.id);
         if (!b) {
           b = this.scene.add.text(pt.sx, by, txt, {
@@ -505,7 +508,8 @@ export class WorldRenderer {
           const isJackpotBadge = marker.badgeText === 'JACKPOT!' || marker.badgeText === 'PAYOUT!';
           const isAuditBadge = marker.badgeText === 'AUDIT!' || marker.badgeText === 'AUDITING';
           const isDiagBadge = marker.badgeText === 'REPEAT CALL' || marker.badgeText === 'STUMPED';
-          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || marker.badgeText === 'COIN TEST' || isJackpotBadge || isAuditBadge || isDiagBadge;
+          const isPendingOos = marker.badgeText === 'OOS…';
+          const isPill = marker.badgeText === 'DONOR' || marker.badgeText === 'OOS' || isPendingOos || marker.badgeText === 'COIN TEST' || isJackpotBadge || isAuditBadge || isDiagBadge;
           const isOos = marker.badgeText === 'OOS';
           const isCoinTest = marker.badgeText === 'COIN TEST';
           const isPayoutLow = marker.badgeText === 'PAYOUT!';
@@ -516,24 +520,28 @@ export class WorldRenderer {
               ? '#fef08a'
               : isOos
                 ? '#fef3c7'
-                : isCoinTest || marker.badgeText === 'AUDITING'
-                  ? '#e0f2fe'
-                  : marker.badgeText === 'DONOR'
-                    ? '#fed7aa'
-                    : '#fde68a';
+                : isPendingOos
+                  ? '#fde68a'
+                  : isCoinTest || marker.badgeText === 'AUDITING'
+                    ? '#e0f2fe'
+                    : marker.badgeText === 'DONOR'
+                      ? '#fed7aa'
+                      : '#fde68a';
           const badgeBg = isPayoutLow || marker.badgeText === 'REPEAT CALL' || marker.badgeText === 'AUDIT!'
             ? 'rgba(153, 27, 27, 0.96)'
             : isJackpotBadge
               ? 'rgba(146, 64, 14, 0.96)'
               : isOos
                 ? 'rgba(127, 29, 29, 0.94)'
-                : isCoinTest || marker.badgeText === 'AUDITING'
-                  ? 'rgba(12, 74, 110, 0.94)'
-                  : marker.badgeText === 'DONOR'
-                    ? 'rgba(124, 45, 18, 0.92)'
-                    : isDiagBadge
-                      ? 'rgba(88, 28, 135, 0.94)'
-                      : undefined;
+                : isPendingOos
+                  ? 'rgba(120, 53, 15, 0.92)'
+                  : isCoinTest || marker.badgeText === 'AUDITING'
+                    ? 'rgba(12, 74, 110, 0.94)'
+                    : marker.badgeText === 'DONOR'
+                      ? 'rgba(124, 45, 18, 0.92)'
+                      : isDiagBadge
+                        ? 'rgba(88, 28, 135, 0.94)'
+                        : undefined;
           let badge = this.cabinetBadges.get(item.machine.id);
           if (!badge) {
             badge = this.scene.add.text(marker.sx, marker.badgeY, marker.badgeText, {

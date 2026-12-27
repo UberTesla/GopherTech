@@ -376,6 +376,20 @@ export function renderSpritePass(
     }
     if (m.state === 'OUT_OF_SERVICE' && m.oosReason !== 'coin_test' && oosRef) {
       pool.place(oosRef, sx, sy, ovDepth);
+    } else if (m.pendingOos && m.state !== 'OUT_OF_SERVICE') {
+      const pendingAlpha =
+        effectiveGlow === 'animated' && !graphics.reducedMotion
+          ? 0.55 + 0.35 * slowPulseAlpha
+          : 0.85;
+      gFloor.lineStyle(2, 0xf59e0b, pendingAlpha);
+      diamondPath(gFloor, sx, sy, halfW * 0.92, halfH * 0.92);
+      gFloor.strokePath();
+      const pipX = sx + halfW * 0.42;
+      const pipY = sy - (cabType === 'poker' ? 34 : 46) * scale;
+      gOverlay.fillStyle(0xf59e0b, pendingAlpha);
+      gOverlay.lineStyle(1.2, 0x0f172a, 0.95);
+      gOverlay.fillCircle(pipX, pipY, Math.max(3, 4.2 * scale));
+      gOverlay.strokeCircle(pipX, pipY, Math.max(3, 4.2 * scale));
     }
     if (effectiveGlow !== 'off') {
       const candleY = sy - (cabType === 'poker' ? 50 : cabType === 'video' ? 68 : 66);

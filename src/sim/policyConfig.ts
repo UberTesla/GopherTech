@@ -24,6 +24,7 @@ export const POLICY_KEYS: readonly PolicyKey[] = [
   'highLimitPriority',
   'prioritySlotCap',
   'autoPairTrainees',
+  'preferGracefulOos',
 ];
 
 export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
@@ -41,6 +42,7 @@ export const DEFAULT_FLOOR_POLICIES: Readonly<FloorPolicies> = {
   highLimitPriority: false,
   prioritySlotCap: 'base',
   autoPairTrainees: false,
+  preferGracefulOos: true,
 };
 
 export const POLICY_TUNING = {
@@ -69,6 +71,7 @@ export const POLICY_TUNING = {
     highLimitPriority: 1,
     prioritySlotCap: { base: 0, expanded: 1, full: 2 } as Readonly<Record<PrioritySlotCapMode, number>>,
     autoPairTrainees: 1,
+    preferGracefulOos: 0,
   },
   prioritySlots: { base: 3, expanded: 4, full: 6 } as Readonly<Record<PrioritySlotCapMode, number>>,
 } as const;
@@ -144,6 +147,9 @@ export function getConfiguredPolicies(
     highLimitPriority: Boolean(stored?.highLimitPriority ?? DEFAULT_FLOOR_POLICIES.highLimitPriority),
     prioritySlotCap: stored?.prioritySlotCap ?? DEFAULT_FLOOR_POLICIES.prioritySlotCap,
     autoPairTrainees: Boolean(stored?.autoPairTrainees ?? DEFAULT_FLOOR_POLICIES.autoPairTrainees),
+    preferGracefulOos: Boolean(
+      stored?.preferGracefulOos ?? DEFAULT_FLOOR_POLICIES.preferGracefulOos,
+    ),
   };
 }
 
@@ -177,6 +183,8 @@ export function getSinglePolicyCost(policies: FloorPolicies, key: PolicyKey): nu
       return POLICY_TUNING.costs.prioritySlotCap[policies.prioritySlotCap];
     case 'autoPairTrainees':
       return policies.autoPairTrainees ? POLICY_TUNING.costs.autoPairTrainees : 0;
+    case 'preferGracefulOos':
+      return 0;
   }
 }
 
@@ -255,9 +263,10 @@ export function isPolicyEffective(
     | 'autoInternalAudit'
     | 'diagnosticFirst'
     | 'highLimitPriority'
-    | 'autoPairTrainees',
+    | 'autoPairTrainees'
+    | 'preferGracefulOos',
 ): boolean {
-  return getPolicyBandwidthSnapshot(state).effective[key];
+  return Boolean(getPolicyBandwidthSnapshot(state).effective[key]);
 }
 
 export function getEffectiveAutoCompMode(

@@ -97,8 +97,18 @@ export interface HudCallbacks {
   onSweepCoinTests?: () => number;
   onRunCoinTest?: (machineId: string) => boolean;
   onForceReopen?: (machineId: string) => boolean;
-  onRequestMachineAudit?: (machineId: string, mode: MachineAuditMode, forceClearSeat?: boolean) => { ok: boolean; reason?: string; queued?: boolean; requiresSeatConfirm?: boolean };
+  onRequestMachineAudit?: (
+    machineId: string,
+    mode: MachineAuditMode,
+    forceClearSeat?: boolean,
+    deferUntilGuestLeaves?: boolean,
+  ) => { ok: boolean; reason?: string; queued?: boolean; requiresSeatConfirm?: boolean; pendingOos?: boolean };
   onCancelMachineAudit?: (machineId: string) => boolean;
+  onRequestMachineOos?: (
+    machineId: string,
+    mode: 'immediate' | 'graceful',
+  ) => { outcome: 'already_oos' | 'oos_now' | 'queued' | 'not_found' | 'blocked'; forcedByBlocker?: boolean; wasGraceful?: boolean; reason?: string };
+  onCancelPendingOos?: (machineId: string) => boolean;
   onSelectTech?: (techId: string) => void;
   onFocusTech?: (techId: string) => void;
   onFocusMachine?: (machineId: string) => void;
@@ -216,7 +226,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.48.3';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.49.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -1073,14 +1083,38 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onRestoreDonor: (id) => announce(callbacks.onRestoreDonor?.(id) ? `Restored ${id.toUpperCase()}` : 'Missing stock'),
     onTagOos: (id, reason) => announce(callbacks.onTagOos?.(id, reason) ? `Tagged ${id.toUpperCase()} Out of Service` : `Cannot tag ${id.toUpperCase()} OOS`),
     onClearOos: (id) => announce(callbacks.onClearOos?.(id) ? `Returned ${id.toUpperCase()} to service` : `Cannot clear OOS on ${id.toUpperCase()}`),
+    onRequestMachineOos: (id, mode) => {
+      const res = callbacks.onRequestMachineOos?.(id, mode);
+      if (!res) return;
+      if (res.outcome === 'queued') {
+        announce(`${id.toUpperCase()} queued for OOS after current guest leaves`);
+      } else if (res.outcome === 'oos_now') {
+        announce(
+          res.forcedByBlocker
+            ? `${id.toUpperCase()} placed OOS immediately (blocker/compliance hold)`
+            : `Placed ${id.toUpperCase()} Out of Service`,
+        );
+      } else if (res.outcome === 'already_oos') {
+        announce(`${id.toUpperCase()} is already Out of Service`);
+      } else {
+        announce(res.reason ?? `Cannot place ${id.toUpperCase()} OOS`);
+      }
+    },
+    onCancelPendingOos: (id) => announce(
+      callbacks.onCancelPendingOos?.(id)
+        ? `Cancelled pending OOS on ${id.toUpperCase()}`
+        : `No pending OOS on ${id.toUpperCase()}`,
+    ),
     onDispatchTech: (techId, machineId) => announce(callbacks.onDispatchTech?.(techId, machineId) ? `Dispatched staff to ${machineId.toUpperCase()}` : `Cannot dispatch to ${machineId.toUpperCase()}`),
     onRunCoinTest: (id) => announce(callbacks.onRunCoinTest?.(id) ? `Queued coin test on ${id.toUpperCase()}` : 'Coin test already queued or unavailable'),
     onForceReopen: (id) => announce(callbacks.onForceReopen?.(id) ? `Gaming violation! ${id.toUpperCase()} reopened without coin test` : 'Cannot reopen right now'),
-    onRequestMachineAudit: (id, mode, forceClearSeat) => {
-      const res = callbacks.onRequestMachineAudit?.(id, mode, forceClearSeat);
+    onRequestMachineAudit: (id, mode, forceClearSeat, deferUntilGuestLeaves) => {
+      const res = callbacks.onRequestMachineAudit?.(id, mode, forceClearSeat, deferUntilGuestLeaves);
       if (!res) return;
       if (!res.ok) announce(res.reason ?? 'Cannot audit cabinet right now');
-      else announce(`${mode === 'audit_only' ? 'Spot audit' : 'Audit & remediate'} ${res.queued ? 'queued' : 'dispatched'} for ${id.toUpperCase()}`);
+      else if (res.pendingOos) {
+        announce(`${mode === 'audit_only' ? 'Spot audit' : 'Audit & remediate'} queued after guest leaves ${id.toUpperCase()}`);
+      } else announce(`${mode === 'audit_only' ? 'Spot audit' : 'Audit & remediate'} ${res.queued ? 'queued' : 'dispatched'} for ${id.toUpperCase()}`);
     },
     onCancelMachineAudit: (id) => announce(callbacks.onCancelMachineAudit?.(id) ? `Cancelled audit on ${id.toUpperCase()}` : 'No pending audit'),
     onRotate: (id) => callbacks.onRotateCabinet?.(id),

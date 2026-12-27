@@ -32,6 +32,8 @@ import { fireStaff, reinstateStaff, suspendStaff } from './hrCompliance';
 import type { FireStaffResult } from './hrCompliance';
 import { completeMachineAudit, isEligibleMachineAuditor } from './machineAudit';
 import type { MachineAuditCompletionResult } from './machineAudit';
+import { forceGuestLeaveForDebug, isMachineOccupied, requestMachineOos } from './machineOos';
+import type { RequestMachineOosResult } from './machineOos';
 import { assignPatron, startDiagnosis, triggerFault } from './machine';
 import { appendMealEntry, getStaffInitials } from './meal';
 import { autoClearOosForPart, releaseTechAssignments, setMachineOos } from './overrides';
@@ -1082,4 +1084,28 @@ export function debugSpawnArtShowcase(state: SimState): { placed: number; messag
     placed,
     message: `Showcase applied across ${placed} cabinets (Reel/Video/Poker × N/S/E/W + overlays + $25 high-denom)`,
   };
+}
+
+export function debugQueueGracefulOos(
+  state: SimState,
+  machineId?: string,
+): { machineId: string; result: RequestMachineOosResult } | null {
+  const target =
+    (machineId !== undefined ? state.machines.find((m) => m.id === machineId) : undefined) ??
+    state.machines.find((m) => isMachineOccupied(state, m) && !m.pendingOos) ??
+    state.machines.find((m) => m.state !== 'OUT_OF_SERVICE' && !m.pendingInstall && !m.pendingRemoval);
+  if (!target) return null;
+  const result = requestMachineOos(state, target.id, {
+    mode: 'graceful',
+    reason: 'manual',
+    requestedBy: 'player',
+  });
+  return { machineId: target.id, result };
+}
+
+export function debugForceGuestLeave(
+  state: SimState,
+  machineId?: string,
+): { machineId: string; patronId: string; promotedToOos: boolean } | null {
+  return forceGuestLeaveForDebug(state, machineId);
 }

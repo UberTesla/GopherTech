@@ -10,6 +10,7 @@ import {
   isDenomPreferredForTier,
 } from './guests';
 import { assignPatron } from './machine';
+import { promotePendingOosOnSeatClear } from './machineOos';
 import { findPath } from './pathfinding';
 import { getOnDutyRoomStaff } from './roomConfig';
 import { getEffectiveShiftState, getShiftModifier } from './shiftConfig';
@@ -74,7 +75,7 @@ export function spawnPatronToIdleMachine(
   );
 
   const openMachines = state.machines.filter(
-    (m) => m.state === 'IDLE' && !m.needsCoinTest && !targetedIds.has(m.id),
+    (m) => m.state === 'IDLE' && !m.needsCoinTest && !m.pendingOos && !targetedIds.has(m.id),
   );
   if (openMachines.length === 0) return null;
 
@@ -165,7 +166,7 @@ export function tickPatrons(state: SimState, dtSec: number): void {
             ? state.machines.findIndex((m) => m.id === patron.targetMachineId)
             : -1;
           const machine = machineIdx !== -1 ? state.machines[machineIdx] : undefined;
-          if (machine && machine.state === 'IDLE' && !machine.needsCoinTest) {
+          if (machine && machine.state === 'IDLE' && !machine.needsCoinTest && !machine.pendingOos) {
             state.machines[machineIdx] = assignPatron(machine, patron.id);
             patron.state = 'PLAYING';
             appendPatronLog(
@@ -201,6 +202,7 @@ export function tickPatrons(state: SimState, dtSec: number): void {
               faultRollElapsedSec: 0,
               frustrationSec: 0,
             };
+            promotePendingOosOnSeatClear(state, machine.id);
             const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
             if (cashier) {
               appendTechLog(

@@ -53,6 +53,7 @@ import {
   assignTechToMachine,
   canDismissInspectorEarly,
   cancelMachineAudit,
+  cancelPendingOos,
   cancelTechOverride,
   clearDisciplineStep,
   clearMachineOos,
@@ -74,6 +75,7 @@ import {
   debugFlagMachineMeal,
   debugFlagMultipleCoinTests,
   debugForceBlindSwapBreakage,
+  debugForceGuestLeave,
   debugInjectUnflaggedSealIssue,
   debugIssueGamingFine,
   debugJumpToShift,
@@ -81,6 +83,7 @@ import {
   debugMarkOosFine,
   debugMasterCoreFaults,
   debugPlayersClubAction,
+  debugQueueGracefulOos,
   debugRotateCabinet,
   debugSeedMetricsHistory,
   debugSeedStaffLog,
@@ -138,6 +141,7 @@ import {
   issueComp,
   kickGuestFromMachine,
   moveMachine,
+  requestMachineOos,
   movePartsCage,
   moveRoom,
   moveTechTaskPriority,
@@ -596,13 +600,30 @@ export const hud = initHud({
     if (ok) gameScene.notifyHud();
     return ok;
   },
-  onRequestMachineAudit: (machineId, mode, forceClearSeat) => {
-    const res = requestMachineAudit(gameScene.getSimState(), machineId, mode, { forceClearSeat });
+  onRequestMachineAudit: (machineId, mode, forceClearSeat, deferUntilGuestLeaves) => {
+    const res = requestMachineAudit(gameScene.getSimState(), machineId, mode, {
+      forceClearSeat,
+      deferUntilGuestLeaves,
+    });
     if (res.ok) gameScene.notifyHud();
     return res;
   },
   onCancelMachineAudit: (machineId) => {
     const ok = cancelMachineAudit(gameScene.getSimState(), machineId);
+    if (ok) gameScene.notifyHud();
+    return ok;
+  },
+  onRequestMachineOos: (machineId, mode) => {
+    const res = requestMachineOos(gameScene.getSimState(), machineId, {
+      mode,
+      reason: 'manual',
+      requestedBy: 'player',
+    });
+    if (res.outcome === 'queued' || res.outcome === 'oos_now') gameScene.notifyHud();
+    return res;
+  },
+  onCancelPendingOos: (machineId) => {
+    const ok = cancelPendingOos(gameScene.getSimState(), machineId);
     if (ok) gameScene.notifyHud();
     return ok;
   },
@@ -1316,6 +1337,28 @@ export const hud = initHud({
         next
           ? '[DEBUG] Radio pool: ALL 27 voices (warming gracefully)'
           : `[DEBUG] Radio pool: staff-matched (${Math.max(1, Math.min(27, count))} active + 2 standby)`,
+      );
+    },
+    onQueueGracefulOos: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const res = debugQueueGracefulOos(gameScene.getSimState(), targetId);
+      gameScene.notifyHud();
+      if (!res) {
+        hud.announce('[DEBUG] No eligible cabinet for graceful OOS');
+      } else if (res.result.outcome === 'queued') {
+        hud.announce(`[DEBUG] Queued graceful OOS on ${res.machineId.toUpperCase()}`);
+      } else {
+        hud.announce(`[DEBUG] ${res.machineId.toUpperCase()} -> ${res.result.outcome}${res.result.forcedByBlocker ? ' (forced by blocker)' : ''}`);
+      }
+    },
+    onForceGuestLeave: (machineId) => {
+      const targetId = machineId ?? gameScene.getSelectedMachineId() ?? undefined;
+      const res = debugForceGuestLeave(gameScene.getSimState(), targetId);
+      gameScene.notifyHud();
+      hud.announce(
+        res
+          ? `[DEBUG] Guest ${res.patronId} left ${res.machineId.toUpperCase()}${res.promotedToOos ? ' -> OOS' : ''}`
+          : '[DEBUG] No occupied cabinet found',
       );
     },
   },

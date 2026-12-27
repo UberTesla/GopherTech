@@ -54,6 +54,15 @@ export type OosReason =
   | 'coin_test'
   | 'manual';
 
+export type PendingOosFollowUp = 'none' | 'audit_only' | 'remediate';
+
+export interface PendingOosRequest {
+  readonly requestedAtSec: number;
+  readonly reason: string;
+  readonly requestedBy: 'player' | 'policy';
+  readonly followUp?: PendingOosFollowUp;
+}
+
 export type TechOverrideKind = 'ASSIGN_MACHINE' | 'FORCE_REST' | 'RETURN_TO_FLOOR' | 'MOVE_TO_TILE';
 
 export interface TechOverride {
@@ -375,6 +384,7 @@ export interface Machine {
   missingPart?: PartType;
   oosReason?: OosReason;
   oosDetail?: string;
+  pendingOos?: PendingOosRequest | null;
   diagnosticSession?: DiagnosticSession;
   diagnosticCase?: DiagnosticCase;
   pendingRepeatCall?: PendingRepeatCall;
@@ -679,6 +689,7 @@ export interface FloorPolicies {
   highLimitPriority: boolean;
   prioritySlotCap: PrioritySlotCapMode;
   autoPairTrainees: boolean;
+  preferGracefulOos?: boolean;
 }
 
 export type PolicyKey = keyof FloorPolicies;

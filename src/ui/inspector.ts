@@ -19,6 +19,7 @@ import { getSymptomTextForMachine } from '../sim/symptomMatrix';
 import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
+import { isHardOosBlocker } from '../sim/machineOos';
 import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineAuditMode, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
@@ -44,6 +45,7 @@ export interface CabinetInspectorData {
   readonly dismissGamingReason?: string;
   readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
+  readonly preferGracefulOos?: boolean;
 }
 
 export interface InspectorCallbacks {
@@ -58,10 +60,17 @@ export interface InspectorCallbacks {
   onRestoreDonor: (machineId: string) => void;
   onTagOos: (machineId: string, reason: OosReason) => void;
   onClearOos: (machineId: string) => void;
+  onRequestMachineOos?: (machineId: string, mode: 'immediate' | 'graceful') => void;
+  onCancelPendingOos?: (machineId: string) => void;
   onDispatchTech: (techId: string, machineId: string) => void;
   onRunCoinTest?: (machineId: string) => void;
   onForceReopen?: (machineId: string) => void;
-  onRequestMachineAudit?: (machineId: string, mode: MachineAuditMode, forceClearSeat?: boolean) => void;
+  onRequestMachineAudit?: (
+    machineId: string,
+    mode: MachineAuditMode,
+    forceClearSeat?: boolean,
+    deferUntilGuestLeaves?: boolean,
+  ) => void;
   onCancelMachineAudit?: (machineId: string) => void;
   onRotate?: (machineId: string) => void;
   onSetParHold?: (machineId: string, pct: number) => void;
@@ -386,6 +395,11 @@ export function createCabinetInspector(
     const btn = mode === 'remediate' ? auditRemediateBtn : auditSpotBtn;
     if (btn.getAttribute('aria-disabled') === 'true' || !currentMachineId || !lastData) return;
     const occupied = lastData.machine.patronId !== null || lastData.machine.state === 'IN_USE';
+    if (occupied && lastData.preferGracefulOos !== false && !isHardOosBlocker(lastData.machine)) {
+      armedSeatAuditMode = null;
+      callbacks.onRequestMachineAudit?.(currentMachineId, mode, false, true);
+      return;
+    }
     if (occupied && armedSeatAuditMode !== mode) {
       armedSeatAuditMode = mode;
       btn.textContent = mode === 'remediate' ? 'Clear Seat & Audit' : 'Clear Seat & Spot';
@@ -566,14 +580,17 @@ export function createCabinetInspector(
     onTagOos: callbacks.onTagOos,
     onClearOos: callbacks.onClearOos,
     onDispatchTech: callbacks.onDispatchTech,
+    onRequestOos: callbacks.onRequestMachineOos,
+    onCancelPendingOos: callbacks.onCancelPendingOos,
   });
 
-  actions.append(priorityBtn, powerBtn, moveBtn, rotateBtn, clearSeatBtn, storeBtn, inspectorOos.tagOosBtn);
+  actions.append(priorityBtn, powerBtn, moveBtn, rotateBtn, clearSeatBtn, storeBtn, inspectorOos.oosActionsWrap);
   overviewPane.append(
     metricsStrip,
     holdBox,
     repeatBadge,
     inspectorOos.oosElement,
+    inspectorOos.pendingOosElement,
     jackpotBox,
     faultBox,
     diagnoseBtn,
@@ -614,7 +631,7 @@ export function createCabinetInspector(
     }
 
     const { machine, fault, ticket, inspector, partsInventory, eligibleDonorIds, dispatchableStaff } = data;
-    inspectorOos.update(machine, dispatchableStaff);
+    inspectorOos.update(machine, dispatchableStaff, data.preferGracefulOos ?? true);
     lastData = data;
     currentMachineId = machine.id;
     panel.hidden = false;
@@ -885,11 +902,20 @@ export function createCabinetInspector(
           : machine.pendingInstall || machine.pendingRemoval
             ? 'Cabinet is being installed or removed'
             : null;
+      const preferGracefulAudit = data.preferGracefulOos !== false && !isHardOosBlocker(machine);
       auditRemediateBtn.dataset.tooltip = isDisputed
         ? 'Blocked: disputed jackpot active — preserve evidence for Gaming'
-        : (baseReason ?? (isOccupied ? 'Guest seated — click twice to clear seat & run remediation' : 'Audit cabinet, reconcile MEAL ! flags, and escalate through Coin Test if affected'));
+        : (baseReason ?? (isOccupied
+            ? preferGracefulAudit
+              ? 'Guest seated — queues OOS after guest leaves, then runs Audit & Remediate'
+              : 'Guest seated — click twice to clear seat & run remediation'
+            : 'Audit cabinet, reconcile MEAL ! flags, and escalate through Coin Test if affected'));
       auditSpotBtn.dataset.tooltip =
-        baseReason ?? (isOccupied ? 'Guest seated — click twice to clear seat & spot-audit' : 'Fast read-only compliance check (does not modify flags)');
+        baseReason ?? (isOccupied
+          ? preferGracefulAudit
+            ? 'Guest seated — queues OOS after guest leaves, then runs Spot Audit'
+            : 'Guest seated — click twice to clear seat & spot-audit'
+          : 'Fast read-only compliance check (does not modify flags)');
 
       if (armedSeatAuditMode !== 'remediate') auditRemediateBtn.textContent = 'Audit & Remediate';
       if (armedSeatAuditMode !== 'audit_only') auditSpotBtn.textContent = 'Spot Audit';
