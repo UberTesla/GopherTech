@@ -1,6 +1,7 @@
 import type { SimEventKind } from '../sim/types';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'slot_sim_audio_v1';
+export const RADIO_ENHANCED_STORAGE_KEY = 'radioEnhancedVoices';
 const LEGACY_SFX_MUTED_KEY = 'slot-tech-sim-sfx-muted';
 
 export type SfxCue =
@@ -42,6 +43,9 @@ export interface AudioPrefs {
   readonly paRate: number;
   readonly paPitch: number;
   readonly paIntercomFx: boolean;
+  readonly radioEnabled: boolean;
+  readonly radioVolume: number;
+  readonly radioEnhancedVoices: boolean;
 }
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
@@ -54,6 +58,9 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   paRate: 0.93,
   paPitch: 0.94,
   paIntercomFx: true,
+  radioEnabled: true,
+  radioVolume: 0.85,
+  radioEnhancedVoices: false,
 };
 
 const KA_CHING_COOLDOWN_MS = 350;
@@ -80,6 +87,7 @@ interface IntercomBedNodes {
 
 let audioCtx: AudioContext | null = null;
 let sfxBusGain: GainNode | null = null;
+let radioBusGain: GainNode | null = null;
 let sfxDucked = false;
 let intercomBed: IntercomBedNodes | null = null;
 let audioPrefs: AudioPrefs = loadInitialPrefs();
@@ -123,6 +131,16 @@ export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
       typeof obj.paPitch === 'number' ? clampRateOrPitch(obj.paPitch, DEFAULT_AUDIO_PREFS.paPitch) : DEFAULT_AUDIO_PREFS.paPitch,
     paIntercomFx:
       typeof obj.paIntercomFx === 'boolean' ? obj.paIntercomFx : DEFAULT_AUDIO_PREFS.paIntercomFx,
+    radioEnabled:
+      typeof obj.radioEnabled === 'boolean' ? obj.radioEnabled : DEFAULT_AUDIO_PREFS.radioEnabled,
+    radioVolume:
+      typeof obj.radioVolume === 'number'
+        ? clampUnit(obj.radioVolume, DEFAULT_AUDIO_PREFS.radioVolume)
+        : DEFAULT_AUDIO_PREFS.radioVolume,
+    radioEnhancedVoices:
+      typeof obj.radioEnhancedVoices === 'boolean'
+        ? obj.radioEnhancedVoices
+        : DEFAULT_AUDIO_PREFS.radioEnhancedVoices,
   };
 }
 
@@ -148,11 +166,28 @@ function loadInitialPrefs(): AudioPrefs {
     const store = globalThis.localStorage;
     if (!store) return { ...DEFAULT_AUDIO_PREFS };
     const raw = store.getItem(AUDIO_PREFS_STORAGE_KEY);
+    const standaloneEnhanced = store.getItem(RADIO_ENHANCED_STORAGE_KEY);
     if (raw) {
-      return sanitizeAudioPrefs(JSON.parse(raw));
+      const sanitized = sanitizeAudioPrefs(JSON.parse(raw));
+      if (standaloneEnhanced === 'true' || standaloneEnhanced === 'false') {
+        const parsed: unknown = JSON.parse(raw);
+        const hasField =
+          parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          typeof (parsed as Record<string, unknown>).radioEnhancedVoices === 'boolean';
+        if (!hasField) {
+          return { ...sanitized, radioEnhancedVoices: standaloneEnhanced === 'true' };
+        }
+      }
+      return sanitized;
     }
     const legacyMuted = store.getItem(LEGACY_SFX_MUTED_KEY) === 'true';
-    return { ...DEFAULT_AUDIO_PREFS, muted: legacyMuted };
+    return {
+      ...DEFAULT_AUDIO_PREFS,
+      muted: legacyMuted,
+      radioEnhancedVoices: standaloneEnhanced === 'true',
+    };
   } catch {
     return { ...DEFAULT_AUDIO_PREFS };
   }
@@ -164,6 +199,7 @@ function persistPrefs(): void {
     if (!store) return;
     store.setItem(AUDIO_PREFS_STORAGE_KEY, JSON.stringify(audioPrefs));
     store.setItem(LEGACY_SFX_MUTED_KEY, String(audioPrefs.muted));
+    store.setItem(RADIO_ENHANCED_STORAGE_KEY, String(audioPrefs.radioEnhancedVoices));
   } catch {
     // Ignore storage write errors in restricted browsing contexts.
   }
@@ -321,12 +357,65 @@ export function setPaPitch(pitch: number): void {
   persistPrefs();
 }
 
+export function getRadioMasterGain(ctx: AudioContext): AudioNode {
+  const sfxDest = getSfxDestination(ctx);
+  if (!radioBusGain) {
+    radioBusGain = ctx.createGain();
+    radioBusGain.gain.setValueAtTime(audioPrefs.radioVolume, ctx.currentTime);
+    radioBusGain.connect(sfxDest);
+  }
+  return radioBusGain;
+}
+
+export async function ensureUnlockedAudioContext(forceUnlock = false): Promise<AudioContext | null> {
+  if (!forceUnlock && !audioUnlocked && audioCtx?.state !== 'running') {
+    return null;
+  }
+  const ctx = ensureAudioContext();
+  if (!ctx) return null;
+  if (forceUnlock) {
+    audioUnlocked = true;
+  }
+  if (ctx.state === 'suspended') {
+    try {
+      await ctx.resume();
+    } catch {
+      return null;
+    }
+  }
+  return ctx.state === 'running' ? ctx : null;
+}
+
 export function setPaIntercomFx(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, paIntercomFx: enabled };
   persistPrefs();
   if (!enabled) {
     stopPaIntercomBed();
   }
+}
+
+export function setRadioEnabled(enabled: boolean): void {
+  audioPrefs = { ...audioPrefs, radioEnabled: enabled };
+  persistPrefs();
+  if (!enabled) notifyInterrupt();
+}
+
+export function setRadioVolume(volume: number): void {
+  const next = clampUnit(volume, DEFAULT_AUDIO_PREFS.radioVolume);
+  audioPrefs = { ...audioPrefs, radioVolume: next };
+  persistPrefs();
+  if (radioBusGain && audioCtx) {
+    try {
+      radioBusGain.gain.setTargetAtTime(next, audioCtx.currentTime, 0.04);
+    } catch {
+      // Ignore live gain ramp errors.
+    }
+  }
+}
+
+export function setRadioEnhancedVoices(enabled: boolean): void {
+  audioPrefs = { ...audioPrefs, radioEnhancedVoices: enabled };
+  persistPrefs();
 }
 
 export function setAudioSuppressed(suppressed: boolean): void {

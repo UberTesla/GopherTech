@@ -1,0 +1,665 @@
+import {
+  ensureUnlockedAudioContext,
+  getAudioPrefs,
+  getRadioMasterGain,
+  isAudioSuppressed,
+  onAudioInterrupt,
+} from './sfx';
+import type { FaultId } from '../sim/types';
+
+export interface NeuralRadioVoice {
+  readonly id: string;
+  readonly role: string;
+  readonly low: number;
+  readonly high: number;
+  readonly speed: number;
+}
+
+export const NEURAL_RADIO_VOICES: readonly NeuralRadioVoice[] = [
+  { id: 'af_heart', role: 'Neutral baseline', low: 340, high: 3000, speed: 1.02 },
+  { id: 'af_bella', role: 'Slightly brisk, clear', low: 380, high: 3150, speed: 1.06 },
+  { id: 'af_sarah', role: 'Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
+  { id: 'af_nicole', role: 'Quieter, close-mic', low: 320, high: 2750, speed: 0.96 },
+  { id: 'am_michael', role: 'Neutral baseline', low: 300, high: 2800, speed: 1.0 },
+  { id: 'am_fenrir', role: 'Slightly punchier', low: 290, high: 2650, speed: 1.05 },
+  { id: 'am_puck', role: 'Upbeat, clear', low: 360, high: 3050, speed: 1.04 },
+];
+
+export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
+
+export interface RadioStatusSnapshot {
+  readonly status: NeuralVoiceStatus;
+  readonly error?: string;
+}
+
+export interface RadioCallOptions {
+  readonly voiceId?: string | null;
+  readonly force?: boolean;
+  readonly onError?: (reason: string) => void;
+}
+
+const FAULT_SPOKEN_LABELS: Readonly<Record<FaultId, string>> = {
+  TITO_PAPER_OUT: 'ticket paper out',
+  TITO_JAM: 'ticket printer jam',
+  BILL_VAL_JAM: 'bill validator jam',
+  BILL_VAL_FAIL: 'bill validator failure',
+  DOOR_OPEN_TILT: 'door open tilt',
+  BUTTON_STUCK: 'stuck button',
+  TOUCH_DRIFT: 'touchscreen drift',
+  TOUCH_DEAD: 'dead touchscreen',
+  PSU_FAULT: 'power supply fault',
+  RAM_CLEAR_TILT: 'ram clear tilt',
+};
+
+const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
+  [/\bNVRAM\b/g, 'N V ram'],
+  [/\bTITO\b/g, 'ticket'],
+  [/\bPSU\b/g, 'power supply'],
+  [/\bBV\b/g, 'bill validator'],
+  [/\bOOS\b/g, 'out of service'],
+  [/\bRAM\b/g, 'ram'],
+];
+
+const MAX_PENDING_CALLS = 4;
+const WEB_SPEECH_WATCHDOG_MIN_MS = 4000;
+const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
+
+export function normalizeRadioThemeName(themeName?: string, spokenName?: string): string {
+  const raw = spokenName && spokenName.trim().length > 0 ? spokenName : themeName;
+  if (!raw || raw.trim().length === 0) return 'the floor';
+  const cleaned = raw
+    .replace(/[™®©*#]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[!?]{2,}/g, '')
+    .replace(/[!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 0 ? cleaned : 'the floor';
+}
+
+export function formatRadioFaultLabel(faultId?: FaultId | null, symptomLabel?: string): string {
+  if (faultId && FAULT_SPOKEN_LABELS[faultId]) {
+    return FAULT_SPOKEN_LABELS[faultId];
+  }
+  const raw = (symptomLabel ?? '').trim();
+  if (!raw) return 'service tilt';
+  let out = raw.replace(/[_/]+/g, ' ');
+  for (const [pattern, replacement] of ABBR_REPLACEMENTS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function buildRadioServiceCallText(opts: {
+  themeName?: string;
+  spokenName?: string;
+  faultId?: FaultId | null;
+  symptomLabel?: string;
+  rng?: () => number;
+}): string {
+  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
+  const faultLabel = formatRadioFaultLabel(opts.faultId, opts.symptomLabel);
+  const isFloorFallback = theme === 'the floor';
+  const templates = isFloorFallback
+    ? [
+        `Slot tech needed on the floor, ${faultLabel}.`,
+        `Service call on the floor, ${faultLabel}.`,
+        `Can we get a tech on the floor for a ${faultLabel}?`,
+      ]
+    : [
+        `Slot tech needed at ${theme}, ${faultLabel}.`,
+        `Service call on ${theme}, ${faultLabel}.`,
+        `Can we get a tech to ${theme} for a ${faultLabel}?`,
+      ];
+  const raw = opts.rng ? opts.rng() : Math.random();
+  const idx = Math.max(0, Math.min(templates.length - 1, Math.floor(raw * templates.length)));
+  return templates[idx];
+}
+
+export function pickNonRepeatingVoice<T>(
+  voices: readonly T[],
+  lastKey: string | null,
+  getKey: (voice: T) => string,
+  rng: () => number = Math.random,
+): T | null {
+  if (voices.length === 0) return null;
+  const filtered =
+    voices.length > 1 && lastKey !== null
+      ? voices.filter((v) => getKey(v) !== lastKey)
+      : voices;
+  const pool = filtered.length > 0 ? filtered : voices;
+  const idx = Math.max(0, Math.min(pool.length - 1, Math.floor(rng() * pool.length)));
+  return pool[idx];
+}
+
+interface PendingSynthesis {
+  readonly resolve: (data: { samples: Float32Array; sampleRate: number }) => void;
+  readonly reject: (err: Error) => void;
+}
+
+interface RadioBusNodes {
+  readonly input: GainNode;
+  readonly highpass: BiquadFilterNode;
+  readonly lowpass: BiquadFilterNode;
+  readonly compressor: DynamicsCompressorNode;
+  readonly disconnect: () => void;
+}
+
+let initialized = false;
+let worker: Worker | null = null;
+let neuralStatus: NeuralVoiceStatus = 'off';
+let neuralError: string | undefined;
+let requestCounter = 0;
+let lastNeuralVoiceId: string | null = null;
+let lastOsVoiceURI: string | null = null;
+let noiseBuffer: AudioBuffer | null = null;
+let queue: Promise<void> = Promise.resolve();
+let pendingQueueCount = 0;
+let cancelToken = 0;
+let activeUtterance: SpeechSynthesisUtterance | null = null;
+let activeVoiceSource: AudioBufferSourceNode | null = null;
+let activeHissSource: AudioBufferSourceNode | null = null;
+let activeBus: RadioBusNodes | null = null;
+let activeTimer: number | null = null;
+
+const pending = new Map<number, PendingSynthesis>();
+const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
+
+function notifyStatus(status: NeuralVoiceStatus, error?: string): void {
+  neuralStatus = status;
+  neuralError = error;
+  const snap: RadioStatusSnapshot = error ? { status, error } : { status };
+  for (const cb of statusListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function getNeuralVoiceStatus(): RadioStatusSnapshot {
+  return neuralError ? { status: neuralStatus, error: neuralError } : { status: neuralStatus };
+}
+
+export function onRadioStatusChange(cb: (snapshot: RadioStatusSnapshot) => void): () => void {
+  statusListeners.add(cb);
+  return () => {
+    statusListeners.delete(cb);
+  };
+}
+
+function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (!noiseBuffer || noiseBuffer.sampleRate !== ctx.sampleRate) {
+    const length = Math.max(1, Math.floor((ctx.sampleRate || 44100) * 2));
+    noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate || 44100);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < length; i += 1) {
+      data[i] = Math.random() * 2 - 1;
+    }
+  }
+  return noiseBuffer;
+}
+
+function createRadioBus(ctx: AudioContext, lowFreq = 340, highFreq = 2900): RadioBusNodes {
+  const input = ctx.createGain();
+  const highpass = ctx.createBiquadFilter();
+  highpass.type = 'highpass';
+  highpass.frequency.setValueAtTime(lowFreq, ctx.currentTime);
+
+  const lowpass = ctx.createBiquadFilter();
+  lowpass.type = 'lowpass';
+  lowpass.frequency.setValueAtTime(highFreq, ctx.currentTime);
+
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-24, ctx.currentTime);
+  compressor.knee.setValueAtTime(12, ctx.currentTime);
+  compressor.ratio.setValueAtTime(8, ctx.currentTime);
+  compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+  compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+  input.connect(highpass);
+  highpass.connect(lowpass);
+  lowpass.connect(compressor);
+  compressor.connect(getRadioMasterGain(ctx));
+
+  return {
+    input,
+    highpass,
+    lowpass,
+    compressor,
+    disconnect: () => {
+      try {
+        input.disconnect();
+        highpass.disconnect();
+        lowpass.disconnect();
+        compressor.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+    },
+  };
+}
+
+function playSquelch(ctx: AudioContext, dest: AudioNode, when: number, isClosing: boolean): number {
+  const duration = isClosing ? 0.065 : 0.045;
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(isClosing ? 1900 : 1400, when);
+  filter.frequency.exponentialRampToValueAtTime(isClosing ? 850 : 2200, when + duration);
+  filter.Q.setValueAtTime(2.2, when);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.18, when + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(dest);
+  src.start(when);
+  src.stop(when + duration + 0.01);
+  return duration;
+}
+
+function startHiss(ctx: AudioContext, dest: AudioNode, when: number, level = 0.025): AudioBufferSourceNode {
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  src.loop = true;
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(level, when);
+
+  src.connect(gain);
+  gain.connect(dest);
+  src.start(when);
+  return src;
+}
+
+function clearActiveNodes(): void {
+  if (activeTimer !== null) {
+    clearTimeout(activeTimer);
+    activeTimer = null;
+  }
+  if (activeVoiceSource) {
+    try {
+      activeVoiceSource.stop();
+      activeVoiceSource.disconnect();
+    } catch {
+      // Ignore already-stopped source.
+    }
+    activeVoiceSource = null;
+  }
+  if (activeHissSource) {
+    try {
+      activeHissSource.stop();
+      activeHissSource.disconnect();
+    } catch {
+      // Ignore already-stopped hiss.
+    }
+    activeHissSource = null;
+  }
+  if (activeBus) {
+    activeBus.disconnect();
+    activeBus = null;
+  }
+  if (activeUtterance) {
+    activeUtterance.onend = null;
+    activeUtterance.onerror = null;
+    activeUtterance = null;
+  }
+}
+
+function canSpeakRadio(force: boolean): boolean {
+  const prefs = getAudioPrefs();
+  if (isAudioSuppressed() || prefs.muted || !prefs.radioEnabled || prefs.radioVolume <= 0) {
+    return false;
+  }
+  if (!force && typeof document !== 'undefined' && document.hidden) {
+    return false;
+  }
+  return true;
+}
+
+function synthesizeInWorker(
+  text: string,
+  voice: NeuralRadioVoice,
+): Promise<{ samples: Float32Array; sampleRate: number }> {
+  return new Promise((resolve, reject) => {
+    if (!worker || neuralStatus !== 'ready') {
+      reject(new Error('Neural TTS worker is not ready.'));
+      return;
+    }
+    const id = ++requestCounter;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({
+      type: 'speak',
+      id,
+      text,
+      voice: voice.id,
+      speed: voice.speed,
+    });
+  });
+}
+
+async function playNeuralCall(text: string, voiceId: string | null, token: number, force: boolean): Promise<void> {
+  const explicit = voiceId ? NEURAL_RADIO_VOICES.find((v) => v.id === voiceId) : undefined;
+  const voice =
+    explicit ??
+    pickNonRepeatingVoice(NEURAL_RADIO_VOICES, lastNeuralVoiceId, (v) => v.id) ??
+    NEURAL_RADIO_VOICES[0];
+  lastNeuralVoiceId = voice.id;
+
+  const { samples, sampleRate } = await synthesizeInWorker(text, voice);
+  if (token !== cancelToken || !canSpeakRadio(force)) return;
+
+  const ctx = await ensureUnlockedAudioContext(force);
+  if (!ctx || token !== cancelToken || !canSpeakRadio(force)) return;
+
+  const bus = createRadioBus(ctx, voice.low, voice.high);
+  activeBus = bus;
+
+  const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+  const copy = new Float32Array(samples.length);
+  copy.set(samples);
+  buffer.copyToChannel(copy, 0);
+
+  let cursor = ctx.currentTime + 0.03;
+  const startAt = cursor;
+  cursor += playSquelch(ctx, bus.input, cursor, false) + 0.04;
+
+  const voiceSrc = ctx.createBufferSource();
+  voiceSrc.buffer = buffer;
+  voiceSrc.connect(bus.input);
+  voiceSrc.start(cursor);
+  activeVoiceSource = voiceSrc;
+  cursor += buffer.duration + 0.05;
+
+  const closeDur = playSquelch(ctx, bus.input, cursor, true);
+  const finishAt = cursor + closeDur;
+
+  const hiss = startHiss(ctx, bus.input, startAt, 0.025);
+  hiss.stop(finishAt + 0.02);
+  activeHissSource = hiss;
+
+  const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
+  await new Promise<void>((resolve) => {
+    activeTimer = setTimeout(() => {
+      activeTimer = null;
+      if (token === cancelToken) {
+        clearActiveNodes();
+      }
+      resolve();
+    }, waitMs) as unknown as number;
+  });
+}
+
+function playWebSpeechCall(text: string, token: number, force: boolean): Promise<void> {
+  return new Promise((resolve) => {
+    if (
+      token !== cancelToken ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
+      resolve();
+      return;
+    }
+
+    void ensureUnlockedAudioContext(force).then((ctx) => {
+      if (token !== cancelToken || !canSpeakRadio(force)) {
+        resolve();
+        return;
+      }
+
+      let openDur = 0.045;
+      let hiss: AudioBufferSourceNode | null = null;
+      let bus: RadioBusNodes | null = null;
+      if (ctx && ctx.state === 'running') {
+        bus = createRadioBus(ctx, 350, 2900);
+        activeBus = bus;
+        const now = ctx.currentTime + 0.02;
+        openDur = playSquelch(ctx, bus.input, now, false);
+        hiss = startHiss(ctx, bus.input, now + openDur, 0.018);
+        activeHissSource = hiss;
+      }
+
+      const synth = window.speechSynthesis;
+      try {
+        if (synth.paused) synth.resume();
+      } catch {
+        // Ignore resume errors.
+      }
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      const englishVoices = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith('en'));
+      if (englishVoices.length > 0) {
+        const chosen = pickNonRepeatingVoice(englishVoices, lastOsVoiceURI, (v) => v.voiceURI);
+        if (chosen) {
+          lastOsVoiceURI = chosen.voiceURI;
+          utterance.voice = chosen;
+          utterance.lang = chosen.lang;
+        }
+      } else {
+        utterance.lang = 'en-US';
+      }
+      utterance.rate = 1.04;
+      utterance.volume = Math.max(0, Math.min(1, getAudioPrefs().radioVolume));
+
+      let finished = false;
+      const finish = (): void => {
+        if (finished) return;
+        finished = true;
+        if (activeTimer !== null) {
+          clearTimeout(activeTimer);
+          activeTimer = null;
+        }
+        if (activeUtterance === utterance) {
+          utterance.onend = null;
+          utterance.onerror = null;
+          activeUtterance = null;
+        }
+        if (token === cancelToken && ctx && ctx.state === 'running' && bus) {
+          const endAt = ctx.currentTime + 0.02;
+          const closeDur = playSquelch(ctx, bus.input, endAt, true);
+          if (hiss) {
+            try {
+              hiss.stop(endAt + closeDur + 0.02);
+            } catch {
+              // Ignore already-stopped hiss.
+            }
+          }
+          setTimeout(() => {
+            if (activeBus === bus) {
+              clearActiveNodes();
+            } else {
+              bus?.disconnect();
+            }
+            resolve();
+          }, 180);
+          return;
+        }
+        clearActiveNodes();
+        resolve();
+      };
+
+      utterance.onend = finish;
+      utterance.onerror = finish;
+      activeUtterance = utterance;
+
+      const watchdogMs = Math.round(
+        Math.max(WEB_SPEECH_WATCHDOG_MIN_MS, Math.min(WEB_SPEECH_WATCHDOG_MAX_MS, text.length * 80 + 2500)),
+      );
+      activeTimer = setTimeout(finish, watchdogMs) as unknown as number;
+
+      setTimeout(() => {
+        if (finished || token !== cancelToken || !canSpeakRadio(force)) {
+          finish();
+          return;
+        }
+        try {
+          synth.speak(utterance);
+        } catch {
+          finish();
+        }
+      }, Math.round((openDur + 0.04) * 1000));
+    });
+  });
+}
+
+export function enableNeuralVoices(
+  onStatus?: (status: NeuralVoiceStatus, error?: string) => void,
+): void {
+  if (typeof window === 'undefined' || typeof Worker === 'undefined') {
+    notifyStatus('error', 'Web Workers unavailable');
+    onStatus?.('error', 'Web Workers unavailable');
+    return;
+  }
+  if (worker) {
+    onStatus?.(neuralStatus, neuralError);
+    return;
+  }
+
+  try {
+    worker = new Worker(new URL('./radioWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    notifyStatus('error', msg);
+    onStatus?.('error', msg);
+    return;
+  }
+
+  worker.addEventListener('message', (event: MessageEvent) => {
+    const data = (event.data ?? {}) as {
+      type?: string;
+      id?: number;
+      samples?: Float32Array;
+      sampleRate?: number;
+      status?: NeuralVoiceStatus;
+      error?: string;
+    };
+
+    if (data.type === 'status' && data.status) {
+      notifyStatus(data.status, data.error);
+      onStatus?.(data.status, data.error);
+      return;
+    }
+
+    if (typeof data.id !== 'number') return;
+    const job = pending.get(data.id);
+    if (!job) return;
+    pending.delete(data.id);
+
+    if (data.type === 'audio' && data.samples && typeof data.sampleRate === 'number') {
+      job.resolve({ samples: data.samples, sampleRate: data.sampleRate });
+    } else if (data.type === 'error') {
+      job.reject(new Error(data.error ?? 'Synthesis error'));
+    }
+  });
+
+  worker.addEventListener('error', (err) => {
+    const msg = err.message || 'Worker error';
+    for (const job of pending.values()) {
+      job.reject(new Error(msg));
+    }
+    pending.clear();
+    notifyStatus('error', msg);
+    onStatus?.('error', msg);
+  });
+
+  notifyStatus('loading');
+  onStatus?.('loading');
+  worker.postMessage({ type: 'init' });
+}
+
+export function disableNeuralVoices(): void {
+  if (!worker) {
+    if (neuralStatus !== 'off') notifyStatus('off');
+    return;
+  }
+  worker.terminate();
+  worker = null;
+  for (const job of pending.values()) {
+    job.reject(new Error('Neural TTS disabled.'));
+  }
+  pending.clear();
+  notifyStatus('off');
+}
+
+export function stopRadioCalls(): void {
+  cancelToken += 1;
+  pendingQueueCount = 0;
+  clearActiveNodes();
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) {
+        synth.cancel();
+      }
+    } catch {
+      // Ignore cancel errors.
+    }
+  }
+}
+
+export function initRadioAudio(): void {
+  if (initialized || typeof window === 'undefined') return;
+  initialized = true;
+  onAudioInterrupt(() => {
+    stopRadioCalls();
+  });
+  const handleExit = (): void => {
+    stopRadioCalls();
+  };
+  window.addEventListener('pagehide', handleExit);
+  window.addEventListener('beforeunload', handleExit);
+  if (getAudioPrefs().radioEnhancedVoices) {
+    enableNeuralVoices();
+  }
+}
+
+export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promise<void> {
+  const trimmed = text.trim();
+  const force = Boolean(opts.force);
+  if (!trimmed || !canSpeakRadio(force)) {
+    return Promise.resolve();
+  }
+  if (!force && pendingQueueCount >= MAX_PENDING_CALLS) {
+    return Promise.resolve();
+  }
+
+  const token = cancelToken;
+  pendingQueueCount += 1;
+  queue = queue
+    .then(async () => {
+      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+      if (token !== cancelToken || !canSpeakRadio(force)) return;
+      if (neuralStatus === 'ready' && worker) {
+        try {
+          await playNeuralCall(trimmed, opts.voiceId ?? null, token, force);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          opts.onError?.(msg);
+          console.warn('Neural TTS failed, falling back to Web Speech:', err);
+        }
+      }
+      await playWebSpeechCall(trimmed, token, force);
+    })
+    .catch((err) => {
+      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+      const msg = err instanceof Error ? err.message : String(err);
+      opts.onError?.(msg);
+      console.error('Radio call failed:', err);
+    });
+
+  return queue;
+}

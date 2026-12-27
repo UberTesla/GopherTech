@@ -178,6 +178,44 @@
   text-align: right;
 }
 
+.hud-settings-note-left {
+  text-align: left;
+}
+
+.hud-settings-subhead {
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--hud-border);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-accent);
+}
+
+.hud-settings-radio-status {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--hud-muted);
+  text-align: right;
+}
+
+.hud-settings-radio-status[data-tone='warn'] {
+  color: #fde68a;
+}
+
+.hud-settings-radio-status[data-tone='ok'] {
+  color: #86efac;
+}
+
+.hud-settings-radio-status[data-tone='error'] {
+  color: #fca5a5;
+}
+
+.hud-settings-footer-gap {
+  gap: 6px;
+}
+
 @media (forced-colors: active) {
   .hud-settings-section,
   .hud-settings-select {

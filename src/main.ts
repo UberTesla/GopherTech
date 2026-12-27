@@ -3,6 +3,14 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { initPaVoice, isPaVoiceSupported, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import {
+  buildRadioServiceCallText,
+  disableNeuralVoices,
+  enableNeuralVoices,
+  initRadioAudio,
+  speakRadioCall,
+  stopRadioCalls,
+} from './audio/radioAudio';
+import {
   getAudioPrefs,
   initAudioUnlock,
   playSfx,
@@ -14,6 +22,9 @@ import {
   setPaVoiceEnabled,
   setPaVoiceUri,
   setPaVolume,
+  setRadioEnabled,
+  setRadioEnhancedVoices,
+  setRadioVolume,
   setVolume,
 } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
@@ -183,6 +194,7 @@ document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
 initAudioUnlock();
 initPaVoice();
+initRadioAudio();
 let lastSpokenPaKey: string | null = null;
 
 function applyGraphicsDomClasses(config: GraphicsConfig): void {
@@ -353,6 +365,53 @@ export const hud = initHud({
         hud.announce(`Test PA blocked: ${why}`);
       }
     }
+  },
+  onSetRadioEnabled: (enabled) => {
+    setRadioEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetRadioVolume: (volume) => {
+    setRadioVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetRadioEnhancedVoices: (enabled) => {
+    setRadioEnhancedVoices(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+    if (enabled) {
+      enableNeuralVoices((status, err) => {
+        if (status === 'ready') {
+          hud.announce('Enhanced radio voices ready');
+        } else if (status === 'error') {
+          hud.announce(`Enhanced voices unavailable (${err ?? 'error'}) — using standard voices`);
+        }
+      });
+    } else {
+      disableNeuralVoices();
+      hud.announce('Switched to standard radio voices');
+    }
+  },
+  onTestRadio: () => {
+    const sampleMachine = gameScene.getSimState().machines[0];
+    const line = buildRadioServiceCallText({
+      themeName: sampleMachine?.themeName ?? 'Dragon Link',
+      spokenName: sampleMachine?.spokenName,
+      faultId: 'BILL_VAL_JAM',
+    });
+    const prefs = getAudioPrefs();
+    if (prefs.muted || !prefs.radioEnabled || prefs.radioVolume <= 0) {
+      const why = prefs.muted
+        ? 'Audio is muted'
+        : !prefs.radioEnabled
+          ? 'Radio calls are off'
+          : 'Radio volume is 0%';
+      hud.announce(`Test Radio blocked: ${why}`);
+      return;
+    }
+    hud.announce(`Radio: "${line}"`);
+    void speakRadioCall(line, {
+      force: true,
+      onError: (reason) => hud.announce(`Radio error: ${reason}`),
+    });
   },
   onPlacementModeChange: (mode) => {
     placementMode = mode;
@@ -1184,7 +1243,37 @@ export const hud = initHud({
       gameScene.notifyHud();
       hud.announce('[DEBUG] PA speech stopped');
     },
+    onTestRadioBurst: () => {
+      const machines = gameScene.getSimState().machines;
+      const sampleFaults = ['BILL_VAL_JAM', 'TITO_PAPER_OUT', 'DOOR_OPEN_TILT'] as const;
+      for (let i = 0; i < 3; i += 1) {
+        const m = machines[i % Math.max(1, machines.length)];
+        const line = buildRadioServiceCallText({
+          themeName: m?.themeName,
+          spokenName: m?.spokenName,
+          faultId: sampleFaults[i],
+        });
+        void speakRadioCall(line, {
+          force: true,
+          onError: (reason) => hud.announce(`[DEBUG] Radio error: ${reason}`),
+        });
+      }
+      hud.announce('[DEBUG] Queued 3 sequential radio calls');
+    },
+    onStopRadio: () => {
+      stopRadioCalls();
+      hud.announce('[DEBUG] Radio queue stopped');
+    },
   },
+});
+
+gameScene.setMachineFaultHandler((machine) => {
+  const line = buildRadioServiceCallText({
+    themeName: machine.themeName,
+    spokenName: machine.spokenName,
+    faultId: machine.activeFaultId,
+  });
+  void speakRadioCall(line);
 });
 
 gameScene.setProjectionChangeHandler((mode) => {

@@ -28,6 +28,9 @@ export default defineConfig({
   build: {
     target: 'es2022',
   },
+  worker: {
+    format: 'es',
+  },
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
     __APP_COMMIT__: JSON.stringify(appCommit),

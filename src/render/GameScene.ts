@@ -309,6 +309,7 @@ export class GameScene extends Phaser.Scene {
   private onStatsUpdate?: StatsUpdateHandler;
   private onTileClick?: TileClickHandler;
   private onStaffContextCommand?: StaffContextCommandHandler;
+  private onMachineFaulted?: (machine: Machine) => void;
   private onSelectMachine?: SelectMachineHandler;
   private onSelectEntity?: SelectEntityHandler;
   private onHoverChange?: HoverChangeHandler;
@@ -368,6 +369,9 @@ export class GameScene extends Phaser.Scene {
     this.onSelectEntity = options.onSelectEntity;
     this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.projection, this.rotation);
     this.worldBounds = computeIsoBounds(this.layout);
+    for (const m of this.simState.machines) {
+      if (m.state === 'FAULTED') this.prevFaultedIds.add(m.id);
+    }
   }
 
   public getSimState(): SimState { return this.simState; }
@@ -380,6 +384,7 @@ export class GameScene extends Phaser.Scene {
   }
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public setStaffContextCommandHandler(handler?: StaffContextCommandHandler): void { this.onStaffContextCommand = handler; }
+  public setMachineFaultHandler(handler?: (machine: Machine) => void): void { this.onMachineFaulted = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
   public getVariant(): GameVariant { return this.variant; }
@@ -421,6 +426,9 @@ export class GameScene extends Phaser.Scene {
     this.statsAccumulatorMs = 0;
     this.autoSaveAccumulatorMs = 0;
     this.prevFaultedIds.clear();
+    for (const m of this.simState.machines) {
+      if (m.state === 'FAULTED') this.prevFaultedIds.add(m.id);
+    }
     this.floorReactions?.clear();
     this.worldRenderer?.clearPooledLabels();
     this.rebuildWorldLayout();
@@ -926,6 +934,9 @@ export class GameScene extends Phaser.Scene {
   private rebuildWorldLayout(): void {
     this.layout = computeIsoWorldLayout(this.simState.grid.width, this.simState.grid.height, this.projection, this.rotation);
     this.worldBounds = computeIsoBounds(this.layout);
+    for (const m of this.simState.machines) {
+      if (m.state === 'FAULTED') this.prevFaultedIds.add(m.id);
+    }
   }
 
   private handleResize(): void {
@@ -1371,6 +1382,7 @@ export class GameScene extends Phaser.Scene {
           if (m.patronId && Math.random() < 0.35) {
             this.spawnMicroBark(m.patronId, pickMicroBark('tilt'));
           }
+          this.onMachineFaulted?.(m);
         }
       }
     }

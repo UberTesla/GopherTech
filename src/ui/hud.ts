@@ -154,6 +154,10 @@ export interface HudCallbacks {
   onSetPaPitch?: (pitch: number) => void;
   onSetPaIntercomFx?: (enabled: boolean) => void;
   onTestPaVoice?: () => void;
+  onSetRadioEnabled?: (enabled: boolean) => void;
+  onSetRadioVolume?: (volume: number) => void;
+  onSetRadioEnhancedVoices?: (enabled: boolean) => void;
+  onTestRadio?: () => void;
   variant?: GameVariant;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
@@ -202,7 +206,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.46.2';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -400,6 +404,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetPaPitch: (pitch) => callbacks.onSetPaPitch?.(pitch),
     onSetPaIntercomFx: (enabled) => callbacks.onSetPaIntercomFx?.(enabled),
     onTestPaVoice: () => callbacks.onTestPaVoice?.(),
+    onSetRadioEnabled: (enabled) => callbacks.onSetRadioEnabled?.(enabled),
+    onSetRadioVolume: (volume) => callbacks.onSetRadioVolume?.(volume),
+    onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
+    onTestRadio: () => callbacks.onTestRadio?.(),
   }, currentAudio);
   settingsDrawer.body.append(settingsPanel.element);
 

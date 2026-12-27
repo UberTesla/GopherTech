@@ -90,6 +90,8 @@ export interface DebugPanelCallbacks {
   onPreviewSfx?: (cue: SfxCue) => void;
   onTestPaDuckedSfx?: () => void;
   onStopPa?: () => void;
+  onTestRadioBurst?: () => void;
+  onStopRadio?: () => void;
 }
 
 export interface DebugPanelController {
@@ -584,8 +586,8 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Burst Visual Load', () => callbacks.onBurstVisualLoad?.(), 'warn'),
   );
 
-  // 22. Task 45/46: PA & SFX
-  const task45Section = makeSection('Task 45/46: PA & SFX');
+  // 22. Task 45–47: PA, Radio & SFX
+  const task45Section = makeSection('Task 45–47: PA, Radio & SFX');
   const paSelect = document.createElement('select');
   paSelect.className = 'hud-debug-select';
   paSelect.setAttribute('aria-label', 'Select PA category');
@@ -604,6 +606,8 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
   paVoiceRow.append(
     makeDebugBtn('Test PA + Ducked SFX', () => callbacks.onTestPaDuckedSfx?.(), 'accent'),
     makeDebugBtn('Stop PA', () => callbacks.onStopPa?.(), 'warn'),
+    makeDebugBtn('Test Radio x3', () => callbacks.onTestRadioBurst?.(), 'accent'),
+    makeDebugBtn('Stop Radio', () => callbacks.onStopRadio?.(), 'warn'),
   );
   task45Section.root.insertBefore(paRow, task45Section.body);
   task45Section.root.insertBefore(paVoiceRow, task45Section.body);

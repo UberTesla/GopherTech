@@ -55,6 +55,9 @@ describe('sfx helpers & headless safety', () => {
       paRate: 3,
       paPitch: 0.2,
       paIntercomFx: false,
+      radioEnabled: false,
+      radioVolume: 2.5,
+      radioEnhancedVoices: true,
     });
     expect(clamped).toEqual({
       muted: DEFAULT_AUDIO_PREFS.muted,
@@ -66,14 +69,24 @@ describe('sfx helpers & headless safety', () => {
       paRate: 1.25,
       paPitch: 0.75,
       paIntercomFx: false,
+      radioEnabled: false,
+      radioVolume: 1,
+      radioEnhancedVoices: true,
     });
 
     // Non-finite numbers fall back to defaults
-    const nonFinite = sanitizeAudioPrefs({ volume: Number.NaN, paVolume: Infinity, paRate: -Infinity, paPitch: Number.NaN });
+    const nonFinite = sanitizeAudioPrefs({
+      volume: Number.NaN,
+      paVolume: Infinity,
+      paRate: -Infinity,
+      paPitch: Number.NaN,
+      radioVolume: Number.NaN,
+    });
     expect(nonFinite.volume).toBe(DEFAULT_AUDIO_PREFS.volume);
     expect(nonFinite.paVolume).toBe(DEFAULT_AUDIO_PREFS.paVolume);
     expect(nonFinite.paRate).toBe(DEFAULT_AUDIO_PREFS.paRate);
     expect(nonFinite.paPitch).toBe(DEFAULT_AUDIO_PREFS.paPitch);
+    expect(nonFinite.radioVolume).toBe(DEFAULT_AUDIO_PREFS.radioVolume);
   });
 
   it('supports suppression and safe headless no-op playback for all cues & intercom FX', () => {

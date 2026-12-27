@@ -372,6 +372,7 @@ export interface Machine {
   maxBet?: number;
   denomGamingSealRequired?: boolean;
   themeName?: string;
+  spokenName?: string;
   parHoldPct?: number;
   totalCoinIn?: number;
   totalPayouts?: number;
