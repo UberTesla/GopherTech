@@ -585,13 +585,17 @@ export class GameScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const minZ = MIN_ZOOM * this.effectiveDpr;
     const maxZ = MAX_ZOOM * this.effectiveDpr;
-    const nextZoom = Math.max(minZ, Math.min(maxZ, cam.zoom * zoomFactor));
-    if (Math.abs(nextZoom - cam.zoom) < 1e-4) return;
-    const before = cam.getWorldPoint(screenX, screenY);
+    const prevZoom = cam.zoom;
+    const nextZoom = Math.max(minZ, Math.min(maxZ, prevZoom * zoomFactor));
+    if (Math.abs(nextZoom - prevZoom) < 1e-4) return;
     cam.setZoom(nextZoom);
-    const after = cam.getWorldPoint(screenX, screenY);
-    cam.scrollX += before.x - after.x;
-    cam.scrollY += before.y - after.y;
+    const offsetX = screenX - cam.width / 2;
+    const offsetY = screenY - cam.height / 2;
+    if (Math.abs(offsetX) > 0.5 || Math.abs(offsetY) > 0.5) {
+      const invDelta = 1 / prevZoom - 1 / nextZoom;
+      cam.scrollX += offsetX * invDelta;
+      cam.scrollY += offsetY * invDelta;
+    }
     this.clampCameraScroll();
     this.hasManualCameraControl = true;
   }

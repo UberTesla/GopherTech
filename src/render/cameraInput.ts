@@ -3,8 +3,6 @@ import { CAMERA_LIMITS } from './iso';
 
 const TWIST_THRESHOLD_RAD = Math.PI / 4;
 const PINCH_ZOOM_DEADZONE_PX = 14;
-const TRACKPAD_PAN_HOLD_MS = 260;
-const TRACKPAD_WHEEL_MAX_DY = 48;
 const SUPPORTS_POPOVER =
   typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
 
@@ -45,7 +43,6 @@ export class IsoCameraInput {
   private lastPinchMid: { x: number; y: number } | null = null;
   private lastPinchAngle: number | null = null;
   private twistAccumRad = 0;
-  private trackpadPanUntilMs = 0;
   private blockCanvasUntilMs = 0;
   private panKeys: PanKeys = {};
 
@@ -54,7 +51,7 @@ export class IsoCameraInput {
   };
 
   private readonly handleCanvasWheel = (event: WheelEvent): void => {
-    if (event.ctrlKey) {
+    if (!this.hasOpenOverlay()) {
       event.preventDefault();
     }
   };
@@ -186,28 +183,21 @@ export class IsoCameraInput {
   private handleWheel(
     pointer: Phaser.Input.Pointer,
     _objs: Phaser.GameObjects.GameObject[],
-    dx: number,
+    _dx: number,
     dy: number,
   ): void {
     if (this.hasOpenOverlay() || (pointer.event && !this.isCanvasElement(pointer.event.target))) return;
+    if (dy === 0) return;
     const wheelEvent = pointer.event as WheelEvent | undefined;
-    if (wheelEvent?.ctrlKey) {
-      const factor = Math.exp(-dy * 0.01);
-      this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
-      return;
-    }
-    const now = performance.now();
-    const isTrackpadPan =
-      dx !== 0 ||
-      ((wheelEvent?.deltaMode ?? 0) === 0 && Math.abs(dy) < TRACKPAD_WHEEL_MAX_DY) ||
-      now < this.trackpadPanUntilMs;
-    if (isTrackpadPan) {
-      this.trackpadPanUntilMs = now + TRACKPAD_PAN_HOLD_MS;
-      this.callbacks.onPan(-dx, -dy);
-      return;
-    }
-    const factor = dy > 0 ? 0.88 : 1.14;
-    this.callbacks.onZoomAt(factor, pointer.x, pointer.y);
+    const mode = wheelEvent?.deltaMode ?? 0;
+    const normalizedDy = mode === 1 ? dy * 32 : mode === 2 ? dy * 240 : dy;
+    const clampedDy = Math.max(-180, Math.min(180, normalizedDy));
+    const sensitivity = wheelEvent?.ctrlKey ? 0.008 : 0.0012;
+    const factor = Math.exp(-clampedDy * sensitivity);
+    const cam = this.scene.cameras?.main;
+    const centerX = cam ? cam.width / 2 : this.scene.scale.width / 2;
+    const centerY = cam ? cam.height / 2 : this.scene.scale.height / 2;
+    this.callbacks.onZoomAt(factor, centerX, centerY);
   }
 
   private getActivePointers(): Phaser.Input.Pointer[] {
