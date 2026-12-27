@@ -1,4 +1,5 @@
 /// <reference lib="es2022" />
+import { trimPcmSilence } from './radioPcm';
 
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const KOKORO_ESM_URLS = [
@@ -41,6 +42,7 @@ interface WorkerRequestMessage {
   readonly text?: string;
   readonly clauses?: string[];
   readonly pauseSec?: number;
+  readonly pauseSecs?: number[];
   readonly voice?: string;
   readonly speed?: number;
   readonly items?: PrewarmItem[];
@@ -181,9 +183,8 @@ async function synthesizeClause(
   if (cached) return cached;
 
   const audio = await model.generate(clause, { voice, speed });
-  // Copy into our own owned buffer before caching so callers never detach cached memory.
-  const owned = new Float32Array(audio.audio.length);
-  owned.set(audio.audio);
+  // Trim Kokoro's leading/trailing silence into a fresh owned buffer so splices stay tight and click-free.
+  const owned = trimPcmSilence(audio.audio, audio.sampling_rate);
   const entry: CachedClauseAudio = {
     samples: owned,
     sampleRate: audio.sampling_rate,
@@ -223,7 +224,7 @@ async function drainQueues(): Promise<void> {
 }
 
 workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessage>) => {
-  const { type, id, text, clauses, pauseSec = 0.28, voice, speed = 1.0, items } = event.data ?? {};
+  const { type, id, text, clauses, pauseSec = 0.22, pauseSecs, voice, speed = 1.0, items } = event.data ?? {};
 
   if (type === 'init') {
     liveQueue.push(async () => {
@@ -286,15 +287,24 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         }
 
         // Always construct a fresh transferable buffer so cached arrays remain intact.
-        const gapLen =
-          chunks.length > 1 ? Math.max(0, Math.round(sampleRate * Math.max(0, Math.min(1, pauseSec)))) : 0;
-        const totalLen =
-          chunks.reduce((sum, c) => sum + c.length, 0) + gapLen * Math.max(0, chunks.length - 1);
+        const gapCount = Math.max(0, chunks.length - 1);
+        const gapLens: number[] = [];
+        let totalGapLen = 0;
+        for (let i = 0; i < gapCount; i += 1) {
+          const rawPause = Array.isArray(pauseSecs) && typeof pauseSecs[i] === 'number'
+            ? pauseSecs[i]
+            : pauseSec;
+          const clampedPause = Math.max(0, Math.min(1.5, Number.isFinite(rawPause) ? rawPause : pauseSec));
+          const len = Math.max(0, Math.round(sampleRate * clampedPause));
+          gapLens.push(len);
+          totalGapLen += len;
+        }
+        const totalLen = chunks.reduce((sum, c) => sum + c.length, 0) + totalGapLen;
         const output = new Float32Array(totalLen);
         let offset = 0;
         for (let i = 0; i < chunks.length; i += 1) {
           output.set(chunks[i], offset);
-          offset += chunks[i].length + gapLen;
+          offset += chunks[i].length + (gapLens[i] ?? 0);
         }
 
         workerScope.postMessage(

@@ -8,10 +8,12 @@ import {
 import type { RadioRogerBeep } from './sfx';
 import {
   ALL_RADIO_FAULT_CLAUSES,
+  ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
   resolveFaultClauseId,
   resolveLocationClauseId,
 } from './radioClauses';
+import { trimPcmSilence } from './radioPcm';
 import { cancelVoiceChannel, enqueueVoiceTurn } from './voiceQueue';
 import type { FaultId } from '../sim/types';
 
@@ -92,6 +94,7 @@ export interface RadioVoiceDebugStatus {
 }
 
 export interface RadioTuningConfig {
+  readonly introPauseSec: number;
   readonly clausePauseSec: number;
   readonly speedScale: number;
   readonly pitchCents: number;
@@ -103,7 +106,8 @@ export interface RadioTuningConfig {
 export const RADIO_STANDBY_WARM_VOICES = 2;
 
 export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
-  clausePauseSec: 0.28,
+  introPauseSec: 0.04,
+  clausePauseSec: 0.22,
   speedScale: 1.0,
   pitchCents: 0,
   highpassHzOffset: 0,
@@ -119,6 +123,7 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
 export function sanitizeRadioTuning(raw?: Partial<RadioTuningConfig>): RadioTuningConfig {
   const src = raw ?? {};
   return {
+    introPauseSec: clampNum(src.introPauseSec, DEFAULT_RADIO_TUNING.introPauseSec, 0, 0.6),
     clausePauseSec: clampNum(src.clausePauseSec, DEFAULT_RADIO_TUNING.clausePauseSec, 0, 1.0),
     speedScale: clampNum(src.speedScale, DEFAULT_RADIO_TUNING.speedScale, 0.7, 1.4),
     pitchCents: Math.round(clampNum(src.pitchCents, DEFAULT_RADIO_TUNING.pitchCents, -600, 600)),
@@ -149,16 +154,16 @@ export interface RadioCallOptions {
 }
 
 const FAULT_SPOKEN_LABELS: Readonly<Record<FaultId, string>> = {
-  TITO_PAPER_OUT: 'ticket paper out',
-  TITO_JAM: 'ticket printer jam',
-  BILL_VAL_JAM: 'bill validator jam',
-  BILL_VAL_FAIL: 'bill validator failure',
-  DOOR_OPEN_TILT: 'door open tilt',
-  BUTTON_STUCK: 'stuck button',
-  TOUCH_DRIFT: 'touchscreen drift',
-  TOUCH_DEAD: 'dead touchscreen',
-  PSU_FAULT: 'power supply fault',
-  RAM_CLEAR_TILT: 'ram clear tilt',
+  TITO_PAPER_OUT: 'out of ticket paper',
+  TITO_JAM: 'printer is jammed',
+  BILL_VAL_JAM: 'bill acceptor is jammed',
+  BILL_VAL_FAIL: "won't take any bills",
+  DOOR_OPEN_TILT: 'says door open',
+  BUTTON_STUCK: 'button is stuck',
+  TOUCH_DRIFT: "touchscreen isn't working right",
+  TOUCH_DEAD: "touchscreen isn't responding",
+  PSU_FAULT: 'machine went dark',
+  RAM_CLEAR_TILT: "machine's locked up with an error",
 };
 
 const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
@@ -195,7 +200,7 @@ export function formatRadioFaultLabel(faultId?: FaultId | null, symptomLabel?: s
     return FAULT_SPOKEN_LABELS[faultId];
   }
   const raw = (symptomLabel ?? '').trim();
-  if (!raw) return 'service tilt';
+  if (!raw) return "machine's tilted";
   let out = raw.replace(/[_/]+/g, ' ');
   for (const [pattern, replacement] of ABBR_REPLACEMENTS) {
     out = out.replace(pattern, replacement);
@@ -216,30 +221,97 @@ export function splitRadioCallClauses(text: string): string[] {
   return parts.length > 0 ? parts : [trimmed];
 }
 
+const INTROS_LONGEST_FIRST = [...ALL_RADIO_INTRO_CLAUSES].sort((a, b) => b.text.length - a.text.length);
+
+export function expandIntroLocationClauses(clauses: readonly string[]): {
+  clauses: string[];
+  hasIntroSplit: boolean;
+} {
+  if (clauses.length === 2) {
+    const first = clauses[0].trim();
+    const firstLower = first.toLowerCase();
+    for (const intro of INTROS_LONGEST_FIRST) {
+      const prefix = `${intro.text.toLowerCase()} `;
+      if (firstLower.startsWith(prefix) && first.length > prefix.length) {
+        const rest = first.slice(intro.text.length).trim();
+        if (rest.length > 0) {
+          return {
+            clauses: [intro.text, rest, clauses[1]],
+            hasIntroSplit: true,
+          };
+        }
+      }
+    }
+  }
+  return { clauses: [...clauses], hasIntroSplit: false };
+}
+
+function buildClausePauseArray(
+  clauseCount: number,
+  hasIntroSplit: boolean,
+  tuning: RadioTuningConfig,
+): number[] {
+  const gapCount = Math.max(0, clauseCount - 1);
+  if (gapCount === 0) return [];
+  if (hasIntroSplit && gapCount >= 2) {
+    const gaps = [tuning.introPauseSec];
+    for (let i = 1; i < gapCount; i += 1) gaps.push(tuning.clausePauseSec);
+    return gaps;
+  }
+  return Array.from({ length: gapCount }, () => tuning.clausePauseSec);
+}
+
+export interface RadioServiceCallBuild {
+  readonly text: string;
+  readonly clauses: readonly [string, string, string];
+  readonly introId: string;
+  readonly locationId: string;
+  readonly faultId: string;
+}
+
+export function buildRadioServiceCall(opts: {
+  themeName?: string;
+  spokenName?: string;
+  faultId?: FaultId | null;
+  symptomLabel?: string;
+  introId?: string;
+  rng?: () => number;
+}): RadioServiceCallBuild {
+  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
+  const faultLabel = formatRadioFaultLabel(opts.faultId, opts.symptomLabel);
+  const faultText = /[.!?]$/.test(faultLabel) ? faultLabel : `${faultLabel}.`;
+  const locationText = theme === 'the floor' ? 'on the floor' : `at ${theme}`;
+
+  let chosenIntro = opts.introId
+    ? ALL_RADIO_INTRO_CLAUSES.find((i) => i.id === opts.introId)
+    : undefined;
+  if (!chosenIntro) {
+    const raw = opts.rng ? opts.rng() : Math.random();
+    const idx = Math.max(
+      0,
+      Math.min(ALL_RADIO_INTRO_CLAUSES.length - 1, Math.floor(raw * ALL_RADIO_INTRO_CLAUSES.length)),
+    );
+    chosenIntro = ALL_RADIO_INTRO_CLAUSES[idx];
+  }
+
+  return {
+    text: `${chosenIntro.text} ${locationText} — ${faultText}`,
+    clauses: [chosenIntro.text, locationText, faultText],
+    introId: chosenIntro.id,
+    locationId: resolveLocationClauseId(opts.themeName, opts.spokenName),
+    faultId: resolveFaultClauseId(opts.faultId),
+  };
+}
+
 export function buildRadioServiceCallText(opts: {
   themeName?: string;
   spokenName?: string;
   faultId?: FaultId | null;
   symptomLabel?: string;
+  introId?: string;
   rng?: () => number;
 }): string {
-  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
-  const faultLabel = formatRadioFaultLabel(opts.faultId, opts.symptomLabel);
-  const isFloorFallback = theme === 'the floor';
-  const templates = isFloorFallback
-    ? [
-        `Slot tech needed on the floor — ${faultLabel}.`,
-        `Service call on the floor — ${faultLabel}.`,
-        `Tech to the floor — ${faultLabel}.`,
-      ]
-    : [
-        `Slot tech needed at ${theme} — ${faultLabel}.`,
-        `Service call on ${theme} — ${faultLabel}.`,
-        `Tech to ${theme} — ${faultLabel}.`,
-      ];
-  const raw = opts.rng ? opts.rng() : Math.random();
-  const idx = Math.max(0, Math.min(templates.length - 1, Math.floor(raw * templates.length)));
-  return templates[idx];
+  return buildRadioServiceCall(opts).text;
 }
 
 const RECENCY_WEIGHTS: readonly number[] = [0, 0.12, 0.3, 0.55, 0.8];
@@ -758,17 +830,14 @@ function spliceAudioBuffers(
   pauseSec: number,
 ): AudioBuffer {
   const sampleRate = a.sampleRate || ctx.sampleRate || 24000;
-  const gapLen = Math.max(0, Math.round(sampleRate * pauseSec));
-  const totalLen = a.length + gapLen + b.length;
-  const out = ctx.createBuffer(1, totalLen, sampleRate);
+  const trimmedA = trimPcmSilence(a.getChannelData(0), sampleRate);
+  const trimmedB = trimPcmSilence(b.getChannelData(0), b.sampleRate || sampleRate);
+  const gapLen = Math.max(0, Math.round(sampleRate * Math.max(0, pauseSec)));
+  const totalLen = trimmedA.length + gapLen + trimmedB.length;
+  const out = ctx.createBuffer(1, Math.max(1, totalLen), sampleRate);
   const dest = out.getChannelData(0);
-  dest.set(a.getChannelData(0), 0);
-  const bData = b.getChannelData(0);
-  if (b.sampleRate === sampleRate) {
-    dest.set(bData, a.length + gapLen);
-  } else {
-    dest.set(bData.subarray(0, Math.min(bData.length, totalLen - a.length - gapLen)), a.length + gapLen);
-  }
+  dest.set(trimmedA, 0);
+  dest.set(trimmedB.subarray(0, Math.min(trimmedB.length, Math.max(0, totalLen - trimmedA.length - gapLen))), trimmedA.length + gapLen);
   return out;
 }
 
@@ -853,14 +922,17 @@ export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: 
     const id = resolveLocationClauseId(clean);
     if (!uniqueThemes.has(id)) {
       const def = ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === id);
-      uniqueThemes.set(id, def ? def.text : `Slot tech needed at ${clean}`);
+      uniqueThemes.set(id, def ? def.text : `at ${clean}`);
     }
   }
   if (!uniqueThemes.has('loc_the_floor')) {
-    uniqueThemes.set('loc_the_floor', 'Slot tech needed on the floor');
+    uniqueThemes.set('loc_the_floor', 'on the floor');
   }
 
   const allClauses: { id: string; text: string }[] = [];
+  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
+    allClauses.push({ id: intro.id, text: intro.text });
+  }
   for (const [id, text] of uniqueThemes.entries()) {
     allClauses.push({ id, text });
   }
@@ -1144,6 +1216,7 @@ function synthesizeInWorker(
   timeoutMs: number,
   effectiveSpeed: number,
   pauseSec: number,
+  pauseSecs: readonly number[],
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   return new Promise((resolve, reject) => {
     if (!worker || neuralStatus !== 'ready') {
@@ -1184,6 +1257,7 @@ function synthesizeInWorker(
       text: clauses.join(' '),
       clauses: [...clauses],
       pauseSec,
+      pauseSecs: [...pauseSecs],
       voice: voice.id,
       speed: effectiveSpeed,
     });
@@ -1199,7 +1273,9 @@ async function playNeuralCall(
   bypassPoolCap: boolean,
   isStillRelevant?: () => boolean,
 ): Promise<void> {
-  const clauses = splitRadioCallClauses(text);
+  const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
+  const clauses = expanded.clauses;
+  const pauseSecs = buildClausePauseArray(clauses.length, expanded.hasIntroSplit, tuning);
   const candidatePool = bypassPoolCap && voiceId ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
   const readyVoiceIds = new Set<string>();
   for (const v of candidatePool) {
@@ -1229,6 +1305,7 @@ async function playNeuralCall(
     timeoutMs,
     effectiveSpeed,
     tuning.clausePauseSec,
+    pauseSecs,
   );
   if (token !== cancelToken || !canSpeakRadio(force)) return;
   if (isStillRelevant && !isStillRelevant()) return;
@@ -1294,7 +1371,9 @@ function playWebSpeechCall(text: string, token: number, force: boolean, tuning: 
       return;
     }
 
-    const clauses = splitRadioCallClauses(text);
+    const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
+    const clauses = expanded.clauses;
+    const pauseSecs = buildClausePauseArray(clauses.length, expanded.hasIntroSplit, tuning);
     const clausePauseMs = Math.round(tuning.clausePauseSec * 1000);
     void ensureUnlockedAudioContext(force).then((ctx) => {
       if (token !== cancelToken || !canSpeakRadio(force)) {
@@ -1408,7 +1487,7 @@ function playWebSpeechCall(text: string, token: number, force: boolean, tuning: 
           activeClauseTimer = setTimeout(() => {
             activeClauseTimer = null;
             speakClause(nextIdx);
-          }, clausePauseMs) as unknown as number;
+          }, Math.round((pauseSecs[index] ?? tuning.clausePauseSec) * 1000)) as unknown as number;
         };
         utterance.onerror = finish;
         activeUtterance = utterance;
@@ -1606,7 +1685,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
           : [];
 
       // Unified speaker pool: instant baked clips + warm cached Kokoro voices (within active staff/debug pool).
-      const clauses = splitRadioCallClauses(trimmed);
+      const clauses = expandIntroLocationClauses(splitRadioCallClauses(trimmed)).clauses;
       const activePool = getActiveNeuralVoices();
       const warmNeuralVoices =
         neuralStatus === 'ready' && worker && !(bypassPoolCap && opts.voiceId)

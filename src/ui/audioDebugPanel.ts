@@ -19,7 +19,7 @@ import {
   stopRadioCalls,
 } from '../audio/radioAudio';
 import type { RadioReadinessSnapshot, RadioTuningConfig } from '../audio/radioAudio';
-import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
+import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_INTRO_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
 import { RADIO_ROGER_BEEP_OPTIONS, getAudioPrefs } from '../audio/sfx';
 import type { FaultId } from '../sim/types';
 import type { RadioRogerBeep } from '../audio/sfx';
@@ -38,7 +38,7 @@ export interface AudioDebugPanelController {
 type VoiceGroupFilter = 'all' | 'us_f' | 'us_m' | 'uk_f' | 'uk_m';
 
 const PHRASE_PRESETS: readonly { label: string; text: string }[] = [
-  { label: 'Attendant Call', text: 'Attendant at Dragon Link — need a slot tech for a bill validator jam.' },
+  { label: 'Attendant Call', text: "Can I get a tech at Dragon Link — touchscreen isn't working right." },
   { label: 'Tech Roger', text: 'Copy that — heading to Dragon Link now.' },
   { label: 'Jackpot Lockup', text: 'Hand-pay verification needed at Triple Stars — jackpot lockup.' },
 ];
@@ -150,6 +150,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     tuneSec.append(row);
     sliderRefs.push({ key, input, val, fmt });
   };
+  addSlider('introPauseSec', 'Pause (intro→theme)', 0, 0.6, 0.01, (v) => `${v.toFixed(2)}s`);
   addSlider('clausePauseSec', 'Pause (theme→tilt)', 0, 1.0, 0.02, (v) => `${v.toFixed(2)}s`);
   addSlider('speedScale', 'Speed Scale', 0.7, 1.4, 0.02, (v) => `${v.toFixed(2)}×`);
   addSlider('pitchCents', 'Pitch Shift', -600, 600, 25, (v) => `${v >= 0 ? '+' : ''}${(v / 100).toFixed(1)}st`);
@@ -213,6 +214,20 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     syncVoiceCards();
   });
 
+  const introSelect = document.createElement('select');
+  introSelect.className = 'audio-lab-select';
+  introSelect.setAttribute('aria-label', 'Select opening phrase');
+  const randIntroOpt = document.createElement('option');
+  randIntroOpt.value = '';
+  randIntroOpt.textContent = 'Intro: Random (6 options)';
+  introSelect.append(randIntroOpt);
+  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
+    const opt = document.createElement('option');
+    opt.value = intro.id;
+    opt.textContent = intro.text;
+    introSelect.append(opt);
+  }
+
   const tfRow = createEl('div', 'audio-lab-select-pair');
   const locSelect = document.createElement('select');
   locSelect.className = 'audio-lab-select';
@@ -261,7 +276,12 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     const themeName = locSelect.value;
     const rawFlt = fltSelect.value;
     const faultId = rawFlt && rawFlt !== 'SERVICE_TILT' ? (rawFlt as FaultId) : null;
-    const text = buildRadioServiceCallText({ themeName, faultId, rng: () => 0 });
+    const introId = introSelect.value || undefined;
+    const text = buildRadioServiceCallText({
+      themeName,
+      faultId,
+      ...(introId ? { introId } : {}),
+    });
     return { text, themeName, faultId };
   };
 
@@ -293,7 +313,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     makeBtn('Speak Theme + Tilt', () => speakThemeForVoice(selectedVoiceId), 'accent'),
     makeBtn('Speak Custom', () => speakCustomForVoice(selectedVoiceId), 'ok'),
   );
-  phraseSec.append(voiceSelect, tfRow, customInput, presetRow, phraseBtns);
+  phraseSec.append(voiceSelect, introSelect, tfRow, customInput, presetRow, phraseBtns);
 
   // 4. All 27 Voices Grid
   const gridSec = createEl('section', 'audio-lab-section');

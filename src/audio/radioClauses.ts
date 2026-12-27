@@ -4,22 +4,31 @@ import type { FaultId } from '../sim/types';
 
 export interface RadioClauseDef {
   readonly id: string;
-  readonly kind: 'location' | 'fault';
+  readonly kind: 'intro' | 'location' | 'fault';
   readonly text: string;
   readonly label?: string;
 }
 
+export const ALL_RADIO_INTRO_CLAUSES: readonly RadioClauseDef[] = [
+  { id: 'intro_slot_tech_needed', kind: 'intro', text: 'Slot tech needed', label: 'Slot tech needed' },
+  { id: 'intro_service_call', kind: 'intro', text: 'Service call', label: 'Service call' },
+  { id: 'intro_need_a_tech', kind: 'intro', text: 'Need a tech', label: 'Need a tech' },
+  { id: 'intro_can_i_get_a_tech', kind: 'intro', text: 'Can I get a tech', label: 'Can I get a tech' },
+  { id: 'intro_tech_requested', kind: 'intro', text: 'Tech requested', label: 'Tech requested' },
+  { id: 'intro_need_a_slot_tech', kind: 'intro', text: 'Need a slot tech', label: 'Need a slot tech' },
+];
+
 const FAULT_CLAUSE_LIST: readonly { readonly faultId: FaultId; readonly text: string }[] = [
-  { faultId: 'TITO_PAPER_OUT', text: 'ticket paper out.' },
-  { faultId: 'TITO_JAM', text: 'ticket printer jam.' },
-  { faultId: 'BILL_VAL_JAM', text: 'bill validator jam.' },
-  { faultId: 'BILL_VAL_FAIL', text: 'bill validator failure.' },
-  { faultId: 'DOOR_OPEN_TILT', text: 'door open tilt.' },
-  { faultId: 'BUTTON_STUCK', text: 'stuck button.' },
-  { faultId: 'TOUCH_DRIFT', text: 'touchscreen drift.' },
-  { faultId: 'TOUCH_DEAD', text: 'dead touchscreen.' },
-  { faultId: 'PSU_FAULT', text: 'power supply fault.' },
-  { faultId: 'RAM_CLEAR_TILT', text: 'ram clear tilt.' },
+  { faultId: 'TITO_PAPER_OUT', text: 'out of ticket paper.' },
+  { faultId: 'TITO_JAM', text: 'printer is jammed.' },
+  { faultId: 'BILL_VAL_JAM', text: 'bill acceptor is jammed.' },
+  { faultId: 'BILL_VAL_FAIL', text: "won't take any bills." },
+  { faultId: 'DOOR_OPEN_TILT', text: 'says door open.' },
+  { faultId: 'BUTTON_STUCK', text: 'button is stuck.' },
+  { faultId: 'TOUCH_DRIFT', text: "touchscreen isn't working right." },
+  { faultId: 'TOUCH_DEAD', text: "touchscreen isn't responding." },
+  { faultId: 'PSU_FAULT', text: 'machine went dark.' },
+  { faultId: 'RAM_CLEAR_TILT', text: "machine's locked up with an error." },
 ];
 
 export function slugifyRadioClause(text: string): string {
@@ -38,7 +47,7 @@ function buildLocationClauses(): readonly RadioClauseDef[] {
     {
       id: 'loc_the_floor',
       kind: 'location',
-      text: 'Slot tech needed on the floor',
+      text: 'on the floor',
       label: 'the floor',
     },
   ];
@@ -61,7 +70,7 @@ function buildLocationClauses(): readonly RadioClauseDef[] {
     out.push({
       id,
       kind: 'location',
-      text: `Slot tech needed at ${theme.replace(/&/g, 'and')}`,
+      text: `at ${theme.replace(/&/g, 'and')}`,
       label: theme,
     });
   }
@@ -78,7 +87,7 @@ function buildFaultClauses(): readonly RadioClauseDef[] {
   out.push({
     id: 'flt_service_tilt',
     kind: 'fault',
-    text: 'service tilt.',
+    text: "machine's tilted.",
     label: 'SERVICE_TILT',
   });
   return out;
@@ -87,6 +96,7 @@ function buildFaultClauses(): readonly RadioClauseDef[] {
 export const ALL_RADIO_LOCATION_CLAUSES: readonly RadioClauseDef[] = buildLocationClauses();
 export const ALL_RADIO_FAULT_CLAUSES: readonly RadioClauseDef[] = buildFaultClauses();
 export const ALL_RADIO_CLAUSES: readonly RadioClauseDef[] = [
+  ...ALL_RADIO_INTRO_CLAUSES,
   ...ALL_RADIO_LOCATION_CLAUSES,
   ...ALL_RADIO_FAULT_CLAUSES,
 ];

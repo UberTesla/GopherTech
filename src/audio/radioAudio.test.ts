@@ -4,10 +4,12 @@ import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
   RADIO_STANDBY_WARM_VOICES,
+  buildRadioServiceCall,
   buildRadioServiceCallText,
   computeRadioVoiceReadiness,
   disableNeuralVoices,
   enableNeuralVoices,
+  expandIntroLocationClauses,
   formatRadioFaultLabel,
   getActiveRadioCaption,
   getEffectiveNeuralVoicePool,
@@ -34,10 +36,12 @@ import {
 } from './radioAudio';
 import {
   ALL_RADIO_FAULT_CLAUSES,
+  ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
   resolveFaultClauseId,
   resolveLocationClauseId,
 } from './radioClauses';
+import { trimPcmSilence } from './radioPcm';
 
 describe('radioAudio pure helpers & headless safety', () => {
   it('normalizes slot theme names, prefers spokenName, strips symbols, and falls back to the floor', () => {
@@ -50,23 +54,41 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(normalizeRadioThemeName('™®!')).toBe('the floor');
   });
 
-  it('formats all fault IDs and expands awkward abbreviations cleanly', () => {
-    expect(formatRadioFaultLabel('BILL_VAL_JAM')).toBe('bill validator jam');
-    expect(formatRadioFaultLabel('PSU_FAULT')).toBe('power supply fault');
-    expect(formatRadioFaultLabel('TITO_PAPER_OUT')).toBe('ticket paper out');
-    expect(formatRadioFaultLabel('RAM_CLEAR_TILT')).toBe('ram clear tilt');
+  it('formats all fault IDs into attendant-style phrasing and expands awkward abbreviations', () => {
+    expect(formatRadioFaultLabel('BILL_VAL_JAM')).toBe('bill acceptor is jammed');
+    expect(formatRadioFaultLabel('PSU_FAULT')).toBe('machine went dark');
+    expect(formatRadioFaultLabel('TITO_PAPER_OUT')).toBe('out of ticket paper');
+    expect(formatRadioFaultLabel('TOUCH_DRIFT')).toBe("touchscreen isn't working right");
+    expect(formatRadioFaultLabel('RAM_CLEAR_TILT')).toBe("machine's locked up with an error");
     expect(formatRadioFaultLabel(null, 'BV_COMM_FAIL')).toBe('bill validator comm fail');
     expect(formatRadioFaultLabel(undefined, 'TITO/PSU Check')).toBe('ticket power supply check');
-    expect(formatRadioFaultLabel(null, '')).toBe('service tilt');
+    expect(formatRadioFaultLabel(null, '')).toBe("machine's tilted");
   });
 
-  it('splits radio call clauses on pause markers and embeds pauses in service templates', () => {
-    expect(splitRadioCallClauses('Slot tech needed at Dragon Link — bill validator jam.')).toEqual([
+  it('builds 3-part composable intro/location/fault calls and expands structured intros cleanly', () => {
+    expect(splitRadioCallClauses('Slot tech needed at Dragon Link — bill acceptor is jammed.')).toEqual([
       'Slot tech needed at Dragon Link',
-      'bill validator jam.',
+      'bill acceptor is jammed.',
     ]);
     expect(splitRadioCallClauses('Simple call.')).toEqual(['Simple call.']);
     expect(splitRadioCallClauses('   ')).toEqual([]);
+
+    expect(
+      expandIntroLocationClauses(['Slot tech needed at Dragon Link', 'bill acceptor is jammed.']),
+    ).toEqual({
+      clauses: ['Slot tech needed', 'at Dragon Link', 'bill acceptor is jammed.'],
+      hasIntroSplit: true,
+    });
+    expect(
+      expandIntroLocationClauses(['Need a slot tech on the floor', 'button is stuck.']),
+    ).toEqual({
+      clauses: ['Need a slot tech', 'on the floor', 'button is stuck.'],
+      hasIntroSplit: true,
+    });
+    expect(expandIntroLocationClauses(['Copy that', 'heading there now.'])).toEqual({
+      clauses: ['Copy that', 'heading there now.'],
+      hasIntroSplit: false,
+    });
 
     expect(
       buildRadioServiceCallText({
@@ -74,23 +96,27 @@ describe('radioAudio pure helpers & headless safety', () => {
         faultId: 'BILL_VAL_JAM',
         rng: () => 0,
       }),
-    ).toBe('Slot tech needed at Dragon Link — bill validator jam.');
+    ).toBe('Slot tech needed at Dragon Link — bill acceptor is jammed.');
 
-    expect(
-      buildRadioServiceCallText({
-        themeName: 'Neon Nights',
-        faultId: 'DOOR_OPEN_TILT',
-        rng: () => 0.4,
-      }),
-    ).toBe('Service call on Neon Nights — door open tilt.');
+    const custom = buildRadioServiceCall({
+      themeName: 'Dragon Link',
+      faultId: 'TOUCH_DRIFT',
+      introId: 'intro_can_i_get_a_tech',
+    });
+    expect(custom.text).toBe("Can I get a tech at Dragon Link — touchscreen isn't working right.");
+    expect(custom.clauses).toEqual([
+      'Can I get a tech',
+      'at Dragon Link',
+      "touchscreen isn't working right.",
+    ]);
 
     expect(
       buildRadioServiceCallText({
         themeName: undefined,
         faultId: 'PSU_FAULT',
-        rng: () => 0.9,
+        introId: 'intro_service_call',
       }),
-    ).toBe('Tech to the floor — power supply fault.');
+    ).toBe('Service call on the floor — machine went dark.');
   });
 
   it('never repeats the same speaker twice in a row when multiple voices exist', () => {
@@ -227,8 +253,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
     expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
-    expect(snap.clausesPerVoice).toBe(13); // Dragon Link + the floor (Neon Nights maps to loc_the_floor) + 11 faults
-    expect(snap.targetClauses).toBe(6 * 13);
+    expect(snap.clausesPerVoice).toBe(19); // 6 intros + Dragon Link + the floor (2) + 11 faults
+    expect(snap.targetClauses).toBe(6 * 19);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
@@ -236,7 +262,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.activePoolSize).toBe(27);
     expect(snap.warmPoolSize).toBe(27);
     expect(snap.standbyTargetVoices).toBe(0);
-    expect(snap.targetClauses).toBe(27 * 13);
+    expect(snap.targetClauses).toBe(27 * 19);
 
     // Reset module flags cleanly for any subsequent test
     setRadioUseAllVoices(false);
@@ -278,7 +304,16 @@ describe('radioAudio pure helpers & headless safety', () => {
   });
 
   it('sanitizes, updates, and resets live radio tuning parameters safely', () => {
-    expect(sanitizeRadioTuning({ clausePauseSec: 5, speedScale: 0.1, pitchCents: 9999, hissLevel: -1 })).toEqual({
+    expect(
+      sanitizeRadioTuning({
+        introPauseSec: 2,
+        clausePauseSec: 5,
+        speedScale: 0.1,
+        pitchCents: 9999,
+        hissLevel: -1,
+      }),
+    ).toEqual({
+      introPauseSec: 0.6,
       clausePauseSec: 1.0,
       speedScale: 0.7,
       pitchCents: 600,
@@ -287,7 +322,13 @@ describe('radioAudio pure helpers & headless safety', () => {
       hissLevel: 0,
     });
 
-    const updated = setRadioTuning({ clausePauseSec: 0.42, speedScale: 1.12, pitchCents: -150 });
+    const updated = setRadioTuning({
+      introPauseSec: 0.08,
+      clausePauseSec: 0.42,
+      speedScale: 1.12,
+      pitchCents: -150,
+    });
+    expect(updated.introPauseSec).toBe(0.08);
     expect(updated.clausePauseSec).toBe(0.42);
     expect(updated.speedScale).toBe(1.12);
     expect(updated.pitchCents).toBe(-150);
@@ -295,6 +336,24 @@ describe('radioAudio pure helpers & headless safety', () => {
 
     const reset = resetRadioTuning();
     expect(reset).toEqual(DEFAULT_RADIO_TUNING);
+  });
+
+  it('trims leading and trailing silence cleanly without mutating source samples', () => {
+    const sr = 1000;
+    const raw = new Float32Array(200);
+    for (let i = 80; i < 120; i += 1) raw[i] = 0.5;
+    const trimmed = trimPcmSilence(raw, sr, { threshold: 0.01, padSec: 0.01, fadeSec: 0.004 });
+    // 40 speech samples + 10 pad before + 10 pad after = 60 samples
+    expect(trimmed.length).toBe(60);
+    expect(trimmed[0]).toBe(0); // fade-in starts at zero
+    expect(trimmed[trimmed.length - 1]).toBe(0); // fade-out ends at zero
+    expect(trimmed[30]).toBe(0.5); // speech core intact
+    expect(raw[80]).toBe(0.5); // source untouched
+
+    // Silent input falls back to a short bounded slice; empty input returns empty
+    const silent = new Float32Array(300);
+    expect(trimPcmSilence(silent, sr).length).toBe(50);
+    expect(trimPcmSilence(new Float32Array(0), sr).length).toBe(0);
   });
 
   it('no-ops cleanly in headless Node/Vitest without Worker or speechSynthesis', async () => {
@@ -316,14 +375,18 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(getNeuralVoiceStatus().status).toBe('off');
   });
 
-  it('derives exhaustive unique radio location and fault clauses for pre-baking', () => {
+  it('derives exhaustive unique radio intro, location, and fault clauses for pre-baking', () => {
+    expect(ALL_RADIO_INTRO_CLAUSES.length).toBe(6);
     expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
     expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
     const allIds = [
+      ...ALL_RADIO_INTRO_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_FAULT_CLAUSES.map((c) => c.id),
     ];
     expect(new Set(allIds).size).toBe(allIds.length);
+    expect(ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === 'loc_the_floor')?.text).toBe('on the floor');
+    expect(ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === 'loc_dragons_pearl')?.text).toBe("at Dragon's Pearl");
 
     expect(resolveLocationClauseId("Dragon's Pearl")).toBe('loc_dragons_pearl');
     expect(resolveLocationClauseId('Aces & Faces')).toBe('loc_aces_and_faces');
