@@ -349,7 +349,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
           speakerName: 'Tech',
           delayBeforeMs: delayMs,
           bypassPoolCap: true,
-          force: true,
+          force: false,
           onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
         });
         callbacks.onAnnounce?.(`[AUDIO LAB] Call + Roger (${(delayMs / 1000).toFixed(1)}s delay)`);

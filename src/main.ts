@@ -759,6 +759,7 @@ export const hud = initHud({
   onSave: () => gameScene.manualSave(),
   onReset: () => {
     respondedRadioCallIds.clear();
+    activeSpokenRadioCallId = null;
     clearActivePlacement();
     gameScene.resetFloor();
     hud.setSpeedDisplay(gameScene.getSimState().speed);
@@ -1303,6 +1304,7 @@ export const hud = initHud({
       hud.announce('[DEBUG] Queued 3 sequential radio calls');
     },
     onStopRadio: () => {
+      activeSpokenRadioCallId = null;
       stopRadioCalls();
       hud.announce('[DEBUG] Radio queue stopped');
     },
@@ -1321,6 +1323,7 @@ export const hud = initHud({
 
 const respondedRadioCallIds = new Set<string>();
 const MAX_RESPONDED_RADIO_CALL_IDS = 100;
+let activeSpokenRadioCallId: string | null = null;
 
 gameScene.setRadioEventHandler((ev) => {
   if (ev.kind === 'call_tech') {
@@ -1335,6 +1338,9 @@ gameScene.setRadioEventHandler((ev) => {
       themeName: ev.themeName,
       spokenName: ev.spokenName,
       faultId: ev.faultId,
+      onStart: () => {
+        activeSpokenRadioCallId = ev.id;
+      },
       isStillRelevant: () =>
         gameScene.getSimState().machines.some((m) => m.id === ev.machineId && m.state === 'FAULTED'),
     });
@@ -1352,7 +1358,11 @@ gameScene.setRadioEventHandler((ev) => {
       voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),
       speakerName: ev.speakerName,
       delayBeforeMs: sampleRogerDelayMs(getRadioTuning()),
+      onStart: () => {
+        if (activeSpokenRadioCallId === ev.callId) activeSpokenRadioCallId = null;
+      },
       isStillRelevant: () =>
+        Boolean(ev.callId && activeSpokenRadioCallId === ev.callId) &&
         gameScene.getSimState().tickets.some((t) => t.machineId === ev.machineId && t.status !== 'RESOLVED'),
     });
   }

@@ -175,6 +175,7 @@ export interface RadioCallOptions {
   readonly delayBeforeMs?: number;
   readonly tuning?: Partial<RadioTuningConfig>;
   readonly isStillRelevant?: () => boolean;
+  readonly onStart?: () => void;
   readonly onError?: (reason: string) => void;
 }
 
@@ -931,6 +932,7 @@ async function playBakedCall(
   tuning: RadioTuningConfig,
   speakerName?: string,
   isStillRelevant?: () => boolean,
+  onStart?: () => void,
 ): Promise<boolean> {
   const locFile = bakedManifest?.clips[voice.id]?.[locId];
   const fltFile = bakedManifest?.clips[voice.id]?.[fltId];
@@ -955,6 +957,7 @@ async function playBakedCall(
   activeBus = bus;
 
   const bakedRole = NEURAL_RADIO_VOICES.find((v) => v.id === voice.id)?.role;
+  onStart?.();
   notifyCaption({
     text,
     engine: 'neural',
@@ -1372,6 +1375,7 @@ async function playNeuralCall(
   bypassPoolCap: boolean,
   speakerName?: string,
   isStillRelevant?: () => boolean,
+  onStart?: () => void,
 ): Promise<void> {
   const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
   const clauses = expanded.clauses;
@@ -1423,6 +1427,7 @@ async function playNeuralCall(
   copy.set(samples);
   buffer.copyToChannel(copy, 0);
 
+  onStart?.();
   notifyCaption({
     text,
     engine: 'neural',
@@ -1471,6 +1476,7 @@ function playWebSpeechCall(
   force: boolean,
   tuning: RadioTuningConfig,
   speakerName?: string,
+  onStart?: () => void,
 ): Promise<void> {
   return new Promise((resolve) => {
     if (
@@ -1523,6 +1529,7 @@ function playWebSpeechCall(
         recordRecentVoice(recentOsVoiceURIs, chosenVoice.voiceURI);
       }
 
+      onStart?.();
       notifyCaption({
         text,
         engine: 'webspeech',
@@ -1853,6 +1860,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         }
       }
 
+      const enhancedOnly = getAudioPrefs().radioEnhancedVoices;
       const lastVoiceId =
         recentNeuralVoiceIds.length > 0
           ? recentNeuralVoiceIds[recentNeuralVoiceIds.length - 1]
@@ -1875,24 +1883,35 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
               tuning,
               opts.speakerName,
               () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+              opts.onStart,
             );
             if (ok) return;
           } else {
             try {
-              await playNeuralCall(trimmed, chosen.id, token, force, tuning, false, opts.speakerName, () =>
-                !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+              await playNeuralCall(
+                trimmed,
+                chosen.id,
+                token,
+                force,
+                tuning,
+                false,
+                opts.speakerName,
+                () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+                opts.onStart,
               );
               return;
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
               opts.onError?.(msg);
+              if (enhancedOnly) {
+                return;
+              }
             }
           }
         }
       }
 
       if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
-      const enhancedOnly = getAudioPrefs().radioEnhancedVoices;
       if (neuralStatus === 'ready' && worker) {
         try {
           await playNeuralCall(
@@ -1904,6 +1923,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
             bypassPoolCap,
             opts.speakerName,
             () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+            opts.onStart,
           );
           return;
         } catch (err) {
@@ -1923,7 +1943,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         return;
       }
       if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
-      await playWebSpeechCall(trimmed, token, force, tuning, opts.speakerName);
+      await playWebSpeechCall(trimmed, token, force, tuning, opts.speakerName, opts.onStart);
     },
   }).then(() => undefined);
 }
