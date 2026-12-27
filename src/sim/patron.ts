@@ -202,7 +202,6 @@ export function tickPatrons(state: SimState, dtSec: number): void {
               faultRollElapsedSec: 0,
               frustrationSec: 0,
             };
-            promotePendingOosOnSeatClear(state, machine.id);
             const [cashier] = getOnDutyRoomStaff(state, 'main_cage');
             if (cashier) {
               appendTechLog(
@@ -215,6 +214,7 @@ export function tickPatrons(state: SimState, dtSec: number): void {
               );
             }
             sendPatronLeaving(patron, state.grid);
+            promotePendingOosOnSeatClear(state, machine.id);
           }
         }
         survivors.push(patron);
