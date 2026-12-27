@@ -1,6 +1,7 @@
 import { getActivePaSpeechId, isPaSpeaking, onPaSpeakingChange, stopPaSpeech } from '../audio/paVoice';
+import { getActiveRadioCaption, onRadioCaptionChange, stopRadioCalls } from '../audio/radioAudio';
 import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
-import type { AudioPrefs } from '../audio/sfx';
+import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
 import { applyGraphicsPreset } from '../render/graphicsSettings';
 import type { GraphicsConfig, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
@@ -157,6 +158,7 @@ export interface HudCallbacks {
   onSetRadioEnabled?: (enabled: boolean) => void;
   onSetRadioVolume?: (volume: number) => void;
   onSetRadioEnhancedVoices?: (enabled: boolean) => void;
+  onSetRadioRogerBeep?: (style: RadioRogerBeep) => void;
   onTestRadio?: () => void;
   variant?: GameVariant;
   debugCallbacks?: DebugPanelCallbacks;
@@ -206,7 +208,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.1';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -360,6 +362,79 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     syncPaTickerSpeaking();
   });
 
+  const radioTickerEl = createEl('div', 'hud-radio-ticker');
+  radioTickerEl.setAttribute('role', 'status');
+  radioTickerEl.setAttribute('aria-live', 'polite');
+  radioTickerEl.hidden = true;
+  const radioIconWrap = createEl('span', 'hud-radio-icon');
+  radioIconWrap.setAttribute('aria-hidden', 'true');
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const radioSvg = document.createElementNS(svgNs, 'svg');
+  radioSvg.setAttribute('viewBox', '0 0 24 24');
+  radioSvg.setAttribute('width', '15');
+  radioSvg.setAttribute('height', '15');
+  radioSvg.setAttribute('fill', 'none');
+  radioSvg.setAttribute('stroke', 'currentColor');
+  radioSvg.setAttribute('stroke-width', '2');
+  radioSvg.setAttribute('stroke-linecap', 'round');
+  radioSvg.setAttribute('stroke-linejoin', 'round');
+  const antLine = document.createElementNS(svgNs, 'line');
+  antLine.setAttribute('x1', '9');
+  antLine.setAttribute('y1', '2');
+  antLine.setAttribute('x2', '9');
+  antLine.setAttribute('y2', '7');
+  const bodyRect = document.createElementNS(svgNs, 'rect');
+  bodyRect.setAttribute('x', '6');
+  bodyRect.setAttribute('y', '7');
+  bodyRect.setAttribute('width', '12');
+  bodyRect.setAttribute('height', '15');
+  bodyRect.setAttribute('rx', '2');
+  const screenRect = document.createElementNS(svgNs, 'rect');
+  screenRect.setAttribute('x', '9');
+  screenRect.setAttribute('y', '10');
+  screenRect.setAttribute('width', '6');
+  screenRect.setAttribute('height', '3.5');
+  screenRect.setAttribute('rx', '0.5');
+  const grill1 = document.createElementNS(svgNs, 'line');
+  grill1.setAttribute('x1', '9');
+  grill1.setAttribute('y1', '16.5');
+  grill1.setAttribute('x2', '15');
+  grill1.setAttribute('y2', '16.5');
+  const grill2 = document.createElementNS(svgNs, 'line');
+  grill2.setAttribute('x1', '9');
+  grill2.setAttribute('y1', '19');
+  grill2.setAttribute('x2', '15');
+  grill2.setAttribute('y2', '19');
+  radioSvg.append(antLine, bodyRect, screenRect, grill1, grill2);
+  radioIconWrap.append(radioSvg);
+
+  const radioTxDot = createEl('span', 'hud-radio-tx-dot');
+  radioTxDot.setAttribute('aria-hidden', 'true');
+  const radioTextEl = createEl('span', 'hud-pa-text', '');
+  radioTickerEl.append(radioIconWrap, radioTxDot, radioTextEl);
+  radioTickerEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    radioTickerEl.hidden = true;
+    stopRadioCalls();
+  });
+
+  const applyRadioCaption = (cap: ReturnType<typeof getActiveRadioCaption>): void => {
+    if (!cap || !currentAudio.radioEnabled) {
+      radioTickerEl.hidden = true;
+      radioTickerEl.dataset.speaking = 'false';
+      return;
+    }
+    radioTextEl.textContent = cap.text;
+    radioTickerEl.dataset.engine = cap.engine;
+    radioTickerEl.dataset.speaking = 'true';
+    radioTickerEl.hidden = false;
+  };
+  applyRadioCaption(getActiveRadioCaption());
+  const unsubscribeRadioCaption = onRadioCaptionChange(applyRadioCaption);
+
+  const tickerStack = createEl('div', 'hud-ticker-stack');
+  tickerStack.append(paTickerEl, radioTickerEl);
+
   const diagnosticModal = createDiagnosticModal({
     onStartSession: (machineId, techId) => callbacks.onStartDiagnostic?.(machineId, techId) ?? null,
     onRunAction: (machineId, actionId) =>
@@ -407,6 +482,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetRadioEnabled: (enabled) => callbacks.onSetRadioEnabled?.(enabled),
     onSetRadioVolume: (volume) => callbacks.onSetRadioVolume?.(volume),
     onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
+    onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
     onTestRadio: () => callbacks.onTestRadio?.(),
   }, currentAudio);
   settingsDrawer.body.append(settingsPanel.element);
@@ -1039,7 +1115,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   });
 
   bottomWrap.append(inspector.element, entityCard.element, statusEl, bottomBar);
-  overlay.append(topRow, paTickerEl, bottomWrap);
+  overlay.append(topRow, tickerStack, bottomWrap);
   mountTarget.append(overlay, fpsPill, buildDrawer.element, staffDrawer.element, opsDrawer.element, policiesDrawer.element, settingsDrawer.element, diagnosticModal.element, auditReportModal.element);
   if (debugDrawer) mountTarget.append(debugDrawer.element);
 
@@ -1328,6 +1404,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       paTickerEl.dataset.speaking = 'false';
       paTickerEl.hidden = true;
     }
+    if (!prefs.radioEnabled) {
+      radioTickerEl.dataset.speaking = 'false';
+      radioTickerEl.hidden = true;
+    }
   }
 
   function updateGraphicsConfig(config: GraphicsConfig): void {
@@ -1339,6 +1419,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   function destroy(): void {
     unsubscribePaSpeaking();
+    unsubscribeRadioCaption();
     settingsPanel.destroy();
     window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);

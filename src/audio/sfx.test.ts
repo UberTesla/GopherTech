@@ -58,6 +58,7 @@ describe('sfx helpers & headless safety', () => {
       radioEnabled: false,
       radioVolume: 2.5,
       radioEnhancedVoices: true,
+      radioRogerBeep: 'motorola_mdc',
     });
     expect(clamped).toEqual({
       muted: DEFAULT_AUDIO_PREFS.muted,
@@ -72,7 +73,13 @@ describe('sfx helpers & headless safety', () => {
       radioEnabled: false,
       radioVolume: 1,
       radioEnhancedVoices: true,
+      radioRogerBeep: 'motorola_mdc',
     });
+
+    // Invalid roger beep falls back to default
+    expect(sanitizeAudioPrefs({ radioRogerBeep: 'laser_pew' }).radioRogerBeep).toBe(
+      DEFAULT_AUDIO_PREFS.radioRogerBeep,
+    );
 
     // Non-finite numbers fall back to defaults
     const nonFinite = sanitizeAudioPrefs({

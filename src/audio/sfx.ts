@@ -33,6 +33,25 @@ export const PA_INTERCOM_CUES: readonly SfxCue[] = [
   'pa_key_close',
 ];
 
+export type RadioRogerBeep =
+  | 'analog_click'
+  | 'motorola_tpt'
+  | 'motorola_mdc'
+  | 'classic_k'
+  | 'dual_pip'
+  | 'off';
+
+export const RADIO_ROGER_BEEP_OPTIONS: readonly { value: RadioRogerBeep; label: string }[] = [
+  { value: 'analog_click', label: 'Analog Click' },
+  { value: 'motorola_tpt', label: 'Motorola Chirp (TPT)' },
+  { value: 'motorola_mdc', label: 'Motorola Squawk (MDC)' },
+  { value: 'classic_k', label: 'Classic Radio Beep' },
+  { value: 'dual_pip', label: 'Dual-Tone Roger' },
+  { value: 'off', label: 'None' },
+];
+
+const VALID_ROGER_BEEPS = new Set<string>(RADIO_ROGER_BEEP_OPTIONS.map((o) => o.value));
+
 export interface AudioPrefs {
   readonly muted: boolean;
   readonly volume: number;
@@ -46,6 +65,7 @@ export interface AudioPrefs {
   readonly radioEnabled: boolean;
   readonly radioVolume: number;
   readonly radioEnhancedVoices: boolean;
+  readonly radioRogerBeep: RadioRogerBeep;
 }
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
@@ -61,6 +81,7 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   radioEnabled: true,
   radioVolume: 0.85,
   radioEnhancedVoices: false,
+  radioRogerBeep: 'analog_click',
 };
 
 const KA_CHING_COOLDOWN_MS = 350;
@@ -141,6 +162,10 @@ export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
       typeof obj.radioEnhancedVoices === 'boolean'
         ? obj.radioEnhancedVoices
         : DEFAULT_AUDIO_PREFS.radioEnhancedVoices,
+    radioRogerBeep:
+      typeof obj.radioRogerBeep === 'string' && VALID_ROGER_BEEPS.has(obj.radioRogerBeep)
+        ? (obj.radioRogerBeep as RadioRogerBeep)
+        : DEFAULT_AUDIO_PREFS.radioRogerBeep,
   };
 }
 
@@ -415,6 +440,12 @@ export function setRadioVolume(volume: number): void {
 
 export function setRadioEnhancedVoices(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, radioEnhancedVoices: enabled };
+  persistPrefs();
+}
+
+export function setRadioRogerBeep(style: RadioRogerBeep): void {
+  if (!VALID_ROGER_BEEPS.has(style)) return;
+  audioPrefs = { ...audioPrefs, radioRogerBeep: style };
   persistPrefs();
 }
 

@@ -1,7 +1,8 @@
 import { getAvailablePaVoices, isPaVoiceSupported, onVoicesChanged } from '../audio/paVoice';
 import { getNeuralVoiceStatus, onRadioStatusChange } from '../audio/radioAudio';
 import type { RadioStatusSnapshot } from '../audio/radioAudio';
-import type { AudioPrefs } from '../audio/sfx';
+import { RADIO_ROGER_BEEP_OPTIONS } from '../audio/sfx';
+import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
 
 export interface AudioSettingsCallbacks {
   onSetAudioMuted?: (muted: boolean) => void;
@@ -17,6 +18,7 @@ export interface AudioSettingsCallbacks {
   onSetRadioEnabled?: (enabled: boolean) => void;
   onSetRadioVolume?: (volume: number) => void;
   onSetRadioEnhancedVoices?: (enabled: boolean) => void;
+  onSetRadioRogerBeep?: (style: RadioRogerBeep) => void;
   onTestRadio?: () => void;
 }
 
@@ -216,6 +218,24 @@ export function createAudioSettingsSection(
   const radioStatusBadge = createEl('span', 'hud-settings-radio-status', 'Off');
   radioStatusRow.append(radioStatusBadge);
 
+  const rogerRow = createEl('label', 'hud-settings-row');
+  rogerRow.append(createEl('span', 'hud-settings-row-label', 'Roger Beep'));
+  const rogerSelect = document.createElement('select');
+  rogerSelect.className = 'hud-settings-select hud-settings-voice-select';
+  rogerSelect.setAttribute('aria-label', 'Radio roger beep style');
+  for (const optDef of RADIO_ROGER_BEEP_OPTIONS) {
+    const opt = document.createElement('option');
+    opt.value = optDef.value;
+    opt.textContent = optDef.label;
+    rogerSelect.append(opt);
+  }
+  rogerSelect.addEventListener('change', (e) => {
+    e.stopPropagation();
+    const match = RADIO_ROGER_BEEP_OPTIONS.find((o) => o.value === rogerSelect.value);
+    if (match) callbacks.onSetRadioRogerBeep?.(match.value);
+  });
+  rogerRow.append(rogerSelect);
+
   const applyRadioStatus = (snap: RadioStatusSnapshot): void => {
     const formatted = formatRadioStatus(snap);
     radioStatusBadge.textContent = formatted.text;
@@ -263,6 +283,7 @@ export function createAudioSettingsSection(
     radioEnhancedRow.row,
     radioHelper,
     radioStatusRow,
+    rogerRow,
   );
   audioSection.append(audioHead, audioRows, audioFooter);
 
@@ -294,6 +315,9 @@ export function createAudioSettingsSection(
     if (document.activeElement !== radioVolRow.slider) radioVolRow.slider.value = String(radioPct);
     radioVolRow.valEl.textContent = `${radioPct}%`;
     radioEnhancedRow.input.checked = prefs.radioEnhancedVoices;
+    if (document.activeElement !== rogerSelect) {
+      rogerSelect.value = prefs.radioRogerBeep;
+    }
   }
 
   function destroy(): void {

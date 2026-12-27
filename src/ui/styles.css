@@ -907,14 +907,71 @@ button.hud-mode-badge {
   }
 }
 
-.gfx-no-hud-fx .hud-pa-ticker {
+.gfx-no-hud-fx .hud-pa-ticker,
+.gfx-no-hud-fx .hud-radio-ticker {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   box-shadow: none !important;
 }
 
+.hud-ticker-stack {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-radio-ticker {
+  pointer-events: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-inline-size: min(640px, calc(100vw - 28px));
+  padding: 5px 12px;
+  border: 1px solid #34d399;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(6, 40, 32, 0.94), rgba(4, 24, 20, 0.92));
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.42);
+  backdrop-filter: blur(6px);
+  color: #d1fae5;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hud-radio-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  color: #6ee7b7;
+}
+
+.hud-radio-tx-dot {
+  flex-shrink: 0;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.hud-radio-ticker[data-speaking='true'] .hud-radio-tx-dot {
+  opacity: 1;
+  animation: hud-pa-pulse 1.1s ease-in-out infinite;
+}
+
+.gfx-reduced-motion .hud-radio-ticker[data-speaking='true'] .hud-radio-tx-dot {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
 @media (max-width: 599px) {
-  .hud-pa-ticker {
+  .hud-pa-ticker,
+  .hud-radio-ticker {
     font-size: 0.7rem;
     padding: 4px 10px;
   }

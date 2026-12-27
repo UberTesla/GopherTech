@@ -28,6 +28,8 @@ interface WorkerRequestMessage {
   readonly type: 'init' | 'speak';
   readonly id?: number;
   readonly text?: string;
+  readonly clauses?: string[];
+  readonly pauseSec?: number;
   readonly voice?: string;
   readonly speed?: number;
 }
@@ -92,7 +94,7 @@ async function ensureModel(): Promise<KokoroModelInstance> {
 }
 
 workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessage>) => {
-  const { type, id, text, voice, speed = 1.0 } = event.data ?? {};
+  const { type, id, text, clauses, pauseSec = 0.28, voice, speed = 1.0 } = event.data ?? {};
 
   void (async () => {
     try {
@@ -101,16 +103,50 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         return;
       }
 
-      if (type === 'speak' && typeof id === 'number' && typeof text === 'string' && typeof voice === 'string') {
+      if (type === 'speak' && typeof id === 'number' && typeof voice === 'string') {
+        const parts =
+          Array.isArray(clauses) && clauses.length > 0
+            ? clauses.filter((c) => typeof c === 'string' && c.trim().length > 0)
+            : typeof text === 'string' && text.trim().length > 0
+              ? [text]
+              : [];
+        if (parts.length === 0) {
+          throw new Error('Empty radio call text.');
+        }
+
         const model = await ensureModel();
-        const audio = await model.generate(text, { voice, speed });
-        const samples = audio.audio;
+        let samples: Float32Array;
+        let sampleRate = 24000;
+
+        if (parts.length === 1) {
+          const audio = await model.generate(parts[0], { voice, speed });
+          samples = audio.audio;
+          sampleRate = audio.sampling_rate;
+        } else {
+          const chunks: Float32Array[] = [];
+          for (const part of parts) {
+            const audio = await model.generate(part, { voice, speed });
+            sampleRate = audio.sampling_rate;
+            chunks.push(audio.audio);
+          }
+          const gapLen = Math.max(0, Math.round(sampleRate * Math.max(0, Math.min(1, pauseSec))));
+          const totalLen =
+            chunks.reduce((sum, c) => sum + c.length, 0) + gapLen * (chunks.length - 1);
+          const combined = new Float32Array(totalLen);
+          let offset = 0;
+          for (let i = 0; i < chunks.length; i += 1) {
+            combined.set(chunks[i], offset);
+            offset += chunks[i].length + gapLen;
+          }
+          samples = combined;
+        }
+
         workerScope.postMessage(
           {
             type: 'audio',
             id,
             samples,
-            sampleRate: audio.sampling_rate,
+            sampleRate,
           },
           [samples.buffer],
         );

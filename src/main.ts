@@ -7,6 +7,7 @@ import {
   disableNeuralVoices,
   enableNeuralVoices,
   initRadioAudio,
+  previewRogerBeep,
   speakRadioCall,
   stopRadioCalls,
 } from './audio/radioAudio';
@@ -24,6 +25,7 @@ import {
   setPaVolume,
   setRadioEnabled,
   setRadioEnhancedVoices,
+  setRadioRogerBeep,
   setRadioVolume,
   setVolume,
 } from './audio/sfx';
@@ -390,6 +392,11 @@ export const hud = initHud({
       hud.announce('Switched to standard radio voices');
     }
   },
+  onSetRadioRogerBeep: (style) => {
+    setRadioRogerBeep(style);
+    hud.updateAudioPrefs(getAudioPrefs());
+    void previewRogerBeep(style);
+  },
   onTestRadio: () => {
     const sampleMachine = gameScene.getSimState().machines[0];
     const line = buildRadioServiceCallText({
@@ -407,7 +414,6 @@ export const hud = initHud({
       hud.announce(`Test Radio blocked: ${why}`);
       return;
     }
-    hud.announce(`Radio: "${line}"`);
     void speakRadioCall(line, {
       force: true,
       onError: (reason) => hud.announce(`Radio error: ${reason}`),

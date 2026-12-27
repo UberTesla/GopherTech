@@ -5,6 +5,7 @@ import {
   isAudioSuppressed,
   onAudioInterrupt,
 } from './sfx';
+import type { RadioRogerBeep } from './sfx';
 import type { FaultId } from '../sim/types';
 
 export interface NeuralRadioVoice {
@@ -30,6 +31,12 @@ export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
 export interface RadioStatusSnapshot {
   readonly status: NeuralVoiceStatus;
   readonly error?: string;
+}
+
+export interface ActiveRadioCaption {
+  readonly text: string;
+  readonly engine: 'neural' | 'webspeech';
+  readonly voiceLabel?: string;
 }
 
 export interface RadioCallOptions {
@@ -61,7 +68,9 @@ const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
 ];
 
 const MAX_PENDING_CALLS = 4;
-const WEB_SPEECH_WATCHDOG_MIN_MS = 4000;
+const NEURAL_CLAUSE_PAUSE_SEC = 0.28;
+const WEB_SPEECH_CLAUSE_PAUSE_MS = 260;
+const WEB_SPEECH_WATCHDOG_MIN_MS = 4500;
 const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
 
 export function normalizeRadioThemeName(themeName?: string, spokenName?: string): string {
@@ -93,6 +102,16 @@ export function formatRadioFaultLabel(faultId?: FaultId | null, symptomLabel?: s
     .toLowerCase();
 }
 
+export function splitRadioCallClauses(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  const parts = trimmed
+    .split(/\s*(?:—|–|\.{3,}|…)\s*/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  return parts.length > 0 ? parts : [trimmed];
+}
+
 export function buildRadioServiceCallText(opts: {
   themeName?: string;
   spokenName?: string;
@@ -105,14 +124,14 @@ export function buildRadioServiceCallText(opts: {
   const isFloorFallback = theme === 'the floor';
   const templates = isFloorFallback
     ? [
-        `Slot tech needed on the floor, ${faultLabel}.`,
-        `Service call on the floor, ${faultLabel}.`,
-        `Can we get a tech on the floor for a ${faultLabel}?`,
+        `Slot tech needed on the floor — ${faultLabel}.`,
+        `Service call on the floor — ${faultLabel}.`,
+        `Tech to the floor — ${faultLabel}.`,
       ]
     : [
-        `Slot tech needed at ${theme}, ${faultLabel}.`,
-        `Service call on ${theme}, ${faultLabel}.`,
-        `Can we get a tech to ${theme} for a ${faultLabel}?`,
+        `Slot tech needed at ${theme} — ${faultLabel}.`,
+        `Service call on ${theme} — ${faultLabel}.`,
+        `Tech to ${theme} — ${faultLabel}.`,
       ];
   const raw = opts.rng ? opts.rng() : Math.random();
   const idx = Math.max(0, Math.min(templates.length - 1, Math.floor(raw * templates.length)));
@@ -152,6 +171,7 @@ let initialized = false;
 let worker: Worker | null = null;
 let neuralStatus: NeuralVoiceStatus = 'off';
 let neuralError: string | undefined;
+let activeCaption: ActiveRadioCaption | null = null;
 let requestCounter = 0;
 let lastNeuralVoiceId: string | null = null;
 let lastOsVoiceURI: string | null = null;
@@ -164,9 +184,11 @@ let activeVoiceSource: AudioBufferSourceNode | null = null;
 let activeHissSource: AudioBufferSourceNode | null = null;
 let activeBus: RadioBusNodes | null = null;
 let activeTimer: number | null = null;
+let activeClauseTimer: number | null = null;
 
 const pending = new Map<number, PendingSynthesis>();
 const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
+const captionListeners = new Set<(caption: ActiveRadioCaption | null) => void>();
 
 function notifyStatus(status: NeuralVoiceStatus, error?: string): void {
   neuralStatus = status;
@@ -181,14 +203,36 @@ function notifyStatus(status: NeuralVoiceStatus, error?: string): void {
   }
 }
 
+function notifyCaption(caption: ActiveRadioCaption | null): void {
+  activeCaption = caption;
+  for (const cb of captionListeners) {
+    try {
+      cb(caption);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
 export function getNeuralVoiceStatus(): RadioStatusSnapshot {
   return neuralError ? { status: neuralStatus, error: neuralError } : { status: neuralStatus };
+}
+
+export function getActiveRadioCaption(): ActiveRadioCaption | null {
+  return activeCaption;
 }
 
 export function onRadioStatusChange(cb: (snapshot: RadioStatusSnapshot) => void): () => void {
   statusListeners.add(cb);
   return () => {
     statusListeners.delete(cb);
+  };
+}
+
+export function onRadioCaptionChange(cb: (caption: ActiveRadioCaption | null) => void): () => void {
+  captionListeners.add(cb);
+  return () => {
+    captionListeners.delete(cb);
   };
 }
 
@@ -244,8 +288,37 @@ function createRadioBus(ctx: AudioContext, lowFreq = 340, highFreq = 2900): Radi
   };
 }
 
-function playSquelch(ctx: AudioContext, dest: AudioNode, when: number, isClosing: boolean): number {
-  const duration = isClosing ? 0.065 : 0.045;
+function scheduleTone(
+  ctx: AudioContext,
+  dest: AudioNode,
+  when: number,
+  freq: number,
+  dur: number,
+  peakGain: number,
+  type: OscillatorType = 'sine',
+): void {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, when);
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(peakGain, when + 0.003);
+  gain.gain.setValueAtTime(peakGain, Math.max(when + 0.003, when + dur - 0.006));
+  gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  osc.connect(gain);
+  gain.connect(dest);
+  osc.start(when);
+  osc.stop(when + dur + 0.01);
+}
+
+function playSquelch(
+  ctx: AudioContext,
+  dest: AudioNode,
+  when: number,
+  isClosing: boolean,
+  durationOverride?: number,
+): number {
+  const duration = durationOverride ?? (isClosing ? 0.065 : 0.045);
   const src = ctx.createBufferSource();
   src.buffer = getNoiseBuffer(ctx);
 
@@ -268,6 +341,67 @@ function playSquelch(ctx: AudioContext, dest: AudioNode, when: number, isClosing
   return duration;
 }
 
+function playRogerBeep(
+  ctx: AudioContext,
+  dest: AudioNode,
+  when: number,
+  style: RadioRogerBeep,
+): number {
+  switch (style) {
+    case 'off':
+      return 0;
+    case 'analog_click':
+      return playSquelch(ctx, dest, when, true, 0.065);
+    case 'motorola_tpt': {
+      // Three-tone crisp Motorola talk-permit chirp (910 / 1360 / 1820 Hz)
+      const tones = [910, 1360, 1820];
+      let t = when;
+      for (const freq of tones) {
+        scheduleTone(ctx, dest, t, freq, 0.028, 0.14, 'square');
+        t += 0.038;
+      }
+      const tail = playSquelch(ctx, dest, t, true, 0.04);
+      return t + tail - when;
+    }
+    case 'motorola_mdc': {
+      // Classic Motorola MDC-1200 digital data-burst squawk (1200 / 1800 Hz FSK)
+      const bitDur = 0.0085;
+      const pattern = [1200, 1800, 1200, 1800, 1800, 1200, 1800, 1200, 1200, 1800, 1200, 1800, 1800];
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      let t = when;
+      osc.frequency.setValueAtTime(pattern[0], t);
+      for (let i = 1; i < pattern.length; i += 1) {
+        t += bitDur;
+        osc.frequency.setValueAtTime(pattern[i], t);
+      }
+      const burstDur = pattern.length * bitDur;
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.linearRampToValueAtTime(0.11, when + 0.004);
+      gain.gain.setValueAtTime(0.11, when + burstDur - 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + burstDur);
+      osc.connect(gain);
+      gain.connect(dest);
+      osc.start(when);
+      osc.stop(when + burstDur + 0.01);
+      const tail = playSquelch(ctx, dest, when + burstDur + 0.008, true, 0.04);
+      return burstDur + 0.008 + tail;
+    }
+    case 'classic_k': {
+      scheduleTone(ctx, dest, when, 1050, 0.075, 0.14, 'sine');
+      const tail = playSquelch(ctx, dest, when + 0.08, true, 0.04);
+      return 0.08 + tail;
+    }
+    case 'dual_pip': {
+      scheduleTone(ctx, dest, when, 1480, 0.045, 0.12, 'triangle');
+      scheduleTone(ctx, dest, when + 0.055, 1046, 0.045, 0.12, 'triangle');
+      const tail = playSquelch(ctx, dest, when + 0.105, true, 0.04);
+      return 0.105 + tail;
+    }
+  }
+}
+
 function startHiss(ctx: AudioContext, dest: AudioNode, when: number, level = 0.025): AudioBufferSourceNode {
   const src = ctx.createBufferSource();
   src.buffer = getNoiseBuffer(ctx);
@@ -286,6 +420,10 @@ function clearActiveNodes(): void {
   if (activeTimer !== null) {
     clearTimeout(activeTimer);
     activeTimer = null;
+  }
+  if (activeClauseTimer !== null) {
+    clearTimeout(activeClauseTimer);
+    activeClauseTimer = null;
   }
   if (activeVoiceSource) {
     try {
@@ -328,7 +466,7 @@ function canSpeakRadio(force: boolean): boolean {
 }
 
 function synthesizeInWorker(
-  text: string,
+  clauses: readonly string[],
   voice: NeuralRadioVoice,
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   return new Promise((resolve, reject) => {
@@ -341,7 +479,9 @@ function synthesizeInWorker(
     worker.postMessage({
       type: 'speak',
       id,
-      text,
+      text: clauses.join(' '),
+      clauses: [...clauses],
+      pauseSec: NEURAL_CLAUSE_PAUSE_SEC,
       voice: voice.id,
       speed: voice.speed,
     });
@@ -356,7 +496,8 @@ async function playNeuralCall(text: string, voiceId: string | null, token: numbe
     NEURAL_RADIO_VOICES[0];
   lastNeuralVoiceId = voice.id;
 
-  const { samples, sampleRate } = await synthesizeInWorker(text, voice);
+  const clauses = splitRadioCallClauses(text);
+  const { samples, sampleRate } = await synthesizeInWorker(clauses, voice);
   if (token !== cancelToken || !canSpeakRadio(force)) return;
 
   const ctx = await ensureUnlockedAudioContext(force);
@@ -370,6 +511,8 @@ async function playNeuralCall(text: string, voiceId: string | null, token: numbe
   copy.set(samples);
   buffer.copyToChannel(copy, 0);
 
+  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id });
+
   let cursor = ctx.currentTime + 0.03;
   const startAt = cursor;
   cursor += playSquelch(ctx, bus.input, cursor, false) + 0.04;
@@ -381,7 +524,7 @@ async function playNeuralCall(text: string, voiceId: string | null, token: numbe
   activeVoiceSource = voiceSrc;
   cursor += buffer.duration + 0.05;
 
-  const closeDur = playSquelch(ctx, bus.input, cursor, true);
+  const closeDur = playRogerBeep(ctx, bus.input, cursor, getAudioPrefs().radioRogerBeep);
   const finishAt = cursor + closeDur;
 
   const hiss = startHiss(ctx, bus.input, startAt, 0.025);
@@ -394,6 +537,7 @@ async function playNeuralCall(text: string, voiceId: string | null, token: numbe
       activeTimer = null;
       if (token === cancelToken) {
         clearActiveNodes();
+        notifyCaption(null);
       }
       resolve();
     }, waitMs) as unknown as number;
@@ -412,6 +556,7 @@ function playWebSpeechCall(text: string, token: number, force: boolean): Promise
       return;
     }
 
+    const clauses = splitRadioCallClauses(text);
     void ensureUnlockedAudioContext(force).then((ctx) => {
       if (token !== cancelToken || !canSpeakRadio(force)) {
         resolve();
@@ -437,20 +582,16 @@ function playWebSpeechCall(text: string, token: number, force: boolean): Promise
         // Ignore resume errors.
       }
 
-      const utterance = new SpeechSynthesisUtterance(text);
       const englishVoices = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith('en'));
-      if (englishVoices.length > 0) {
-        const chosen = pickNonRepeatingVoice(englishVoices, lastOsVoiceURI, (v) => v.voiceURI);
-        if (chosen) {
-          lastOsVoiceURI = chosen.voiceURI;
-          utterance.voice = chosen;
-          utterance.lang = chosen.lang;
-        }
-      } else {
-        utterance.lang = 'en-US';
+      const chosenVoice =
+        englishVoices.length > 0
+          ? pickNonRepeatingVoice(englishVoices, lastOsVoiceURI, (v) => v.voiceURI)
+          : null;
+      if (chosenVoice) {
+        lastOsVoiceURI = chosenVoice.voiceURI;
       }
-      utterance.rate = 1.04;
-      utterance.volume = Math.max(0, Math.min(1, getAudioPrefs().radioVolume));
+
+      notifyCaption({ text, engine: 'webspeech' });
 
       let finished = false;
       const finish = (): void => {
@@ -460,14 +601,18 @@ function playWebSpeechCall(text: string, token: number, force: boolean): Promise
           clearTimeout(activeTimer);
           activeTimer = null;
         }
-        if (activeUtterance === utterance) {
-          utterance.onend = null;
-          utterance.onerror = null;
+        if (activeClauseTimer !== null) {
+          clearTimeout(activeClauseTimer);
+          activeClauseTimer = null;
+        }
+        if (activeUtterance) {
+          activeUtterance.onend = null;
+          activeUtterance.onerror = null;
           activeUtterance = null;
         }
         if (token === cancelToken && ctx && ctx.state === 'running' && bus) {
           const endAt = ctx.currentTime + 0.02;
-          const closeDur = playSquelch(ctx, bus.input, endAt, true);
+          const closeDur = playRogerBeep(ctx, bus.input, endAt, getAudioPrefs().radioRogerBeep);
           if (hiss) {
             try {
               hiss.stop(endAt + closeDur + 0.02);
@@ -481,36 +626,85 @@ function playWebSpeechCall(text: string, token: number, force: boolean): Promise
             } else {
               bus?.disconnect();
             }
+            if (token === cancelToken) notifyCaption(null);
             resolve();
-          }, 180);
+          }, Math.max(160, Math.round(closeDur * 1000) + 120));
           return;
         }
         clearActiveNodes();
+        if (token === cancelToken) notifyCaption(null);
         resolve();
       };
 
-      utterance.onend = finish;
-      utterance.onerror = finish;
-      activeUtterance = utterance;
-
-      const watchdogMs = Math.round(
-        Math.max(WEB_SPEECH_WATCHDOG_MIN_MS, Math.min(WEB_SPEECH_WATCHDOG_MAX_MS, text.length * 80 + 2500)),
-      );
-      activeTimer = setTimeout(finish, watchdogMs) as unknown as number;
-
-      setTimeout(() => {
+      const speakClause = (index: number): void => {
         if (finished || token !== cancelToken || !canSpeakRadio(force)) {
           finish();
           return;
         }
+        const utterance = new SpeechSynthesisUtterance(clauses[index]);
+        if (chosenVoice) {
+          utterance.voice = chosenVoice;
+          utterance.lang = chosenVoice.lang;
+        } else {
+          utterance.lang = 'en-US';
+        }
+        utterance.rate = 1.04;
+        utterance.volume = Math.max(0, Math.min(1, getAudioPrefs().radioVolume));
+
+        utterance.onend = () => {
+          if (finished || token !== cancelToken) return;
+          if (activeUtterance === utterance) {
+            utterance.onend = null;
+            utterance.onerror = null;
+            activeUtterance = null;
+          }
+          const nextIdx = index + 1;
+          if (nextIdx >= clauses.length) {
+            finish();
+            return;
+          }
+          activeClauseTimer = setTimeout(() => {
+            activeClauseTimer = null;
+            speakClause(nextIdx);
+          }, WEB_SPEECH_CLAUSE_PAUSE_MS) as unknown as number;
+        };
+        utterance.onerror = finish;
+        activeUtterance = utterance;
+
         try {
           synth.speak(utterance);
         } catch {
           finish();
         }
-      }, Math.round((openDur + 0.04) * 1000));
+      };
+
+      const watchdogMs = Math.round(
+        Math.max(
+          WEB_SPEECH_WATCHDOG_MIN_MS,
+          Math.min(
+            WEB_SPEECH_WATCHDOG_MAX_MS,
+            text.length * 80 + 2500 + Math.max(0, clauses.length - 1) * WEB_SPEECH_CLAUSE_PAUSE_MS,
+          ),
+        ),
+      );
+      activeTimer = setTimeout(finish, watchdogMs) as unknown as number;
+
+      activeClauseTimer = setTimeout(() => {
+        activeClauseTimer = null;
+        speakClause(0);
+      }, Math.round((openDur + 0.04) * 1000)) as unknown as number;
     });
   });
+}
+
+export async function previewRogerBeep(style?: RadioRogerBeep): Promise<void> {
+  const chosen = style ?? getAudioPrefs().radioRogerBeep;
+  if (chosen === 'off' || isAudioSuppressed() || getAudioPrefs().muted) return;
+  const ctx = await ensureUnlockedAudioContext(true);
+  if (!ctx) return;
+  const bus = createRadioBus(ctx, 340, 3000);
+  const dur = playRogerBeep(ctx, bus.input, ctx.currentTime + 0.02, chosen);
+  setTimeout(() => bus.disconnect(), Math.max(200, Math.round(dur * 1000) + 150));
 }
 
 export function enableNeuralVoices(
@@ -598,6 +792,7 @@ export function stopRadioCalls(): void {
   cancelToken += 1;
   pendingQueueCount = 0;
   clearActiveNodes();
+  notifyCaption(null);
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       const synth = window.speechSynthesis;

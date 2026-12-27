@@ -5,11 +5,14 @@ import {
   disableNeuralVoices,
   enableNeuralVoices,
   formatRadioFaultLabel,
+  getActiveRadioCaption,
   getNeuralVoiceStatus,
   initRadioAudio,
   normalizeRadioThemeName,
   pickNonRepeatingVoice,
+  previewRogerBeep,
   speakRadioCall,
+  splitRadioCallClauses,
   stopRadioCalls,
 } from './radioAudio';
 
@@ -34,14 +37,21 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(formatRadioFaultLabel(null, '')).toBe('service tilt');
   });
 
-  it('builds dynamic service call templates embedding the slot theme and fault label', () => {
+  it('splits radio call clauses on pause markers and embeds pauses in service templates', () => {
+    expect(splitRadioCallClauses('Slot tech needed at Dragon Link — bill validator jam.')).toEqual([
+      'Slot tech needed at Dragon Link',
+      'bill validator jam.',
+    ]);
+    expect(splitRadioCallClauses('Simple call.')).toEqual(['Simple call.']);
+    expect(splitRadioCallClauses('   ')).toEqual([]);
+
     expect(
       buildRadioServiceCallText({
         themeName: 'Dragon Link™',
         faultId: 'BILL_VAL_JAM',
         rng: () => 0,
       }),
-    ).toBe('Slot tech needed at Dragon Link, bill validator jam.');
+    ).toBe('Slot tech needed at Dragon Link — bill validator jam.');
 
     expect(
       buildRadioServiceCallText({
@@ -49,7 +59,7 @@ describe('radioAudio pure helpers & headless safety', () => {
         faultId: 'DOOR_OPEN_TILT',
         rng: () => 0.4,
       }),
-    ).toBe('Service call on Neon Nights, door open tilt.');
+    ).toBe('Service call on Neon Nights — door open tilt.');
 
     expect(
       buildRadioServiceCallText({
@@ -57,7 +67,7 @@ describe('radioAudio pure helpers & headless safety', () => {
         faultId: 'PSU_FAULT',
         rng: () => 0.9,
       }),
-    ).toBe('Can we get a tech on the floor for a power supply fault?');
+    ).toBe('Tech to the floor — power supply fault.');
   });
 
   it('never repeats the same speaker twice in a row when multiple voices exist', () => {
@@ -83,7 +93,9 @@ describe('radioAudio pure helpers & headless safety', () => {
 
   it('no-ops cleanly in headless Node/Vitest without Worker or speechSynthesis', async () => {
     expect(() => initRadioAudio()).not.toThrow();
-    await expect(speakRadioCall('Service call on Neon Nights, stuck button.', { force: true })).resolves.toBeUndefined();
+    await expect(speakRadioCall('Service call on Neon Nights — stuck button.', { force: true })).resolves.toBeUndefined();
+    await expect(previewRogerBeep('motorola_tpt')).resolves.toBeUndefined();
+    expect(getActiveRadioCaption()).toBeNull();
     expect(() => stopRadioCalls()).not.toThrow();
 
     let reported: string | undefined;
