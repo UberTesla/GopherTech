@@ -17,6 +17,12 @@ import {
   splitRadioCallClauses,
   stopRadioCalls,
 } from './radioAudio';
+import {
+  ALL_RADIO_FAULT_CLAUSES,
+  ALL_RADIO_LOCATION_CLAUSES,
+  resolveFaultClauseId,
+  resolveLocationClauseId,
+} from './radioClauses';
 
 describe('radioAudio pure helpers & headless safety', () => {
   it('normalizes slot theme names, prefers spokenName, strips symbols, and falls back to the floor', () => {
@@ -128,5 +134,24 @@ describe('radioAudio pure helpers & headless safety', () => {
 
     disableNeuralVoices();
     expect(getNeuralVoiceStatus().status).toBe('off');
+  });
+
+  it('derives exhaustive unique radio location and fault clauses for pre-baking', () => {
+    expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
+    expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
+    const allIds = [
+      ...ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id),
+      ...ALL_RADIO_FAULT_CLAUSES.map((c) => c.id),
+    ];
+    expect(new Set(allIds).size).toBe(allIds.length);
+
+    expect(resolveLocationClauseId("Dragon's Pearl")).toBe('loc_dragons_pearl');
+    expect(resolveLocationClauseId('Aces & Faces')).toBe('loc_aces_and_faces');
+    expect(resolveLocationClauseId('Unknown Custom Cab')).toBe('loc_the_floor');
+    expect(resolveLocationClauseId(undefined)).toBe('loc_the_floor');
+
+    expect(resolveFaultClauseId('BILL_VAL_JAM')).toBe('flt_bill_val_jam');
+    expect(resolveFaultClauseId('PSU_FAULT')).toBe('flt_psu_fault');
+    expect(resolveFaultClauseId(null)).toBe('flt_service_tilt');
   });
 });

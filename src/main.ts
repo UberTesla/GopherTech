@@ -426,6 +426,9 @@ export const hud = initHud({
       return;
     }
     void speakRadioCall(line, {
+      themeName: sampleMachine?.themeName ?? 'Dragon Link',
+      spokenName: sampleMachine?.spokenName,
+      faultId: 'BILL_VAL_JAM',
       force: true,
       onError: (reason) => hud.announce(`Radio error: ${reason}`),
     });
@@ -1271,6 +1274,9 @@ export const hud = initHud({
           faultId: sampleFaults[i],
         });
         void speakRadioCall(line, {
+          themeName: m?.themeName,
+          spokenName: m?.spokenName,
+          faultId: sampleFaults[i],
           force: true,
           onError: (reason) => hud.announce(`[DEBUG] Radio error: ${reason}`),
         });
@@ -1291,6 +1297,9 @@ gameScene.setMachineFaultHandler((machine) => {
     faultId: machine.activeFaultId,
   });
   void speakRadioCall(line, {
+    themeName: machine.themeName,
+    spokenName: machine.spokenName,
+    faultId: machine.activeFaultId,
     isStillRelevant: () =>
       gameScene.getSimState().machines.some((m) => m.id === machine.id && m.state === 'FAULTED'),
   });

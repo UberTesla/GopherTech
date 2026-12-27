@@ -1,0 +1,174 @@
+export type VoiceChannel = 'pa' | 'radio';
+export type VoiceTurnPriority = 'low' | 'high';
+
+export interface VoiceTurnSignal {
+  readonly cancelled: boolean;
+}
+
+export interface VoiceTurnRequest {
+  readonly channel: VoiceChannel;
+  readonly priority: VoiceTurnPriority;
+  readonly force?: boolean;
+  readonly isStillRelevant?: () => boolean;
+  readonly onCancel?: () => void;
+  readonly run: (signal: VoiceTurnSignal) => Promise<void>;
+}
+
+interface InternalTurn {
+  readonly req: VoiceTurnRequest;
+  readonly resolve: (ran: boolean) => void;
+  cancelled: boolean;
+}
+
+export const MAX_QUEUED_VOICE_TURNS = 4;
+
+let activeTurn: InternalTurn | null = null;
+const pendingQueue: InternalTurn[] = [];
+
+function cancelTurn(turn: InternalTurn): void {
+  if (turn.cancelled) return;
+  turn.cancelled = true;
+  if (turn.req.onCancel) {
+    try {
+      turn.req.onCancel();
+    } catch {
+      // Ignore cancel hook errors.
+    }
+  }
+}
+
+function drainNext(): void {
+  if (activeTurn !== null) return;
+
+  while (pendingQueue.length > 0) {
+    const next = pendingQueue.shift()!;
+    if (next.cancelled) {
+      next.resolve(false);
+      continue;
+    }
+    if (next.req.isStillRelevant && !next.req.isStillRelevant()) {
+      next.resolve(false);
+      continue;
+    }
+
+    activeTurn = next;
+    const signal: VoiceTurnSignal = {
+      get cancelled(): boolean {
+        return next.cancelled;
+      },
+    };
+
+    Promise.resolve()
+      .then(() => next.req.run(signal))
+      .catch(() => {
+        // Keep queue moving even if a turn throws.
+      })
+      .finally(() => {
+        if (activeTurn === next) {
+          activeTurn = null;
+        }
+        next.resolve(!next.cancelled);
+        drainNext();
+      });
+    return;
+  }
+}
+
+export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const turn: InternalTurn = { req, resolve, cancelled: false };
+
+    if (req.force) {
+      if (activeTurn !== null) {
+        cancelTurn(activeTurn);
+      }
+      pendingQueue.unshift(turn);
+      if (pendingQueue.length > MAX_QUEUED_VOICE_TURNS) {
+        const dropped = pendingQueue.pop();
+        if (dropped) {
+          cancelTurn(dropped);
+          dropped.resolve(false);
+        }
+      }
+      drainNext();
+      return;
+    }
+
+    // High-priority PA can preempt low-priority PA, without cutting off an active radio call.
+    if (
+      req.channel === 'pa' &&
+      req.priority === 'high' &&
+      activeTurn !== null &&
+      activeTurn.req.channel === 'pa' &&
+      activeTurn.req.priority === 'low'
+    ) {
+      cancelTurn(activeTurn);
+      pendingQueue.unshift(turn);
+      drainNext();
+      return;
+    }
+
+    if (pendingQueue.length >= MAX_QUEUED_VOICE_TURNS) {
+      if (req.priority === 'high') {
+        const lowIdx = pendingQueue.findIndex((t) => t.req.priority === 'low');
+        if (lowIdx !== -1) {
+          const [dropped] = pendingQueue.splice(lowIdx, 1);
+          cancelTurn(dropped);
+          dropped.resolve(false);
+        } else {
+          resolve(false);
+          return;
+        }
+      } else {
+        resolve(false);
+        return;
+      }
+    }
+
+    if (req.priority === 'high') {
+      const firstLowIdx = pendingQueue.findIndex((t) => t.req.priority === 'low');
+      if (firstLowIdx === -1) pendingQueue.push(turn);
+      else pendingQueue.splice(firstLowIdx, 0, turn);
+    } else {
+      pendingQueue.push(turn);
+    }
+
+    drainNext();
+  });
+}
+
+export function cancelVoiceChannel(channel: VoiceChannel): void {
+  for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
+    if (pendingQueue[i].req.channel === channel) {
+      const [removed] = pendingQueue.splice(i, 1);
+      cancelTurn(removed);
+      removed.resolve(false);
+    }
+  }
+  if (activeTurn !== null && activeTurn.req.channel === channel) {
+    cancelTurn(activeTurn);
+  }
+}
+
+export function clearVoiceQueue(): void {
+  while (pendingQueue.length > 0) {
+    const removed = pendingQueue.shift()!;
+    cancelTurn(removed);
+    removed.resolve(false);
+  }
+  if (activeTurn !== null) {
+    cancelTurn(activeTurn);
+  }
+}
+
+export function getVoiceQueueState(): {
+  readonly activeChannel: VoiceChannel | null;
+  readonly activePriority: VoiceTurnPriority | null;
+  readonly pendingCount: number;
+} {
+  return {
+    activeChannel: activeTurn ? activeTurn.req.channel : null,
+    activePriority: activeTurn ? activeTurn.req.priority : null,
+    pendingCount: pendingQueue.length,
+  };
+}

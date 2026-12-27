@@ -6,6 +6,13 @@ import {
   onAudioInterrupt,
 } from './sfx';
 import type { RadioRogerBeep } from './sfx';
+import {
+  ALL_RADIO_FAULT_CLAUSES,
+  ALL_RADIO_LOCATION_CLAUSES,
+  resolveFaultClauseId,
+  resolveLocationClauseId,
+} from './radioClauses';
+import { cancelVoiceChannel, enqueueVoiceTurn } from './voiceQueue';
 import type { FaultId } from '../sim/types';
 
 export interface NeuralRadioVoice {
@@ -42,6 +49,10 @@ export interface ActiveRadioCaption {
 
 export interface RadioCallOptions {
   readonly voiceId?: string | null;
+  readonly themeName?: string;
+  readonly spokenName?: string;
+  readonly faultId?: FaultId | null;
+  readonly symptomLabel?: string;
   readonly force?: boolean;
   readonly isStillRelevant?: () => boolean;
   readonly onError?: (reason: string) => void;
@@ -69,13 +80,15 @@ const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
   [/\bRAM\b/g, 'ram'],
 ];
 
-const MAX_PENDING_CALLS = 4;
+const MAX_CLAUSE_PAUSE_SEC = 0.28;
 const NEURAL_CLAUSE_PAUSE_SEC = 0.28;
 const NEURAL_LIVE_TIMEOUT_MS = 2500;
 const NEURAL_FORCE_TIMEOUT_MS = 20000;
 const WEB_SPEECH_CLAUSE_PAUSE_MS = 260;
 const WEB_SPEECH_WATCHDOG_MIN_MS = 4500;
 const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
+const BAKED_RADIO_MANIFEST_URL = './assets/radio/manifest.json';
+const BAKED_RADIO_BASE_URL = './assets/radio/';
 
 export function normalizeRadioThemeName(themeName?: string, spokenName?: string): string {
   const raw = spokenName && spokenName.trim().length > 0 ? spokenName : themeName;
@@ -190,6 +203,17 @@ interface RadioBusNodes {
   readonly disconnect: () => void;
 }
 
+interface BakedRadioVoice {
+  readonly id: string;
+  readonly low: number;
+  readonly high: number;
+}
+
+interface BakedRadioManifest {
+  readonly voices: readonly BakedRadioVoice[];
+  readonly clips: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
 let initialized = false;
 let worker: Worker | null = null;
 let neuralStatus: NeuralVoiceStatus = 'off';
@@ -200,8 +224,6 @@ let requestCounter = 0;
 let lastNeuralVoiceId: string | null = null;
 let lastOsVoiceURI: string | null = null;
 let noiseBuffer: AudioBuffer | null = null;
-let queue: Promise<void> = Promise.resolve();
-let pendingQueueCount = 0;
 let cancelToken = 0;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeVoiceSource: AudioBufferSourceNode | null = null;
@@ -209,9 +231,12 @@ let activeHissSource: AudioBufferSourceNode | null = null;
 let activeBus: RadioBusNodes | null = null;
 let activeTimer: number | null = null;
 let activeClauseTimer: number | null = null;
+let bakedManifest: BakedRadioManifest | null = null;
+let bakedManifestStarted = false;
 
 const pending = new Map<number, PendingSynthesis>();
 const cachedClausesByVoice = new Map<string, Set<string>>();
+const bakedBufferCache = new Map<string, AudioBuffer>();
 const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
 const captionListeners = new Set<(caption: ActiveRadioCaption | null) => void>();
 
@@ -261,33 +286,189 @@ function markClauseCached(voiceId: string, clause: string): void {
   set.add(clause.trim());
 }
 
+function loadBakedRadioManifest(): void {
+  if (bakedManifestStarted || typeof fetch !== 'function') return;
+  bakedManifestStarted = true;
+  fetch(BAKED_RADIO_MANIFEST_URL)
+    .then(async (res) => {
+      if (!res.ok) return;
+      const data: unknown = await res.json();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+      const rawVoices = (data as { voices?: unknown }).voices;
+      const rawClips = (data as { clips?: unknown }).clips;
+      if (!Array.isArray(rawVoices) || !rawClips || typeof rawClips !== 'object' || Array.isArray(rawClips)) {
+        return;
+      }
+      const voices: BakedRadioVoice[] = [];
+      for (const v of rawVoices) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+        const obj = v as Record<string, unknown>;
+        if (typeof obj.id === 'string' && obj.id.trim().length > 0) {
+          voices.push({
+            id: obj.id.trim(),
+            low: typeof obj.low === 'number' && Number.isFinite(obj.low) ? obj.low : 340,
+            high: typeof obj.high === 'number' && Number.isFinite(obj.high) ? obj.high : 2900,
+          });
+        }
+      }
+      const clips: Record<string, Record<string, string>> = {};
+      for (const [voiceId, map] of Object.entries(rawClips as Record<string, unknown>)) {
+        if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+        const sanitized: Record<string, string> = {};
+        for (const [clauseId, file] of Object.entries(map as Record<string, unknown>)) {
+          if (typeof file === 'string' && file.trim().length > 0 && !file.includes('..') && !file.startsWith('/')) {
+            sanitized[clauseId] = file.trim();
+          }
+        }
+        if (Object.keys(sanitized).length > 0) {
+          clips[voiceId] = sanitized;
+        }
+      }
+      bakedManifest = { voices, clips };
+    })
+    .catch(() => {
+      bakedManifest = null;
+    });
+}
+
+function getBakedVoicesForClauses(locId: string, fltId: string): BakedRadioVoice[] {
+  if (!bakedManifest) return [];
+  return bakedManifest.voices.filter(
+    (v) => Boolean(bakedManifest?.clips[v.id]?.[locId] && bakedManifest?.clips[v.id]?.[fltId]),
+  );
+}
+
+async function fetchBakedClauseBuffer(ctx: AudioContext, file: string): Promise<AudioBuffer | null> {
+  const cached = bakedBufferCache.get(file);
+  if (cached) return cached;
+  if (typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch(`${BAKED_RADIO_BASE_URL}${file}`);
+    if (!res.ok) return null;
+    const raw = await res.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(raw.slice(0));
+    bakedBufferCache.set(file, decoded);
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function spliceAudioBuffers(
+  ctx: AudioContext,
+  a: AudioBuffer,
+  b: AudioBuffer,
+  pauseSec: number,
+): AudioBuffer {
+  const sampleRate = a.sampleRate || ctx.sampleRate || 24000;
+  const gapLen = Math.max(0, Math.round(sampleRate * pauseSec));
+  const totalLen = a.length + gapLen + b.length;
+  const out = ctx.createBuffer(1, totalLen, sampleRate);
+  const dest = out.getChannelData(0);
+  dest.set(a.getChannelData(0), 0);
+  const bData = b.getChannelData(0);
+  if (b.sampleRate === sampleRate) {
+    dest.set(bData, a.length + gapLen);
+  } else {
+    dest.set(bData.subarray(0, Math.min(bData.length, totalLen - a.length - gapLen)), a.length + gapLen);
+  }
+  return out;
+}
+
+async function playBakedCall(
+  text: string,
+  voice: BakedRadioVoice,
+  locId: string,
+  fltId: string,
+  token: number,
+  force: boolean,
+  isStillRelevant?: () => boolean,
+): Promise<boolean> {
+  const locFile = bakedManifest?.clips[voice.id]?.[locId];
+  const fltFile = bakedManifest?.clips[voice.id]?.[fltId];
+  if (!locFile || !fltFile) return false;
+
+  const ctx = await ensureUnlockedAudioContext(force);
+  if (!ctx || token !== cancelToken || !canSpeakRadio(force)) return false;
+  if (isStillRelevant && !isStillRelevant()) return true;
+
+  const [locBuf, fltBuf] = await Promise.all([
+    fetchBakedClauseBuffer(ctx, locFile),
+    fetchBakedClauseBuffer(ctx, fltFile),
+  ]);
+  if (!locBuf || !fltBuf) return false;
+  if (token !== cancelToken || !canSpeakRadio(force)) return true;
+  if (isStillRelevant && !isStillRelevant()) return true;
+
+  const combined = spliceAudioBuffers(ctx, locBuf, fltBuf, MAX_CLAUSE_PAUSE_SEC);
+  const bus = createRadioBus(ctx, voice.low, voice.high);
+  activeBus = bus;
+
+  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id });
+
+  let cursor = ctx.currentTime + 0.03;
+  const startAt = cursor;
+  cursor += playSquelch(ctx, bus.input, cursor, false) + 0.04;
+
+  const voiceSrc = ctx.createBufferSource();
+  voiceSrc.buffer = combined;
+  voiceSrc.connect(bus.input);
+  voiceSrc.start(cursor);
+  activeVoiceSource = voiceSrc;
+  cursor += combined.duration + 0.05;
+
+  const closeDur = playRogerBeep(ctx, bus.input, cursor, getAudioPrefs().radioRogerBeep);
+  const finishAt = cursor + closeDur;
+
+  const hiss = startHiss(ctx, bus.input, startAt, 0.025);
+  hiss.stop(finishAt + 0.02);
+  activeHissSource = hiss;
+
+  const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
+  await new Promise<void>((resolve) => {
+    activeTimer = setTimeout(() => {
+      activeTimer = null;
+      if (token === cancelToken) {
+        clearActiveNodes();
+        notifyCaption(null);
+      }
+      resolve();
+    }, waitMs) as unknown as number;
+  });
+  return true;
+}
+
 export function prewarmRadioFloor(themes: readonly string[]): void {
   if (!worker || neuralStatus !== 'ready') return;
-  const uniqueThemes = new Set<string>();
+  const uniqueThemes = new Map<string, string>();
   for (const raw of themes) {
-    uniqueThemes.add(normalizeRadioThemeName(raw));
-  }
-  uniqueThemes.add('the floor');
-
-  const phrases = new Set<string>();
-  for (const theme of uniqueThemes) {
-    if (theme === 'the floor') {
-      phrases.add('Slot tech needed on the floor');
-    } else {
-      phrases.add(`Slot tech needed at ${theme}`);
+    const clean = normalizeRadioThemeName(raw);
+    const id = resolveLocationClauseId(clean);
+    if (!uniqueThemes.has(id)) {
+      const def = ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === id);
+      uniqueThemes.set(id, def ? def.text : `Slot tech needed at ${clean}`);
     }
   }
-  for (const label of Object.values(FAULT_SPOKEN_LABELS)) {
-    phrases.add(`${label}.`);
+  if (!uniqueThemes.has('loc_the_floor')) {
+    uniqueThemes.set('loc_the_floor', 'Slot tech needed on the floor');
   }
 
-  // Pre-warm the 2 baseline voices so calls stay instant and still alternate speakers.
-  const baselineVoices = [NEURAL_RADIO_VOICES[0], NEURAL_RADIO_VOICES[4]];
+  const allClauses: { id: string; text: string }[] = [];
+  for (const [id, text] of uniqueThemes.entries()) {
+    allClauses.push({ id, text });
+  }
+  for (const flt of ALL_RADIO_FAULT_CLAUSES) {
+    allClauses.push({ id: flt.id, text: flt.text });
+  }
+
+  // Quietly expand beyond any already-baked voices in the background.
   const items: { voice: string; speed: number; clause: string }[] = [];
-  for (const voice of baselineVoices) {
-    for (const clause of phrases) {
-      if (cachedClausesByVoice.get(voice.id)?.has(clause)) continue;
-      items.push({ voice: voice.id, speed: voice.speed, clause });
+  for (const voice of NEURAL_RADIO_VOICES) {
+    const bakedForVoice = bakedManifest?.clips[voice.id];
+    for (const c of allClauses) {
+      if (bakedForVoice?.[c.id]) continue;
+      if (cachedClausesByVoice.get(voice.id)?.has(c.text)) continue;
+      items.push({ voice: voice.id, speed: voice.speed, clause: c.text });
     }
   }
   if (items.length > 0) {
@@ -911,9 +1092,8 @@ export function disableNeuralVoices(): void {
   notifyStatus('off');
 }
 
-export function stopRadioCalls(): void {
+function stopActiveRadioPlayback(): void {
   cancelToken += 1;
-  pendingQueueCount = 0;
   clearActiveNodes();
   notifyCaption(null);
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -928,6 +1108,11 @@ export function stopRadioCalls(): void {
   }
 }
 
+export function stopRadioCalls(): void {
+  cancelVoiceChannel('radio');
+  stopActiveRadioPlayback();
+}
+
 export function initRadioAudio(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
@@ -939,6 +1124,7 @@ export function initRadioAudio(): void {
   };
   window.addEventListener('pagehide', handleExit);
   window.addEventListener('beforeunload', handleExit);
+  loadBakedRadioManifest();
   if (getAudioPrefs().radioEnhancedVoices) {
     enableNeuralVoices();
   }
@@ -950,20 +1136,90 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
   if (!trimmed || !canSpeakRadio(force)) {
     return Promise.resolve();
   }
-  if (!force && pendingQueueCount >= MAX_PENDING_CALLS) {
-    return Promise.resolve();
-  }
 
-  const token = cancelToken;
-  pendingQueueCount += 1;
-  queue = queue
-    .then(async () => {
-      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
-      if (token !== cancelToken || !canSpeakRadio(force)) return;
-      if (opts.isStillRelevant && !opts.isStillRelevant()) return;
+  return enqueueVoiceTurn({
+    channel: 'radio',
+    priority: 'low',
+    force,
+    isStillRelevant: () => canSpeakRadio(force) && (!opts.isStillRelevant || opts.isStillRelevant()),
+    onCancel: () => {
+      stopActiveRadioPlayback();
+    },
+    run: async (signal) => {
+      const token = cancelToken;
+      if (signal.cancelled || !canSpeakRadio(force)) return;
+
+      const locId = resolveLocationClauseId(opts.themeName, opts.spokenName);
+      const fltId = resolveFaultClauseId(opts.faultId);
+      const bakedVoices =
+        opts.themeName !== undefined || opts.faultId !== undefined
+          ? getBakedVoicesForClauses(locId, fltId)
+          : [];
+
+      // Unified speaker pool: instant baked clips + warm cached Kokoro voices.
+      const clauses = splitRadioCallClauses(trimmed);
+      const warmNeuralVoices =
+        neuralStatus === 'ready' && worker
+          ? NEURAL_RADIO_VOICES.filter((v) => {
+              const set = cachedClausesByVoice.get(v.id);
+              return Boolean(set && clauses.every((c) => set.has(c)));
+            })
+          : [];
+
+      type SpeakerCandidate =
+        | { readonly kind: 'baked'; readonly id: string; readonly baked: BakedRadioVoice }
+        | { readonly kind: 'neural'; readonly id: string };
+
+      const candidates: SpeakerCandidate[] = [];
+      const seenIds = new Set<string>();
+      for (const b of bakedVoices) {
+        if (!opts.voiceId || b.id === opts.voiceId) {
+          candidates.push({ kind: 'baked', id: b.id, baked: b });
+          seenIds.add(b.id);
+        }
+      }
+      for (const n of warmNeuralVoices) {
+        if ((!opts.voiceId || n.id === opts.voiceId) && !seenIds.has(n.id)) {
+          candidates.push({ kind: 'neural', id: n.id });
+          seenIds.add(n.id);
+        }
+      }
+
+      if (candidates.length > 0) {
+        const chosen = pickNonRepeatingVoice(candidates, lastNeuralVoiceId, (c) => c.id);
+        if (chosen) {
+          lastNeuralVoiceId = chosen.id;
+          if (chosen.kind === 'baked') {
+            const ok = await playBakedCall(
+              trimmed,
+              chosen.baked,
+              locId,
+              fltId,
+              token,
+              force,
+              () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+            );
+            if (ok) return;
+          } else {
+            try {
+              await playNeuralCall(trimmed, chosen.id, token, force, () =>
+                !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+              );
+              return;
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              opts.onError?.(msg);
+            }
+          }
+        }
+      }
+
+      if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
       if (neuralStatus === 'ready' && worker) {
         try {
-          await playNeuralCall(trimmed, opts.voiceId ?? null, token, force, opts.isStillRelevant);
+          await playNeuralCall(trimmed, opts.voiceId ?? null, token, force, () =>
+            !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
+          );
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -971,15 +1227,8 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
           console.warn('Neural TTS failed, falling back to Web Speech:', err);
         }
       }
-      if (opts.isStillRelevant && !opts.isStillRelevant()) return;
+      if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
       await playWebSpeechCall(trimmed, token, force);
-    })
-    .catch((err) => {
-      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
-      const msg = err instanceof Error ? err.message : String(err);
-      opts.onError?.(msg);
-      console.error('Radio call failed:', err);
-    });
-
-  return queue;
+    },
+  }).then(() => undefined);
 }

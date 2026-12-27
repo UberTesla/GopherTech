@@ -10,6 +10,7 @@ import {
   stopPaIntercomBed,
   unlockAudioNow,
 } from './sfx';
+import { cancelVoiceChannel, enqueueVoiceTurn } from './voiceQueue';
 import type { PaPriority } from '../sim/flavor';
 
 export interface PaVoiceLine {
@@ -219,8 +220,8 @@ let initialized = false;
 let speechPrimed = false;
 let playbackToken = 0;
 let activeLineId: string | null = null;
-let activePriority: PaPriority | null = null;
 let activeOnEnd: (() => void) | null = null;
+let activeTurnDone: (() => void) | null = null;
 let activeOnError: ((reason: string) => void) | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let lastErrorReason: string | null = null;
@@ -396,11 +397,12 @@ function finalizePlayback(token: number, normalEnd: boolean, errorReason?: strin
   clearTimers();
   const onEnd = activeOnEnd;
   const onError = activeOnError;
+  const turnDone = activeTurnDone;
   activeOnEnd = null;
   activeOnError = null;
+  activeTurnDone = null;
   clearActiveUtterance();
   activeLineId = null;
-  activePriority = null;
   if (errorReason) {
     lastErrorReason = errorReason;
   }
@@ -434,9 +436,16 @@ function finalizePlayback(token: number, normalEnd: boolean, errorReason?: strin
       // Ignore callback errors.
     }
   }
+  if (turnDone) {
+    try {
+      turnDone();
+    } catch {
+      // Ignore queue errors.
+    }
+  }
 }
 
-export function stopPaSpeech(): void {
+function stopActivePaPlayback(): void {
   playbackToken += 1;
   clearTimers();
   const clipStop = activeClipStop;
@@ -453,11 +462,12 @@ export function stopPaSpeech(): void {
   stopPaIntercomBed();
   setSfxDucked(false);
   const onEnd = activeOnEnd;
+  const turnDone = activeTurnDone;
   const hadActive = activeLineId !== null;
   activeOnEnd = null;
   activeOnError = null;
+  activeTurnDone = null;
   activeLineId = null;
-  activePriority = null;
   if (hadActive) notifySpeakingChanged();
   if (onEnd) {
     try {
@@ -466,6 +476,18 @@ export function stopPaSpeech(): void {
       // Ignore callback errors.
     }
   }
+  if (turnDone) {
+    try {
+      turnDone();
+    } catch {
+      // Ignore queue errors.
+    }
+  }
+}
+
+export function stopPaSpeech(): void {
+  cancelVoiceChannel('pa');
+  stopActivePaPlayback();
 }
 
 export function initPaVoice(): void {
@@ -683,57 +705,87 @@ export function speakPaLine(line: PaVoiceLine, opts?: SpeakPaOptions): boolean {
     return false;
   }
 
-  const action: PaSpeechAction = force ? 'interrupt' : resolvePaSpeechAction(activePriority, line.priority);
-  if (action === 'skip') return false;
-  if (action === 'interrupt' && (activeLineId !== null || delayTimer !== null || watchdogTimer !== null)) {
-    stopPaSpeech();
-  } else {
-    cancelNativeSpeech();
-  }
+  void enqueueVoiceTurn({
+    channel: 'pa',
+    priority: line.priority,
+    force,
+    isStillRelevant: () => {
+      const latestPrefs = getAudioPrefs();
+      return (
+        !isAudioSuppressed() &&
+        !latestPrefs.muted &&
+        latestPrefs.paEnabled &&
+        latestPrefs.paVoiceEnabled &&
+        latestPrefs.paVolume > 0 &&
+        (force || typeof document === 'undefined' || !document.hidden)
+      );
+    },
+    onCancel: () => {
+      stopActivePaPlayback();
+    },
+    run: (signal) =>
+      new Promise<void>((resolve) => {
+        if (signal.cancelled) {
+          resolve();
+          return;
+        }
+        const latestPrefs = getAudioPrefs();
+        const latestClip = clipManifest[line.id];
+        if (!latestClip && !isPaVoiceSupported()) {
+          resolve();
+          return;
+        }
 
-  const token = ++playbackToken;
-  activeLineId = line.id;
-  activePriority = line.priority;
-  activeOnEnd = opts?.onEnd ?? null;
-  activeOnError = opts?.onError ?? null;
-  lastErrorReason = null;
-  notifySpeakingChanged();
+        const token = ++playbackToken;
+        activeLineId = line.id;
+        activeOnEnd = opts?.onEnd ?? null;
+        activeOnError = opts?.onError ?? null;
+        activeTurnDone = resolve;
+        lastErrorReason = null;
+        notifySpeakingChanged();
 
-  if (prefs.paIntercomFx) {
-    playSfx('pa_chime', { subtle: line.priority === 'low' });
-  }
-  setSfxDucked(true);
+        if (latestPrefs.paIntercomFx) {
+          playSfx('pa_chime', { subtle: line.priority === 'low' });
+        }
+        setSfxDucked(true);
 
-  const watchdogMs = computePaWatchdogMs(line.text, prefs.paRate) + PA_WATCHDOG_EXTRA_MS;
-  watchdogTimer = setTimeout(() => {
-    finalizePlayback(token, false);
-  }, watchdogMs) as unknown as number;
+        const watchdogMs = computePaWatchdogMs(line.text, latestPrefs.paRate) + PA_WATCHDOG_EXTRA_MS;
+        watchdogTimer = setTimeout(() => {
+          finalizePlayback(token, false);
+        }, watchdogMs) as unknown as number;
 
-  delayTimer = setTimeout(() => {
-    delayTimer = null;
-    if (token !== playbackToken) return;
-    const latestPrefs = getAudioPrefs();
-    if (isAudioSuppressed() || latestPrefs.muted || !latestPrefs.paEnabled || !latestPrefs.paVoiceEnabled) {
-      finalizePlayback(token, false);
-      return;
-    }
-    if (latestPrefs.paIntercomFx) {
-      playSfx('pa_key_open');
-      startPaIntercomBed();
-    }
-    if (opts?.onStart) {
-      try {
-        opts.onStart();
-      } catch {
-        // Ignore callback errors.
-      }
-    }
-    if (clipFile) {
-      playClipOrFallback(line, clipFile, token);
-    } else {
-      speakWithTts(line, token);
-    }
-  }, PA_PRE_SPEECH_DELAY_MS) as unknown as number;
+        delayTimer = setTimeout(() => {
+          delayTimer = null;
+          if (token !== playbackToken || signal.cancelled) return;
+          const runPrefs = getAudioPrefs();
+          if (
+            isAudioSuppressed() ||
+            runPrefs.muted ||
+            !runPrefs.paEnabled ||
+            !runPrefs.paVoiceEnabled
+          ) {
+            finalizePlayback(token, false);
+            return;
+          }
+          if (runPrefs.paIntercomFx) {
+            playSfx('pa_key_open');
+            startPaIntercomBed();
+          }
+          if (opts?.onStart) {
+            try {
+              opts.onStart();
+            } catch {
+              // Ignore callback errors.
+            }
+          }
+          if (latestClip) {
+            playClipOrFallback(line, latestClip, token);
+          } else {
+            speakWithTts(line, token);
+          }
+        }, PA_PRE_SPEECH_DELAY_MS) as unknown as number;
+      }),
+  });
 
   return true;
 }
