@@ -219,6 +219,7 @@ export function emitSimRadioEvent(
   state: SimState,
   input: {
     kind: SimRadioEventKind;
+    callId?: string;
     machineId: string;
     themeName?: string;
     spokenName?: string;
@@ -229,9 +230,19 @@ export function emitSimRadioEvent(
     callerStaffId?: string;
   },
 ): SimRadioEvent {
+  if (!Array.isArray(state.radioEvents)) {
+    state.radioEvents = [];
+  }
+  if (input.kind === 'tech_roger' && input.callId) {
+    const existing = state.radioEvents.find(
+      (e) => e.kind === 'tech_roger' && e.callId === input.callId,
+    );
+    if (existing) return existing;
+  }
   radioEventSeq += 1;
   const ev: SimRadioEvent = {
     id: `radio-${Math.round(state.elapsedSec * 10)}-${radioEventSeq}`,
+    ...(input.callId ? { callId: input.callId } : {}),
     kind: input.kind,
     machineId: input.machineId,
     ...(input.themeName ? { themeName: input.themeName } : {}),
@@ -242,9 +253,6 @@ export function emitSimRadioEvent(
     speakerRole: input.speakerRole,
     ...(input.callerStaffId ? { callerStaffId: input.callerStaffId } : {}),
   };
-  if (!Array.isArray(state.radioEvents)) {
-    state.radioEvents = [];
-  }
   state.radioEvents.push(ev);
   if (state.radioEvents.length > DISPATCH_TUNING.maxQueuedRadioEvents) {
     state.radioEvents.splice(0, state.radioEvents.length - DISPATCH_TUNING.maxQueuedRadioEvents);

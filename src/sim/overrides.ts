@@ -1,7 +1,7 @@
 import type { Machine, OosReason, PartType, SimState, SlotTech, Ticket } from './types';
 import { appendFloorLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
-import { createTicketDispatchFields, getTechRoleForFault } from './dispatchConfig';
+import { createTicketDispatchFields, emitSimRadioEvent, getTechRoleForFault } from './dispatchConfig';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
@@ -380,6 +380,27 @@ export function assignTechToMachine(state: SimState, techId: string, machineId: 
     ticket.triageStatus = 'PENDING_ATTENDANT';
   }
   ticket.escalated = tech.role === 'lead_tech' || Boolean(ticket.escalated);
+  if (
+    tech.role !== 'attendant' &&
+    ticket.triageStatus === 'CALLED_TECH' &&
+    Boolean(ticket.calledByStaffId) &&
+    Boolean(ticket.radioCallId) &&
+    !ticket.rogerSent
+  ) {
+    ticket.rogerSent = true;
+    emitSimRadioEvent(state, {
+      kind: 'tech_roger',
+      callId: ticket.radioCallId,
+      machineId: machine.id,
+      themeName: machine.themeName,
+      spokenName: machine.spokenName,
+      faultId: ticket.faultId,
+      speakerStaffId: tech.id,
+      speakerName: tech.name,
+      speakerRole: tech.role,
+      callerStaffId: ticket.calledByStaffId,
+    });
+  }
   tech.assignedTicketId = ticket.id;
   tech.floorJob = null;
   tech.path = path;

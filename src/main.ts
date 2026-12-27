@@ -758,6 +758,7 @@ export const hud = initHud({
   },
   onSave: () => gameScene.manualSave(),
   onReset: () => {
+    respondedRadioCallIds.clear();
     clearActivePlacement();
     gameScene.resetFloor();
     hud.setSpeedDisplay(gameScene.getSimState().speed);
@@ -1318,6 +1319,9 @@ export const hud = initHud({
   },
 });
 
+const respondedRadioCallIds = new Set<string>();
+const MAX_RESPONDED_RADIO_CALL_IDS = 100;
+
 gameScene.setRadioEventHandler((ev) => {
   if (ev.kind === 'call_tech') {
     const line = buildRadioServiceCallText({
@@ -1335,6 +1339,14 @@ gameScene.setRadioEventHandler((ev) => {
         gameScene.getSimState().machines.some((m) => m.id === ev.machineId && m.state === 'FAULTED'),
     });
   } else {
+    if (ev.callId) {
+      if (respondedRadioCallIds.has(ev.callId)) return;
+      respondedRadioCallIds.add(ev.callId);
+      if (respondedRadioCallIds.size > MAX_RESPONDED_RADIO_CALL_IDS) {
+        const oldest = respondedRadioCallIds.values().next().value;
+        if (oldest !== undefined) respondedRadioCallIds.delete(oldest);
+      }
+    }
     const line = buildRadioRogerCallText();
     void speakRadioCall(line, {
       voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),

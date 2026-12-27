@@ -193,6 +193,7 @@ export type SimRadioEventKind = 'call_tech' | 'tech_roger';
 
 export interface SimRadioEvent {
   readonly id: string;
+  readonly callId?: string;
   readonly kind: SimRadioEventKind;
   readonly machineId: string;
   readonly themeName?: string;
@@ -219,6 +220,7 @@ export interface Ticket {
   escalatedByTechId?: string;
   triageStatus?: TicketTriageStatus;
   calledByStaffId?: string;
+  radioCallId?: string;
   rogerSent?: boolean;
 }
 

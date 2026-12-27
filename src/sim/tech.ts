@@ -321,11 +321,14 @@ export function claimNextTicket(
       dispatchCtx?.state &&
       tech.role !== 'attendant' &&
       ticket.triageStatus === 'CALLED_TECH' &&
+      Boolean(ticket.calledByStaffId) &&
+      Boolean(ticket.radioCallId) &&
       !ticket.rogerSent
     ) {
       ticket.rogerSent = true;
       emitSimRadioEvent(dispatchCtx.state, {
         kind: 'tech_roger',
+        callId: ticket.radioCallId,
         machineId: machine.id,
         themeName: machine.themeName,
         spokenName: machine.spokenName,
@@ -333,7 +336,7 @@ export function claimNextTicket(
         speakerStaffId: tech.id,
         speakerName: tech.name,
         speakerRole: tech.role,
-        ...(ticket.calledByStaffId ? { callerStaffId: ticket.calledByStaffId } : {}),
+        callerStaffId: ticket.calledByStaffId,
       });
       emitFloorEvent(dispatchCtx.state, tech.pos.x, tech.pos.y, 'ROGER', 'repair');
       appendStaffLog(dispatchCtx.state, {
@@ -700,34 +703,37 @@ export function tickTech(
           ticket.assignedRole = getTechRoleForFault(fault.id);
           ticket.status = 'OPEN';
           ticket.assignedTechId = null;
-          ticket.calledByStaffId = tech.id;
-          ticket.rogerSent = false;
-          emitSimRadioEvent(state, {
-            kind: 'call_tech',
-            machineId: machine.id,
-            themeName: machine.themeName,
-            spokenName: machine.spokenName,
-            faultId: fault.id,
-            speakerStaffId: tech.id,
-            speakerName: tech.name,
-            speakerRole: tech.role,
-          });
-          emitFloorEvent(state, machine.pos.x, machine.pos.y, 'CALLING TECH', 'warn');
-          appendTechLog(
-            state,
-            tech,
-            'CALLING TECH',
-            `Called slot tech to ${machine.id.toUpperCase()} (${fault.id})`,
-            'warn',
-            machine.id,
-          );
-          appendStaffLog(state, {
-            tech,
-            kind: 'action',
-            summary: `Called slot tech to ${machine.id.toUpperCase()}`,
-            machineId: machine.id,
-            tags: ['action', 'dispatch'],
-          });
+          if (!ticket.radioCallId) {
+            ticket.calledByStaffId = tech.id;
+            ticket.rogerSent = false;
+            const callEv = emitSimRadioEvent(state, {
+              kind: 'call_tech',
+              machineId: machine.id,
+              themeName: machine.themeName,
+              spokenName: machine.spokenName,
+              faultId: fault.id,
+              speakerStaffId: tech.id,
+              speakerName: tech.name,
+              speakerRole: tech.role,
+            });
+            ticket.radioCallId = callEv.id;
+            emitFloorEvent(state, machine.pos.x, machine.pos.y, 'CALLING TECH', 'warn');
+            appendTechLog(
+              state,
+              tech,
+              'CALLING TECH',
+              `Called slot tech to ${machine.id.toUpperCase()} (${fault.id})`,
+              'warn',
+              machine.id,
+            );
+            appendStaffLog(state, {
+              tech,
+              kind: 'action',
+              summary: `Called slot tech to ${machine.id.toUpperCase()}`,
+              machineId: machine.id,
+              tags: ['action', 'dispatch'],
+            });
+          }
           resetTechToIdle(tech);
         }
         return tech;
