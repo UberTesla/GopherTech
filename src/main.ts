@@ -6,10 +6,13 @@ import {
   buildRadioServiceCallText,
   disableNeuralVoices,
   enableNeuralVoices,
+  getRadioUseAllVoices,
   initRadioAudio,
   onRadioStatusChange,
   previewRogerBeep,
   prewarmRadioFloor,
+  setRadioStaffCount,
+  setRadioUseAllVoices,
   speakRadioCall,
   stopRadioCalls,
 } from './audio/radioAudio';
@@ -197,13 +200,23 @@ initAudioUnlock();
 initPaVoice();
 initRadioAudio();
 let lastSpokenPaKey: string | null = null;
+let lastRadioThemeSig = '';
+function syncRadioFloorContext(state: ReturnType<typeof gameScene.getSimState>, forcePrewarm = false): void {
+  setRadioStaffCount(state.techs.length);
+  const themes = state.machines
+    .map((m) => m.spokenName ?? m.themeName ?? '')
+    .filter((t) => t.length > 0);
+  const uniqueSorted = [...new Set(themes)].sort();
+  const sig = uniqueSorted.join('\0');
+  if (forcePrewarm || sig !== lastRadioThemeSig) {
+    lastRadioThemeSig = sig;
+    prewarmRadioFloor(uniqueSorted);
+  }
+}
+
 onRadioStatusChange((snap) => {
   if (snap.status === 'ready') {
-    const themes = gameScene
-      .getSimState()
-      .machines.map((m) => m.spokenName ?? m.themeName ?? '')
-      .filter((t) => t.length > 0);
-    prewarmRadioFloor(themes);
+    syncRadioFloorContext(gameScene.getSimState(), true);
   }
 });
 
@@ -218,6 +231,7 @@ applyGraphicsDomClasses(initialGraphics);
 const activeVariant = resolveVariantFromUrl(window.location.search, window.location.pathname);
 
 export const gameScene = new GameScene({ initialGraphics, variant: activeVariant });
+syncRadioFloorContext(gameScene.getSimState(), true);
 
 let placementMode: PlacementMode = null;
 let placementModelId: CabinetModelId = 'video';
@@ -1272,6 +1286,16 @@ export const hud = initHud({
       stopRadioCalls();
       hud.announce('[DEBUG] Radio queue stopped');
     },
+    onToggleRadioAllVoices: () => {
+      const next = !getRadioUseAllVoices();
+      setRadioUseAllVoices(next);
+      const count = gameScene.getSimState().techs.length;
+      hud.announce(
+        next
+          ? '[DEBUG] Radio pool: ALL 27 voices (warming gracefully)'
+          : `[DEBUG] Radio pool: staff-matched (${Math.max(1, Math.min(27, count))} voice(s))`,
+      );
+    },
   },
 });
 
@@ -1300,6 +1324,7 @@ gameScene.setGraphicsConfigChangeHandler((cfg) => {
 
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
+  syncRadioFloorContext(state);
   const pa = state.paState?.current;
   if (pa) {
     const paKey = `${pa.id}@${pa.expiresAt}`;

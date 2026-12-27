@@ -24,13 +24,35 @@ export interface NeuralRadioVoice {
 }
 
 export const NEURAL_RADIO_VOICES: readonly NeuralRadioVoice[] = [
-  { id: 'af_heart', role: 'Neutral baseline', low: 340, high: 3000, speed: 1.02 },
-  { id: 'af_bella', role: 'Slightly brisk, clear', low: 380, high: 3150, speed: 1.06 },
-  { id: 'af_sarah', role: 'Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
-  { id: 'af_nicole', role: 'Quieter, close-mic', low: 320, high: 2750, speed: 0.96 },
-  { id: 'am_michael', role: 'Neutral baseline', low: 300, high: 2800, speed: 1.0 },
-  { id: 'am_fenrir', role: 'Slightly punchier', low: 290, high: 2650, speed: 1.05 },
-  { id: 'am_puck', role: 'Upbeat, clear', low: 360, high: 3050, speed: 1.04 },
+  // Interleaved US voices first so small staff rosters get balanced M/F variety
+  { id: 'af_heart', role: 'US F · Neutral baseline', low: 340, high: 3000, speed: 1.02 },
+  { id: 'am_michael', role: 'US M · Neutral baseline', low: 300, high: 2800, speed: 1.0 },
+  { id: 'af_bella', role: 'US F · Slightly brisk, clear', low: 380, high: 3150, speed: 1.06 },
+  { id: 'am_fenrir', role: 'US M · Slightly punchier', low: 290, high: 2650, speed: 1.05 },
+  { id: 'af_sarah', role: 'US F · Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
+  { id: 'am_puck', role: 'US M · Upbeat, clear', low: 360, high: 3050, speed: 1.04 },
+  { id: 'af_nicole', role: 'US F · Quieter, close-mic', low: 320, high: 2750, speed: 0.96 },
+  { id: 'am_adam', role: 'US M · Steady, warm', low: 285, high: 2700, speed: 0.99 },
+  { id: 'af_alloy', role: 'US F · Even, balanced', low: 355, high: 2980, speed: 1.01 },
+  { id: 'am_echo', role: 'US M · Crisp, dry', low: 315, high: 2860, speed: 1.03 },
+  { id: 'af_nova', role: 'US F · Bright, energetic', low: 385, high: 3180, speed: 1.05 },
+  { id: 'am_eric', role: 'US M · Direct, clipped', low: 310, high: 2760, speed: 1.04 },
+  { id: 'af_jessica', role: 'US F · Relaxed, natural', low: 335, high: 2920, speed: 0.99 },
+  { id: 'am_liam', role: 'US M · Calm, measured', low: 295, high: 2740, speed: 0.97 },
+  { id: 'af_kore', role: 'US F · Firm, clear', low: 370, high: 3080, speed: 1.02 },
+  { id: 'am_onyx', role: 'US M · Deep, calm', low: 280, high: 2600, speed: 0.96 },
+  { id: 'af_aoede', role: 'US F · Smooth, steady', low: 345, high: 2950, speed: 1.0 },
+  { id: 'af_river', role: 'US F · Soft, conversational', low: 330, high: 2880, speed: 0.98 },
+  { id: 'af_sky', role: 'US F · Light, crisp', low: 390, high: 3160, speed: 1.05 },
+  // UK voices
+  { id: 'bf_alice', role: 'UK F · Clear, composed', low: 365, high: 3060, speed: 1.01 },
+  { id: 'bm_daniel', role: 'UK M · Formal, steady', low: 300, high: 2780, speed: 1.0 },
+  { id: 'bf_emma', role: 'UK F · Brisk, tidy', low: 375, high: 3120, speed: 1.04 },
+  { id: 'bm_george', role: 'UK M · Warm, resonant', low: 285, high: 2680, speed: 0.97 },
+  { id: 'bf_isabella', role: 'UK F · Even, poised', low: 350, high: 2990, speed: 0.99 },
+  { id: 'bm_fable', role: 'UK M · Light, expressive', low: 325, high: 2920, speed: 1.03 },
+  { id: 'bf_lily', role: 'UK F · Soft, polite', low: 340, high: 2940, speed: 0.98 },
+  { id: 'bm_lewis', role: 'UK M · Dry, direct', low: 305, high: 2750, speed: 1.02 },
 ];
 
 export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
@@ -41,10 +63,26 @@ export interface RadioStatusSnapshot {
   readonly error?: string;
 }
 
+export interface RadioReadinessSnapshot {
+  readonly status: NeuralVoiceStatus;
+  readonly device?: 'webgpu' | 'wasm';
+  readonly readyVoices: number;
+  readonly warmingVoices: number;
+  readonly activePoolSize: number;
+  readonly totalVoices: number;
+  readonly readyVoicesAll: number;
+  readonly cachedClauses: number;
+  readonly targetClauses: number;
+  readonly clausesPerVoice: number;
+  readonly useAllVoices: boolean;
+  readonly staffCount: number;
+}
+
 export interface ActiveRadioCaption {
   readonly text: string;
   readonly engine: 'neural' | 'webspeech';
   readonly voiceLabel?: string;
+  readonly voiceRole?: string;
 }
 
 export interface RadioCallOptions {
@@ -155,25 +193,65 @@ export function buildRadioServiceCallText(opts: {
   return templates[idx];
 }
 
+const RECENCY_WEIGHTS: readonly number[] = [0, 0.12, 0.3, 0.55, 0.8];
+const MAX_RECENT_VOICES = RECENCY_WEIGHTS.length;
+
+function recordRecentVoice(history: string[], key: string): void {
+  history.push(key);
+  if (history.length > MAX_RECENT_VOICES) {
+    history.splice(0, history.length - MAX_RECENT_VOICES);
+  }
+}
+
+export function pickWeightedVoice<T>(
+  voices: readonly T[],
+  recentKeys: readonly string[],
+  getKey: (voice: T) => string,
+  rng: () => number = Math.random,
+): T | null {
+  if (voices.length === 0) return null;
+  if (voices.length === 1) return voices[0];
+
+  const weights = voices.map((v) => {
+    const key = getKey(v);
+    for (let i = recentKeys.length - 1, dist = 0; i >= 0 && dist < RECENCY_WEIGHTS.length; i -= 1, dist += 1) {
+      if (recentKeys[i] === key) {
+        return RECENCY_WEIGHTS[dist];
+      }
+    }
+    return 1;
+  });
+
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  if (totalWeight <= 0) {
+    const fallbackIdx = Math.max(0, Math.min(voices.length - 1, Math.floor(rng() * voices.length)));
+    return voices[fallbackIdx];
+  }
+
+  let threshold = Math.max(0, Math.min(0.999999, rng())) * totalWeight;
+  for (let i = 0; i < voices.length; i += 1) {
+    if (weights[i] <= 0) continue;
+    if (threshold < weights[i]) return voices[i];
+    threshold -= weights[i];
+  }
+  for (let i = voices.length - 1; i >= 0; i -= 1) {
+    if (weights[i] > 0) return voices[i];
+  }
+  return voices[0];
+}
+
 export function pickNonRepeatingVoice<T>(
   voices: readonly T[],
   lastKey: string | null,
   getKey: (voice: T) => string,
   rng: () => number = Math.random,
 ): T | null {
-  if (voices.length === 0) return null;
-  const filtered =
-    voices.length > 1 && lastKey !== null
-      ? voices.filter((v) => getKey(v) !== lastKey)
-      : voices;
-  const pool = filtered.length > 0 ? filtered : voices;
-  const idx = Math.max(0, Math.min(pool.length - 1, Math.floor(rng() * pool.length)));
-  return pool[idx];
+  return pickWeightedVoice(voices, lastKey !== null ? [lastKey] : [], getKey, rng);
 }
 
 export function selectBestNeuralVoice(
   voices: readonly NeuralRadioVoice[],
-  lastVoiceId: string | null,
+  recentVoiceIds: string | readonly string[] | null,
   readyVoiceIds: ReadonlySet<string>,
   explicitVoiceId?: string | null,
   rng: () => number = Math.random,
@@ -183,11 +261,101 @@ export function selectBestNeuralVoice(
     const exact = voices.find((v) => v.id === explicitVoiceId);
     if (exact) return exact;
   }
+  const recent =
+    recentVoiceIds === null
+      ? []
+      : typeof recentVoiceIds === 'string'
+        ? [recentVoiceIds]
+        : recentVoiceIds;
+  const lastVoiceId = recent.length > 0 ? recent[recent.length - 1] : null;
   const warmVoices = voices.filter((v) => readyVoiceIds.has(v.id));
   if (warmVoices.length >= 2 || (warmVoices.length === 1 && warmVoices[0].id !== lastVoiceId)) {
-    return pickNonRepeatingVoice(warmVoices, lastVoiceId, (v) => v.id, rng);
+    return pickWeightedVoice(warmVoices, recent, (v) => v.id, rng);
   }
-  return pickNonRepeatingVoice(voices, lastVoiceId, (v) => v.id, rng);
+  return pickWeightedVoice(voices, recent, (v) => v.id, rng);
+}
+
+export function getEffectiveNeuralVoicePool(
+  voices: readonly NeuralRadioVoice[],
+  staffCount: number,
+  useAllVoices: boolean,
+): readonly NeuralRadioVoice[] {
+  if (voices.length === 0) return [];
+  if (useAllVoices) return voices;
+  const clamped = Math.max(1, Math.min(voices.length, Math.floor(staffCount || 1)));
+  return voices.slice(0, clamped);
+}
+
+export function computeRadioVoiceReadiness(params: {
+  voices: readonly NeuralRadioVoice[];
+  activePool: readonly NeuralRadioVoice[];
+  targetClauses: readonly { readonly id: string; readonly text: string }[];
+  cachedClausesByVoice: ReadonlyMap<string, ReadonlySet<string>>;
+  bakedClipsByVoice?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  status: NeuralVoiceStatus;
+  device?: 'webgpu' | 'wasm';
+  useAllVoices: boolean;
+  staffCount: number;
+}): RadioReadinessSnapshot {
+  const {
+    voices,
+    activePool,
+    targetClauses,
+    cachedClausesByVoice,
+    bakedClipsByVoice,
+    status,
+    device,
+    useAllVoices,
+    staffCount,
+  } = params;
+  const clausesPerVoice = targetClauses.length;
+  const countMatched = (voiceId: string): number => {
+    const cached = cachedClausesByVoice.get(voiceId);
+    const baked = bakedClipsByVoice?.[voiceId];
+    let count = 0;
+    for (const c of targetClauses) {
+      if (baked?.[c.id] || cached?.has(c.text.trim())) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  let readyVoices = 0;
+  let warmingVoices = 0;
+  let cachedClauses = 0;
+  for (const v of activePool) {
+    const matched = countMatched(v.id);
+    cachedClauses += matched;
+    if (clausesPerVoice > 0 && matched >= clausesPerVoice) {
+      readyVoices += 1;
+    } else if (matched > 0) {
+      warmingVoices += 1;
+    }
+  }
+
+  let readyVoicesAll = 0;
+  for (const v of voices) {
+    const matched = countMatched(v.id);
+    if (clausesPerVoice > 0 && matched >= clausesPerVoice) {
+      readyVoicesAll += 1;
+    }
+  }
+
+  return {
+    status,
+    ...(device ? { device } : {}),
+    readyVoices,
+    warmingVoices,
+    activePoolSize: activePool.length,
+    totalVoices: voices.length,
+    readyVoicesAll,
+    cachedClauses,
+    targetClauses: activePool.length * clausesPerVoice,
+    clausesPerVoice,
+    useAllVoices,
+    staffCount: Math.max(1, Math.floor(staffCount || 1)),
+  };
 }
 
 interface PendingSynthesis {
@@ -221,8 +389,8 @@ let neuralDevice: 'webgpu' | 'wasm' | undefined;
 let neuralError: string | undefined;
 let activeCaption: ActiveRadioCaption | null = null;
 let requestCounter = 0;
-let lastNeuralVoiceId: string | null = null;
-let lastOsVoiceURI: string | null = null;
+const recentNeuralVoiceIds: string[] = [];
+const recentOsVoiceURIs: string[] = [];
 let noiseBuffer: AudioBuffer | null = null;
 let cancelToken = 0;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
@@ -239,6 +407,78 @@ const cachedClausesByVoice = new Map<string, Set<string>>();
 const bakedBufferCache = new Map<string, AudioBuffer>();
 const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
 const captionListeners = new Set<(caption: ActiveRadioCaption | null) => void>();
+const readinessListeners = new Set<(snapshot: RadioReadinessSnapshot) => void>();
+
+let radioStaffCount = 1;
+let radioUseAllVoices = false;
+let lastFloorThemes: string[] = [];
+let trackedFloorClauses: { id: string; text: string }[] = [];
+
+function getActiveNeuralVoices(): readonly NeuralRadioVoice[] {
+  return getEffectiveNeuralVoicePool(NEURAL_RADIO_VOICES, radioStaffCount, radioUseAllVoices);
+}
+
+export function getRadioUseAllVoices(): boolean {
+  return radioUseAllVoices;
+}
+
+export function getRadioReadinessSnapshot(): RadioReadinessSnapshot {
+  return computeRadioVoiceReadiness({
+    voices: NEURAL_RADIO_VOICES,
+    activePool: getActiveNeuralVoices(),
+    targetClauses: trackedFloorClauses,
+    cachedClausesByVoice,
+    bakedClipsByVoice: bakedManifest?.clips,
+    status: neuralStatus,
+    device: neuralDevice,
+    useAllVoices: radioUseAllVoices,
+    staffCount: radioStaffCount,
+  });
+}
+
+function notifyReadiness(): void {
+  const snap = getRadioReadinessSnapshot();
+  for (const cb of readinessListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function onRadioReadinessChange(cb: (snapshot: RadioReadinessSnapshot) => void): () => void {
+  readinessListeners.add(cb);
+  return () => {
+    readinessListeners.delete(cb);
+  };
+}
+
+export function setRadioUseAllVoices(enabled: boolean): void {
+  const next = Boolean(enabled);
+  if (radioUseAllVoices === next) return;
+  const prevSize = getActiveNeuralVoices().length;
+  radioUseAllVoices = next;
+  const nextSize = getActiveNeuralVoices().length;
+  notifyReadiness();
+  if (nextSize !== prevSize && worker && neuralStatus === 'ready') {
+    prewarmRadioFloor(lastFloorThemes, { replace: true });
+  }
+}
+
+export function setRadioStaffCount(count: number): void {
+  const clamped = Math.max(1, Math.floor(Number.isFinite(count) ? count : 1));
+  if (radioStaffCount === clamped) return;
+  const prevSize = getActiveNeuralVoices().length;
+  radioStaffCount = clamped;
+  const nextSize = getActiveNeuralVoices().length;
+  if (nextSize !== prevSize) {
+    notifyReadiness();
+    if (!radioUseAllVoices && worker && neuralStatus === 'ready') {
+      prewarmRadioFloor(lastFloorThemes, { replace: true });
+    }
+  }
+}
 
 function notifyStatus(status: NeuralVoiceStatus, error?: string, device?: 'webgpu' | 'wasm'): void {
   neuralStatus = status;
@@ -256,6 +496,7 @@ function notifyStatus(status: NeuralVoiceStatus, error?: string, device?: 'webgp
       // Ignore listener errors.
     }
   }
+  notifyReadiness();
 }
 
 function notifyCaption(caption: ActiveRadioCaption | null): void {
@@ -283,7 +524,11 @@ function markClauseCached(voiceId: string, clause: string): void {
     set = new Set<string>();
     cachedClausesByVoice.set(voiceId, set);
   }
-  set.add(clause.trim());
+  const normalized = clause.trim();
+  if (!set.has(normalized)) {
+    set.add(normalized);
+    notifyReadiness();
+  }
 }
 
 function loadBakedRadioManifest(): void {
@@ -325,6 +570,7 @@ function loadBakedRadioManifest(): void {
         }
       }
       bakedManifest = { voices, clips };
+      notifyReadiness();
     })
     .catch(() => {
       bakedManifest = null;
@@ -404,7 +650,8 @@ async function playBakedCall(
   const bus = createRadioBus(ctx, voice.low, voice.high);
   activeBus = bus;
 
-  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id });
+  const bakedRole = NEURAL_RADIO_VOICES.find((v) => v.id === voice.id)?.role;
+  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id, ...(bakedRole ? { voiceRole: bakedRole } : {}) });
 
   let cursor = ctx.currentTime + 0.03;
   const startAt = cursor;
@@ -438,8 +685,8 @@ async function playBakedCall(
   return true;
 }
 
-export function prewarmRadioFloor(themes: readonly string[]): void {
-  if (!worker || neuralStatus !== 'ready') return;
+export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: boolean }): void {
+  lastFloorThemes = [...themes];
   const uniqueThemes = new Map<string, string>();
   for (const raw of themes) {
     const clean = normalizeRadioThemeName(raw);
@@ -460,19 +707,27 @@ export function prewarmRadioFloor(themes: readonly string[]): void {
   for (const flt of ALL_RADIO_FAULT_CLAUSES) {
     allClauses.push({ id: flt.id, text: flt.text });
   }
+  trackedFloorClauses = allClauses;
+  notifyReadiness();
 
-  // Quietly expand beyond any already-baked voices in the background.
+  if (!worker || neuralStatus !== 'ready') return;
+
+  // Warm voice-by-voice so voices reach 100% readiness sequentially rather than stalling all at once.
+  const activePool = getActiveNeuralVoices();
   const items: { voice: string; speed: number; clause: string }[] = [];
-  for (const voice of NEURAL_RADIO_VOICES) {
+  for (const voice of activePool) {
     const bakedForVoice = bakedManifest?.clips[voice.id];
+    const cachedForVoice = cachedClausesByVoice.get(voice.id);
     for (const c of allClauses) {
       if (bakedForVoice?.[c.id]) continue;
-      if (cachedClausesByVoice.get(voice.id)?.has(c.text)) continue;
+      if (cachedForVoice?.has(c.text)) continue;
       items.push({ voice: voice.id, speed: voice.speed, clause: c.text });
     }
   }
   if (items.length > 0) {
-    worker.postMessage({ type: 'prewarm', items });
+    worker.postMessage({ type: 'prewarm', items, replace: Boolean(opts?.replace) });
+  } else if (opts?.replace) {
+    worker.postMessage({ type: 'clearPrewarm' });
   }
 }
 
@@ -778,17 +1033,18 @@ async function playNeuralCall(
   isStillRelevant?: () => boolean,
 ): Promise<void> {
   const clauses = splitRadioCallClauses(text);
+  const activePool = getActiveNeuralVoices();
   const readyVoiceIds = new Set<string>();
-  for (const v of NEURAL_RADIO_VOICES) {
+  for (const v of activePool) {
     const cachedSet = cachedClausesByVoice.get(v.id);
     if (cachedSet && clauses.every((c) => cachedSet.has(c))) {
       readyVoiceIds.add(v.id);
     }
   }
   const voice =
-    selectBestNeuralVoice(NEURAL_RADIO_VOICES, lastNeuralVoiceId, readyVoiceIds, voiceId) ??
-    NEURAL_RADIO_VOICES[0];
-  lastNeuralVoiceId = voice.id;
+    selectBestNeuralVoice(activePool, recentNeuralVoiceIds, readyVoiceIds, voiceId) ??
+    activePool[0];
+  recordRecentVoice(recentNeuralVoiceIds, voice.id);
 
   const timeoutMs =
     force || getAudioPrefs().radioEnhancedVoices
@@ -809,7 +1065,7 @@ async function playNeuralCall(
   copy.set(samples);
   buffer.copyToChannel(copy, 0);
 
-  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id });
+  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id, voiceRole: voice.role });
 
   let cursor = ctx.currentTime + 0.03;
   const startAt = cursor;
@@ -883,13 +1139,13 @@ function playWebSpeechCall(text: string, token: number, force: boolean): Promise
       const englishVoices = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith('en'));
       const chosenVoice =
         englishVoices.length > 0
-          ? pickNonRepeatingVoice(englishVoices, lastOsVoiceURI, (v) => v.voiceURI)
+          ? pickWeightedVoice(englishVoices, recentOsVoiceURIs, (v) => v.voiceURI)
           : null;
       if (chosenVoice) {
-        lastOsVoiceURI = chosenVoice.voiceURI;
+        recordRecentVoice(recentOsVoiceURIs, chosenVoice.voiceURI);
       }
 
-      notifyCaption({ text, engine: 'webspeech' });
+      notifyCaption({ text, engine: 'webspeech', ...(chosenVoice ? { voiceLabel: chosenVoice.name } : {}) });
 
       let finished = false;
       const finish = (): void => {
@@ -1159,11 +1415,12 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
           ? getBakedVoicesForClauses(locId, fltId)
           : [];
 
-      // Unified speaker pool: instant baked clips + warm cached Kokoro voices.
+      // Unified speaker pool: instant baked clips + warm cached Kokoro voices (within active staff/debug pool).
       const clauses = splitRadioCallClauses(trimmed);
+      const activePool = getActiveNeuralVoices();
       const warmNeuralVoices =
         neuralStatus === 'ready' && worker
-          ? NEURAL_RADIO_VOICES.filter((v) => {
+          ? activePool.filter((v) => {
               const set = cachedClausesByVoice.get(v.id);
               return Boolean(set && clauses.every((c) => set.has(c)));
             })
@@ -1188,10 +1445,16 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         }
       }
 
-      if (candidates.length > 0) {
-        const chosen = pickNonRepeatingVoice(candidates, lastNeuralVoiceId, (c) => c.id);
+      const lastVoiceId =
+        recentNeuralVoiceIds.length > 0
+          ? recentNeuralVoiceIds[recentNeuralVoiceIds.length - 1]
+          : null;
+      const canUseShortcut =
+        candidates.length >= 2 || (candidates.length === 1 && candidates[0].id !== lastVoiceId);
+      if (canUseShortcut) {
+        const chosen = pickWeightedVoice(candidates, recentNeuralVoiceIds, (c) => c.id);
         if (chosen) {
-          lastNeuralVoiceId = chosen.id;
+          recordRecentVoice(recentNeuralVoiceIds, chosen.id);
           if (chosen.kind === 'baked') {
             const ok = await playBakedCall(
               trimmed,

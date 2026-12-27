@@ -1,5 +1,11 @@
 import { getActivePaSpeechId, isPaSpeaking, onPaSpeakingChange, stopPaSpeech } from '../audio/paVoice';
-import { getActiveRadioCaption, onRadioCaptionChange, stopRadioCalls } from '../audio/radioAudio';
+import {
+  getActiveRadioCaption,
+  getRadioReadinessSnapshot,
+  onRadioCaptionChange,
+  onRadioReadinessChange,
+  stopRadioCalls,
+} from '../audio/radioAudio';
 import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
 import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
 import type { EntityInspectionSnapshot } from '../render/GameScene';
@@ -205,7 +211,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.4';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.6';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -407,8 +413,10 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   const radioTxDot = createEl('span', 'hud-radio-tx-dot');
   radioTxDot.setAttribute('aria-hidden', 'true');
+  const radioVoiceBadge = createEl('span', 'hud-radio-voice-badge', '');
+  radioVoiceBadge.hidden = true;
   const radioTextEl = createEl('span', 'hud-pa-text', '');
-  radioTickerEl.append(radioIconWrap, radioTxDot, radioTextEl);
+  radioTickerEl.append(radioIconWrap, radioTxDot, radioVoiceBadge, radioTextEl);
   radioTickerEl.addEventListener('click', (e) => {
     e.stopPropagation();
     radioTickerEl.hidden = true;
@@ -419,9 +427,26 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     if (!cap || !currentAudio.radioEnabled) {
       radioTickerEl.hidden = true;
       radioTickerEl.dataset.speaking = 'false';
+      radioVoiceBadge.hidden = true;
+      radioVoiceBadge.textContent = '';
+      delete radioTickerEl.dataset.tooltip;
+      delete radioTickerEl.dataset.tooltipTitle;
       return;
     }
     radioTextEl.textContent = cap.text;
+    if (cap.voiceLabel) {
+      radioVoiceBadge.textContent = cap.voiceLabel;
+      radioVoiceBadge.hidden = false;
+      radioTickerEl.dataset.tooltipTitle = cap.voiceLabel;
+      radioTickerEl.dataset.tooltip = cap.voiceRole
+        ? `${cap.voiceRole} · Click to silence radio`
+        : `${cap.engine === 'neural' ? 'Enhanced voice' : 'Browser voice'} · Click to silence radio`;
+    } else {
+      radioVoiceBadge.textContent = '';
+      radioVoiceBadge.hidden = true;
+      delete radioTickerEl.dataset.tooltipTitle;
+      radioTickerEl.dataset.tooltip = 'Click to silence radio';
+    }
     radioTickerEl.dataset.engine = cap.engine;
     radioTickerEl.dataset.speaking = 'true';
     radioTickerEl.hidden = false;
@@ -500,7 +525,11 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     : null;
   if (debugDrawer && debugPanel) {
     debugDrawer.body.append(debugPanel.element);
+    debugPanel.updateRadioReadiness(getRadioReadinessSnapshot());
   }
+  const unsubscribeRadioReadiness = onRadioReadinessChange((snap) => {
+    debugPanel?.updateRadioReadiness(snap);
+  });
 
   const auditReportModal = createAuditReportModal({
     onSweepCoinTests: () => {
@@ -1414,6 +1443,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   function destroy(): void {
     unsubscribePaSpeaking();
     unsubscribeRadioCaption();
+    unsubscribeRadioReadiness();
     settingsPanel.destroy();
     window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);

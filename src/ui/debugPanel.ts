@@ -1,4 +1,6 @@
 import './debugPanel.css';
+import { getRadioReadinessSnapshot } from '../audio/radioAudio';
+import type { RadioReadinessSnapshot } from '../audio/radioAudio';
 import { ALL_SFX_CUES } from '../audio/sfx';
 import type { SfxCue } from '../audio/sfx';
 import { GRAPHICS_PRESET_META, NAMED_GRAPHICS_PRESETS } from '../render/graphicsSettings';
@@ -92,6 +94,7 @@ export interface DebugPanelCallbacks {
   onStopPa?: () => void;
   onTestRadioBurst?: () => void;
   onStopRadio?: () => void;
+  onToggleRadioAllVoices?: () => void;
 }
 
 export interface DebugPanelController {
@@ -101,6 +104,7 @@ export interface DebugPanelController {
     renderDiagnostics?: RenderDiagnostics,
     graphicsPreset?: GraphicsPreset,
   ) => void;
+  updateRadioReadiness: (snapshot: RadioReadinessSnapshot) => void;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -602,13 +606,36 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     paSelect,
     makeDebugBtn('Fire PA', () => callbacks.onFirePa?.(paSelect.value as PaCategory), 'accent'),
   );
+  const radioDiagGrid = createEl('div', 'hud-debug-telemetry');
+  const mkRadioCell = (label: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-debug-cell');
+    const val = createEl('span', 'hud-debug-val', '—');
+    cell.append(createEl('span', 'hud-debug-cell-lbl', label), val);
+    radioDiagGrid.append(cell);
+    return val;
+  };
+  const radioReadyVal = mkRadioCell('Voices Ready');
+  const radioClausesVal = mkRadioCell('Clauses');
+  const radioPoolVal = mkRadioCell('Voice Pool');
+
+  const radioAllBtn = makeDebugBtn(
+    'All 27 Voices: OFF',
+    () => callbacks.onToggleRadioAllVoices?.(),
+    'accent',
+  );
+  radioAllBtn.dataset.tooltip =
+    'Debug override: use and warm all 27 Kokoro voices instead of matching current staff count';
+  radioAllBtn.setAttribute('aria-pressed', 'false');
+
   const paVoiceRow = createEl('div', 'hud-debug-grid');
   paVoiceRow.append(
     makeDebugBtn('Test PA + Ducked SFX', () => callbacks.onTestPaDuckedSfx?.(), 'accent'),
     makeDebugBtn('Stop PA', () => callbacks.onStopPa?.(), 'warn'),
     makeDebugBtn('Test Radio x3', () => callbacks.onTestRadioBurst?.(), 'accent'),
     makeDebugBtn('Stop Radio', () => callbacks.onStopRadio?.(), 'warn'),
+    radioAllBtn,
   );
+  task45Section.root.insertBefore(radioDiagGrid, task45Section.body);
   task45Section.root.insertBefore(paRow, task45Section.body);
   task45Section.root.insertBefore(paVoiceRow, task45Section.body);
   task45Section.body.classList.add('hud-debug-grid-3');
@@ -682,5 +709,33 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }
   }
 
-  return { element: panel, update };
+  function updateRadioReadiness(snap: RadioReadinessSnapshot): void {
+    const devTag = snap.device === 'webgpu' ? 'GPU' : snap.device === 'wasm' ? 'WASM' : '';
+    if (snap.status === 'off') {
+      radioReadyVal.textContent = snap.readyVoices > 0 ? `${snap.readyVoices}/${snap.activePoolSize}` : 'Off';
+      radioClausesVal.textContent = 'Disabled';
+    } else if (snap.status === 'loading') {
+      radioReadyVal.textContent = 'Loading…';
+      radioClausesVal.textContent = `0/${snap.targetClauses}`;
+    } else if (snap.status === 'error') {
+      radioReadyVal.textContent = 'Error';
+      radioClausesVal.textContent = 'Unavailable';
+    } else {
+      radioReadyVal.textContent = `${snap.readyVoices}/${snap.activePoolSize}`;
+      radioClausesVal.textContent = devTag
+        ? `${snap.cachedClauses}/${snap.targetClauses} · ${devTag}`
+        : `${snap.cachedClauses}/${snap.targetClauses}`;
+    }
+    radioPoolVal.textContent = snap.useAllVoices
+      ? `All (${snap.totalVoices})`
+      : `Staff (${snap.activePoolSize})`;
+    radioAllBtn.textContent = snap.useAllVoices
+      ? `All ${snap.totalVoices} Voices: ON`
+      : `All ${snap.totalVoices} Voices: OFF`;
+    radioAllBtn.setAttribute('aria-pressed', String(snap.useAllVoices));
+  }
+
+  updateRadioReadiness(getRadioReadinessSnapshot());
+
+  return { element: panel, update, updateRadioReadiness };
 }

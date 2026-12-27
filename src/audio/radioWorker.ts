@@ -5,7 +5,9 @@ const KOKORO_ESM_URLS = [
   'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm',
   'https://esm.sh/kokoro-js@1.2.1',
 ] as const;
-const MAX_CLAUSE_CACHE_ENTRIES = 180;
+const MAX_CLAUSE_CACHE_ENTRIES = 1024;
+const PREWARM_YIELD_WEBGPU_MS = 45;
+const PREWARM_YIELD_WASM_MS = 160;
 
 type WorkerDevice = 'webgpu' | 'wasm';
 
@@ -34,7 +36,7 @@ interface PrewarmItem {
 }
 
 interface WorkerRequestMessage {
-  readonly type: 'init' | 'speak' | 'prewarm';
+  readonly type: 'init' | 'speak' | 'prewarm' | 'clearPrewarm';
   readonly id?: number;
   readonly text?: string;
   readonly clauses?: string[];
@@ -42,6 +44,7 @@ interface WorkerRequestMessage {
   readonly voice?: string;
   readonly speed?: number;
   readonly items?: PrewarmItem[];
+  readonly replace?: boolean;
 }
 
 interface WorkerGlobalLike {
@@ -67,7 +70,11 @@ let prewarmQueue: PrewarmItem[] = [];
 let draining = false;
 
 const clauseCache = new Map<string, CachedClauseAudio>();
-const prewarmSeen = new Set<string>();
+const prewarmQueued = new Set<string>();
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function makeCacheKey(voice: string, speed: number, clause: string): string {
   return `${voice}|${speed.toFixed(2)}|${clause.trim()}`;
@@ -199,11 +206,15 @@ async function drainQueues(): Promise<void> {
       }
       const item = prewarmQueue.shift();
       if (!item) continue;
+      prewarmQueued.delete(makeCacheKey(item.voice, item.speed, item.clause));
       try {
         const model = await ensureModel();
         await synthesizeClause(model, item.voice, item.speed, item.clause);
       } catch {
         // Ignore individual prewarm failures cleanly.
+      }
+      if (liveQueue.length === 0 && prewarmQueue.length > 0) {
+        await sleepMs(activeDevice === 'webgpu' ? PREWARM_YIELD_WEBGPU_MS : PREWARM_YIELD_WASM_MS);
       }
     }
   } finally {
@@ -226,12 +237,22 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
     return;
   }
 
+  if (type === 'clearPrewarm') {
+    prewarmQueue.length = 0;
+    prewarmQueued.clear();
+    return;
+  }
+
   if (type === 'prewarm' && Array.isArray(items)) {
+    if (event.data?.replace === true) {
+      prewarmQueue.length = 0;
+      prewarmQueued.clear();
+    }
     for (const item of items) {
       if (!item?.voice || !item?.clause?.trim()) continue;
       const key = makeCacheKey(item.voice, item.speed ?? 1.0, item.clause);
-      if (clauseCache.has(key) || prewarmSeen.has(key)) continue;
-      prewarmSeen.add(key);
+      if (clauseCache.has(key) || prewarmQueued.has(key)) continue;
+      prewarmQueued.add(key);
       prewarmQueue.push({
         voice: item.voice,
         speed: item.speed ?? 1.0,

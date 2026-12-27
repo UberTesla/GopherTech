@@ -3,17 +3,24 @@ import { setRadioEnhancedVoices } from './sfx';
 import {
   NEURAL_RADIO_VOICES,
   buildRadioServiceCallText,
+  computeRadioVoiceReadiness,
   disableNeuralVoices,
   enableNeuralVoices,
   formatRadioFaultLabel,
   getActiveRadioCaption,
+  getEffectiveNeuralVoicePool,
   getNeuralVoiceStatus,
+  getRadioReadinessSnapshot,
+  getRadioUseAllVoices,
   initRadioAudio,
   normalizeRadioThemeName,
   pickNonRepeatingVoice,
+  pickWeightedVoice,
   previewRogerBeep,
   prewarmRadioFloor,
   selectBestNeuralVoice,
+  setRadioStaffCount,
+  setRadioUseAllVoices,
   speakRadioCall,
   splitRadioCallClauses,
   stopRadioCalls,
@@ -81,8 +88,9 @@ describe('radioAudio pure helpers & headless safety', () => {
 
   it('never repeats the same speaker twice in a row when multiple voices exist', () => {
     const voices = NEURAL_RADIO_VOICES;
-    expect(voices.length).toBe(7);
-    expect(new Set(voices.map((v) => v.id)).size).toBe(7);
+    expect(voices.length).toBe(27);
+    expect(new Set(voices.map((v) => v.id)).size).toBe(27);
+    expect(voices.some((v) => v.id === 'am_santa')).toBe(false);
 
     let last: string | null = null;
     for (let i = 0; i < 20; i += 1) {
@@ -100,6 +108,35 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(pickNonRepeatingVoice([], null, (v: { id: string }) => v.id)).toBeNull();
   });
 
+  it('applies recency-decay weighting to avoid back-to-back repeats and ping-ponging', () => {
+    const voices = NEURAL_RADIO_VOICES;
+    // Never repeats immediately across 30 consecutive calls
+    const history: string[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const r = (i * 0.37) % 1;
+      const pick = pickWeightedVoice(voices, history, (v) => v.id, () => r)!;
+      if (history.length > 0) {
+        expect(pick.id).not.toBe(history[history.length - 1]);
+      }
+      history.push(pick.id);
+      if (history.length > 5) history.shift();
+    }
+
+    // Fresh voices dominate over voices used 2–4 calls ago
+    const recent = ['v1', 'v2', 'v3', 'v4', 'v5']; // v5 = most recent (weight 0), v4 = 0.12, ...
+    const pool = ['v1', 'v2', 'v3', 'v4', 'v5', 'freshA', 'freshB'];
+    const counts = new Map<string, number>();
+    const samples = 200;
+    for (let i = 0; i < samples; i += 1) {
+      const chosen = pickWeightedVoice(pool, recent, (v) => v, () => i / samples)!;
+      counts.set(chosen, (counts.get(chosen) ?? 0) + 1);
+    }
+    expect(counts.get('v5') ?? 0).toBe(0);
+    expect((counts.get('freshA') ?? 0) + (counts.get('freshB') ?? 0)).toBeGreaterThan(
+      (counts.get('v4') ?? 0) * 4,
+    );
+  });
+
   it('prefers cached warm neural voices without repeating lastVoiceId and honors explicit overrides', () => {
     const warm = new Set(['af_sarah', 'am_michael']);
     expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'af_sarah', warm, null, () => 0)?.id).toBe(
@@ -114,8 +151,84 @@ describe('radioAudio pure helpers & headless safety', () => {
     // Single warm voice matching lastVoiceId falls back to full pool so it alternates
     const oneWarm = new Set(['af_heart']);
     expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'af_heart', oneWarm, null, () => 0)?.id).toBe(
-      'af_bella',
+      'am_michael',
     );
+  });
+
+  it('caps the effective voice pool to staff count unless debug all-voices override is enabled', () => {
+    const voices = NEURAL_RADIO_VOICES;
+    expect(getEffectiveNeuralVoicePool([], 4, false)).toEqual([]);
+    expect(getEffectiveNeuralVoicePool(voices, 0, false).length).toBe(1);
+    expect(getEffectiveNeuralVoicePool(voices, 1, false).map((v) => v.id)).toEqual(['af_heart']);
+    expect(getEffectiveNeuralVoicePool(voices, 4, false).map((v) => v.id)).toEqual([
+      'af_heart',
+      'am_michael',
+      'af_bella',
+      'am_fenrir',
+    ]);
+    expect(getEffectiveNeuralVoicePool(voices, 99, false).length).toBe(27);
+    expect(getEffectiveNeuralVoicePool(voices, 2, true).length).toBe(27);
+  });
+
+  it('computes voice readiness across cached and baked clauses accurately', () => {
+    const pool = getEffectiveNeuralVoicePool(NEURAL_RADIO_VOICES, 3, false);
+    const clauses = [
+      { id: 'loc_a', text: 'Slot tech needed at Alpha' },
+      { id: 'flt_b', text: 'bill validator jam.' },
+    ];
+    const cached = new Map<string, Set<string>>([
+      ['af_heart', new Set(['Slot tech needed at Alpha', 'bill validator jam.'])],
+      ['am_michael', new Set(['Slot tech needed at Alpha'])],
+      ['am_puck', new Set(['Slot tech needed at Alpha'])],
+    ]);
+    const baked = {
+      am_puck: { flt_b: 'am_puck/flt_b.mp3' },
+    };
+
+    const snap = computeRadioVoiceReadiness({
+      voices: NEURAL_RADIO_VOICES,
+      activePool: pool,
+      targetClauses: clauses,
+      cachedClausesByVoice: cached,
+      bakedClipsByVoice: baked,
+      status: 'ready',
+      device: 'webgpu',
+      useAllVoices: false,
+      staffCount: 3,
+    });
+
+    expect(snap.readyVoices).toBe(1); // af_heart
+    expect(snap.warmingVoices).toBe(1); // am_michael
+    expect(snap.activePoolSize).toBe(3);
+    expect(snap.totalVoices).toBe(27);
+    expect(snap.readyVoicesAll).toBe(2); // af_heart + am_puck
+    expect(snap.cachedClauses).toBe(3);
+    expect(snap.targetClauses).toBe(6);
+    expect(snap.clausesPerVoice).toBe(2);
+    expect(snap.device).toBe('webgpu');
+    expect(snap.useAllVoices).toBe(false);
+    expect(snap.staffCount).toBe(3);
+  });
+
+  it('tracks staff count and all-voices override cleanly in headless mode', () => {
+    setRadioStaffCount(4);
+    setRadioUseAllVoices(false);
+    prewarmRadioFloor(['Dragon Link', 'Neon Nights']);
+    let snap = getRadioReadinessSnapshot();
+    expect(getRadioUseAllVoices()).toBe(false);
+    expect(snap.activePoolSize).toBe(4);
+    expect(snap.totalVoices).toBe(27);
+    expect(snap.clausesPerVoice).toBe(13); // Dragon Link + the floor (Neon Nights maps to loc_the_floor) + 11 faults
+
+    setRadioUseAllVoices(true);
+    snap = getRadioReadinessSnapshot();
+    expect(getRadioUseAllVoices()).toBe(true);
+    expect(snap.activePoolSize).toBe(27);
+    expect(snap.targetClauses).toBe(27 * 13);
+
+    // Reset module flags cleanly for any subsequent test
+    setRadioUseAllVoices(false);
+    setRadioStaffCount(1);
   });
 
   it('no-ops cleanly in headless Node/Vitest without Worker or speechSynthesis', async () => {
