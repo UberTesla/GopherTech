@@ -97,6 +97,8 @@ export interface RadioVoiceDebugStatus {
 export interface RadioTuningConfig {
   readonly introPauseSec: number;
   readonly clausePauseSec: number;
+  readonly rogerDelayMinSec: number;
+  readonly rogerDelayMaxSec: number;
   readonly speedScale: number;
   readonly pitchCents: number;
   readonly highpassHzOffset: number;
@@ -109,6 +111,8 @@ export const RADIO_STANDBY_WARM_VOICES = 2;
 export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
   introPauseSec: 0.04,
   clausePauseSec: 0.22,
+  rogerDelayMinSec: 0.6,
+  rogerDelayMaxSec: 2.0,
   speedScale: 1.0,
   pitchCents: 0,
   highpassHzOffset: 0,
@@ -123,15 +127,32 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
 
 export function sanitizeRadioTuning(raw?: Partial<RadioTuningConfig>): RadioTuningConfig {
   const src = raw ?? {};
+  const rogerDelayMinSec = clampNum(src.rogerDelayMinSec, DEFAULT_RADIO_TUNING.rogerDelayMinSec, 0, 5.0);
+  const rogerDelayMaxSec = Math.max(
+    rogerDelayMinSec,
+    clampNum(src.rogerDelayMaxSec, DEFAULT_RADIO_TUNING.rogerDelayMaxSec, 0, 8.0),
+  );
   return {
     introPauseSec: clampNum(src.introPauseSec, DEFAULT_RADIO_TUNING.introPauseSec, 0, 0.6),
     clausePauseSec: clampNum(src.clausePauseSec, DEFAULT_RADIO_TUNING.clausePauseSec, 0, 1.0),
+    rogerDelayMinSec,
+    rogerDelayMaxSec,
     speedScale: clampNum(src.speedScale, DEFAULT_RADIO_TUNING.speedScale, 0.7, 1.4),
     pitchCents: Math.round(clampNum(src.pitchCents, DEFAULT_RADIO_TUNING.pitchCents, -600, 600)),
     highpassHzOffset: Math.round(clampNum(src.highpassHzOffset, DEFAULT_RADIO_TUNING.highpassHzOffset, -150, 300)),
     lowpassHzOffset: Math.round(clampNum(src.lowpassHzOffset, DEFAULT_RADIO_TUNING.lowpassHzOffset, -1000, 1500)),
     hissLevel: clampNum(src.hissLevel, DEFAULT_RADIO_TUNING.hissLevel, 0, 0.08),
   };
+}
+
+export function sampleRogerDelayMs(
+  tuning: Pick<RadioTuningConfig, 'rogerDelayMinSec' | 'rogerDelayMaxSec'> = DEFAULT_RADIO_TUNING,
+  rng: () => number = Math.random,
+): number {
+  const minSec = Math.max(0, tuning.rogerDelayMinSec);
+  const maxSec = Math.max(minSec, tuning.rogerDelayMaxSec);
+  const r = Math.max(0, Math.min(1, Number.isFinite(rng()) ? rng() : 0));
+  return Math.round((minSec + r * (maxSec - minSec)) * 1000);
 }
 
 export interface ActiveRadioCaption {
@@ -151,6 +172,7 @@ export interface RadioCallOptions {
   readonly symptomLabel?: string;
   readonly force?: boolean;
   readonly bypassPoolCap?: boolean;
+  readonly delayBeforeMs?: number;
   readonly tuning?: Partial<RadioTuningConfig>;
   readonly isStillRelevant?: () => boolean;
   readonly onError?: (reason: string) => void;
@@ -587,6 +609,8 @@ let activeHissSource: AudioBufferSourceNode | null = null;
 let activeBus: RadioBusNodes | null = null;
 let activeTimer: number | null = null;
 let activeClauseTimer: number | null = null;
+let activeDelayTimer: number | null = null;
+let activeDelayResolve: (() => void) | null = null;
 let bakedManifest: BakedRadioManifest | null = null;
 let bakedManifestStarted = false;
 
@@ -639,7 +663,17 @@ function notifyTuning(): void {
 }
 
 export function setRadioTuning(patch: Partial<RadioTuningConfig>): RadioTuningConfig {
-  radioTuning = sanitizeRadioTuning({ ...radioTuning, ...patch });
+  const loweredMin =
+    patch.rogerDelayMaxSec !== undefined &&
+    patch.rogerDelayMinSec === undefined &&
+    patch.rogerDelayMaxSec < radioTuning.rogerDelayMinSec
+      ? Math.max(0, patch.rogerDelayMaxSec)
+      : undefined;
+  radioTuning = sanitizeRadioTuning({
+    ...radioTuning,
+    ...patch,
+    ...(loweredMin !== undefined ? { rogerDelayMinSec: loweredMin } : {}),
+  });
   notifyTuning();
   return getRadioTuning();
 }
@@ -1226,6 +1260,15 @@ function clearActiveNodes(): void {
     clearTimeout(activeClauseTimer);
     activeClauseTimer = null;
   }
+  if (activeDelayTimer !== null) {
+    clearTimeout(activeDelayTimer);
+    activeDelayTimer = null;
+  }
+  if (activeDelayResolve) {
+    const done = activeDelayResolve;
+    activeDelayResolve = null;
+    done();
+  }
   if (activeVoiceSource) {
     try {
       activeVoiceSource.stop();
@@ -1748,6 +1791,28 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
     run: async (signal) => {
       const token = cancelToken;
       if (signal.cancelled || !canSpeakRadio(force)) return;
+
+      const delayMs = opts.delayBeforeMs && Number.isFinite(opts.delayBeforeMs)
+        ? Math.max(0, Math.round(opts.delayBeforeMs))
+        : 0;
+      if (delayMs > 0) {
+        await new Promise<void>((resolve) => {
+          activeDelayResolve = resolve;
+          activeDelayTimer = setTimeout(() => {
+            activeDelayTimer = null;
+            if (activeDelayResolve === resolve) activeDelayResolve = null;
+            resolve();
+          }, delayMs) as unknown as number;
+        });
+        if (
+          signal.cancelled ||
+          token !== cancelToken ||
+          !canSpeakRadio(force) ||
+          (opts.isStillRelevant && !opts.isStillRelevant())
+        ) {
+          return;
+        }
+      }
 
       const tuning = sanitizeRadioTuning({ ...radioTuning, ...opts.tuning });
       const bypassPoolCap = Boolean(opts.bypassPoolCap);

@@ -14,6 +14,7 @@ import {
   onRadioTuningChange,
   previewRogerBeep,
   resetRadioTuning,
+  sampleRogerDelayMs,
   setRadioTuning,
   setRadioUseAllVoices,
   speakRadioCall,
@@ -153,6 +154,8 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   };
   addSlider('introPauseSec', 'Pause (intro→theme)', 0, 0.6, 0.01, (v) => `${v.toFixed(2)}s`);
   addSlider('clausePauseSec', 'Pause (theme→tilt)', 0, 1.0, 0.02, (v) => `${v.toFixed(2)}s`);
+  addSlider('rogerDelayMinSec', 'Roger Delay Min', 0, 5.0, 0.1, (v) => `${v.toFixed(1)}s`);
+  addSlider('rogerDelayMaxSec', 'Roger Delay Max', 0, 8.0, 0.1, (v) => `${v.toFixed(1)}s`);
   addSlider('speedScale', 'Speed Scale', 0.7, 1.4, 0.02, (v) => `${v.toFixed(2)}×`);
   addSlider('pitchCents', 'Pitch Shift', -600, 600, 25, (v) => `${v >= 0 ? '+' : ''}${(v / 100).toFixed(1)}st`);
   addSlider('highpassHzOffset', 'High-Pass Offset', -150, 300, 10, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}Hz`);
@@ -324,6 +327,34 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
           onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
         });
       },
+    ),
+    makeBtn(
+      'Test Call + Roger',
+      () => {
+        const call = getCurrentThemeCall();
+        const attIdx = NEURAL_RADIO_VOICES.findIndex((v) => v.id === selectedVoiceId);
+        const techVoice = NEURAL_RADIO_VOICES[(Math.max(0, attIdx) + 1) % NEURAL_RADIO_VOICES.length];
+        const delayMs = sampleRogerDelayMs(getRadioTuning());
+        void speakRadioCall(call.text, {
+          voiceId: selectedVoiceId,
+          speakerName: 'Attendant',
+          themeName: call.themeName,
+          faultId: call.faultId,
+          bypassPoolCap: true,
+          force: true,
+          onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
+        });
+        void speakRadioCall(buildRadioRogerCallText(), {
+          voiceId: techVoice.id,
+          speakerName: 'Tech',
+          delayBeforeMs: delayMs,
+          bypassPoolCap: true,
+          force: true,
+          onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
+        });
+        callbacks.onAnnounce?.(`[AUDIO LAB] Call + Roger (${(delayMs / 1000).toFixed(1)}s delay)`);
+      },
+      'accent',
     ),
   );
   phraseSec.append(voiceSelect, introSelect, tfRow, customInput, presetRow, phraseBtns);

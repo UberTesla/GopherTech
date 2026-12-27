@@ -7,12 +7,14 @@ import {
   buildRadioServiceCallText,
   disableNeuralVoices,
   enableNeuralVoices,
+  getRadioTuning,
   getRadioUseAllVoices,
   initRadioAudio,
   onRadioStatusChange,
   previewRogerBeep,
   prewarmRadioFloor,
   resolveVoiceForStaff,
+  sampleRogerDelayMs,
   setRadioStaffCount,
   setRadioUseAllVoices,
   speakRadioCall,
@@ -1337,6 +1339,7 @@ gameScene.setRadioEventHandler((ev) => {
     void speakRadioCall(line, {
       voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),
       speakerName: ev.speakerName,
+      delayBeforeMs: sampleRogerDelayMs(getRadioTuning()),
       isStillRelevant: () =>
         gameScene.getSimState().tickets.some((t) => t.machineId === ev.machineId && t.status !== 'RESOLVED'),
     });

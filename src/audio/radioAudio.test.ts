@@ -27,6 +27,7 @@ import {
   prewarmRadioFloor,
   resetRadioTuning,
   resolveStaffVoiceId,
+  sampleRogerDelayMs,
   sanitizeRadioTuning,
   selectBestNeuralVoice,
   setRadioStaffCount,
@@ -311,6 +312,8 @@ describe('radioAudio pure helpers & headless safety', () => {
       sanitizeRadioTuning({
         introPauseSec: 2,
         clausePauseSec: 5,
+        rogerDelayMinSec: 3.5,
+        rogerDelayMaxSec: 1.0,
         speedScale: 0.1,
         pitchCents: 9999,
         hissLevel: -1,
@@ -318,6 +321,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     ).toEqual({
       introPauseSec: 0.6,
       clausePauseSec: 1.0,
+      rogerDelayMinSec: 3.5,
+      rogerDelayMaxSec: 3.5,
       speedScale: 0.7,
       pitchCents: 600,
       highpassHzOffset: 0,
@@ -328,14 +333,28 @@ describe('radioAudio pure helpers & headless safety', () => {
     const updated = setRadioTuning({
       introPauseSec: 0.08,
       clausePauseSec: 0.42,
+      rogerDelayMinSec: 1.2,
+      rogerDelayMaxSec: 2.8,
       speedScale: 1.12,
       pitchCents: -150,
     });
     expect(updated.introPauseSec).toBe(0.08);
     expect(updated.clausePauseSec).toBe(0.42);
+    expect(updated.rogerDelayMinSec).toBe(1.2);
+    expect(updated.rogerDelayMaxSec).toBe(2.8);
     expect(updated.speedScale).toBe(1.12);
     expect(updated.pitchCents).toBe(-150);
     expect(getRadioTuning().clausePauseSec).toBe(0.42);
+
+    // Lowering max below min drags min down smoothly
+    const lowered = setRadioTuning({ rogerDelayMaxSec: 0.5 });
+    expect(lowered.rogerDelayMaxSec).toBe(0.5);
+    expect(lowered.rogerDelayMinSec).toBe(0.5);
+
+    // Randomized delay sampling stays within [min, max]
+    expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 0)).toBe(600);
+    expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 0.5)).toBe(1300);
+    expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 1)).toBe(2000);
 
     const reset = resetRadioTuning();
     expect(reset).toEqual(DEFAULT_RADIO_TUNING);
