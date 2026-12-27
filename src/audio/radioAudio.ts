@@ -9,16 +9,41 @@ import type { RadioRogerBeep } from './sfx';
 import {
   ALL_RADIO_FAULT_CLAUSES,
   ALL_RADIO_INTRO_CLAUSES,
-  ALL_RADIO_LOCATION_CLAUSES,
   ALL_RADIO_ROGER_CLAUSES,
   ALL_RADIO_ROGER_OPENERS,
+  GENERIC_TURN2_GO_AHEAD_CLAUSES,
   ROGER_LOCATION_FREE_CHANCE,
+  formatRadioFaultLabel,
+  normalizeRadioThemeName,
   resolveFaultClauseId,
   resolveLocationClauseId,
   stripTtsMarkup,
 } from './radioClauses';
+import {
+  decodeInt16ToFloat32,
+  encodeFloat32ToInt16,
+  makeRadioClipCacheKey,
+  radioClipCache,
+} from './radioClipCache';
+import {
+  FALLBACK_CALLER_LABELS,
+  buildFourPartRadioExchange,
+  extractFirstName,
+  pickUnbiasedVariationIndex,
+  rebuildExchangeTechTurns,
+  resetExchangeVariationHistory,
+  runRadioExchangeScript,
+} from './radioExchange';
+import type {
+  BuildFourPartExchangeOptions,
+  ExchangeVariationHistory,
+  FourPartRadioExchange,
+  RadioExchangeTurnNumber,
+  RadioExchangeTurnSpec,
+} from './radioExchange';
 import { makeRadioClauseCacheKey, trimPcmSilence } from './radioPcm';
-import { cancelVoiceChannel, enqueueVoiceTurn } from './voiceQueue';
+import type { KokoroVoiceMemorySnapshot } from './storageStats';
+import { cancelVoiceChannel, cancelVoiceExchange, enqueueVoiceTurn } from './voiceQueue';
 import {
   RADIO_VOICE_PRIORITY,
   getRadioVoicePriorityIndex,
@@ -31,16 +56,37 @@ import type { RadioVoiceGender, RadioVoiceId, StaffVoiceRecord } from '../sim/ra
 import type { FaultId } from '../sim/types';
 
 export {
+  FALLBACK_CALLER_LABELS,
   RADIO_VOICE_PRIORITY,
   ROGER_LOCATION_FREE_CHANCE,
+  buildFourPartRadioExchange,
+  decodeInt16ToFloat32,
+  encodeFloat32ToInt16,
+  extractFirstName,
+  formatRadioFaultLabel,
   isValidRadioVoiceId,
   makeRadioClauseCacheKey,
+  makeRadioClipCacheKey,
+  normalizeRadioThemeName,
   pickNextRadioVoice,
   pickStandbyRadioVoices,
+  pickUnbiasedVariationIndex,
+  radioClipCache,
+  resetExchangeVariationHistory,
   stripTtsMarkup,
   syncStaffRadioVoices,
 };
-export type { RadioVoiceGender, RadioVoiceId, StaffVoiceRecord };
+export type {
+  BuildFourPartExchangeOptions,
+  ExchangeVariationHistory,
+  FourPartRadioExchange,
+  KokoroVoiceMemorySnapshot,
+  RadioExchangeTurnNumber,
+  RadioExchangeTurnSpec,
+  RadioVoiceGender,
+  RadioVoiceId,
+  StaffVoiceRecord,
+};
 
 export interface NeuralRadioVoice {
   readonly id: string;
@@ -117,9 +163,17 @@ export interface RadioVoiceDebugStatus {
   readonly ready: boolean;
 }
 
+export interface PauseRangeMs {
+  readonly min: number;
+  readonly max: number;
+}
+
 export interface RadioTuningConfig {
   readonly introToLocationPauseMs: number;
   readonly locationToFaultPauseMs: number;
+  readonly turn1To2PauseMs: PauseRangeMs;
+  readonly turn2To3PauseMs: PauseRangeMs;
+  readonly turn3To4PauseMs: PauseRangeMs;
   readonly introSpeedMultiplier: number;
   readonly introTrailingTrimDb: number;
   readonly rogerDelayMinSec: number;
@@ -131,7 +185,13 @@ export interface RadioTuningConfig {
   readonly hissLevel: number;
 }
 
-export type RadioTuningInput = Partial<RadioTuningConfig> & {
+export type RadioTuningInput = Omit<
+  Partial<RadioTuningConfig>,
+  'turn1To2PauseMs' | 'turn2To3PauseMs' | 'turn3To4PauseMs'
+> & {
+  readonly turn1To2PauseMs?: Partial<PauseRangeMs>;
+  readonly turn2To3PauseMs?: Partial<PauseRangeMs>;
+  readonly turn3To4PauseMs?: Partial<PauseRangeMs>;
   readonly introPauseSec?: number;
   readonly clausePauseSec?: number;
   readonly clausePauseMs?: number;
@@ -141,7 +201,10 @@ export const RADIO_STANDBY_WARM_VOICES = 2;
 
 export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
   introToLocationPauseMs: 160,
-  locationToFaultPauseMs: 220,
+  locationToFaultPauseMs: 280,
+  turn1To2PauseMs: { min: 450, max: 1100 },
+  turn2To3PauseMs: { min: 250, max: 600 },
+  turn3To4PauseMs: { min: 300, max: 800 },
   introSpeedMultiplier: 1.08,
   introTrailingTrimDb: -26,
   rogerDelayMinSec: 0.6,
@@ -156,6 +219,19 @@ export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
 function clampNum(v: unknown, fallback: number, min: number, max: number): number {
   if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
   return Math.max(min, Math.min(max, v));
+}
+
+function sanitizePauseRange(
+  raw: Partial<PauseRangeMs> | undefined,
+  fallback: PauseRangeMs,
+  maxLimit: number,
+): PauseRangeMs {
+  const min = Math.round(clampNum(raw?.min, fallback.min, 0, maxLimit));
+  const rawMax = Math.round(clampNum(raw?.max, fallback.max, 0, maxLimit));
+  return {
+    min,
+    max: Math.max(min, rawMax),
+  };
 }
 
 export function sanitizeRadioTuning(raw?: RadioTuningInput): RadioTuningConfig {
@@ -182,6 +258,9 @@ export function sanitizeRadioTuning(raw?: RadioTuningInput): RadioTuningConfig {
   return {
     introToLocationPauseMs,
     locationToFaultPauseMs,
+    turn1To2PauseMs: sanitizePauseRange(src.turn1To2PauseMs, DEFAULT_RADIO_TUNING.turn1To2PauseMs, 5000),
+    turn2To3PauseMs: sanitizePauseRange(src.turn2To3PauseMs, DEFAULT_RADIO_TUNING.turn2To3PauseMs, 3000),
+    turn3To4PauseMs: sanitizePauseRange(src.turn3To4PauseMs, DEFAULT_RADIO_TUNING.turn3To4PauseMs, 4000),
     introSpeedMultiplier: clampNum(
       src.introSpeedMultiplier,
       DEFAULT_RADIO_TUNING.introSpeedMultiplier,
@@ -199,6 +278,17 @@ export function sanitizeRadioTuning(raw?: RadioTuningInput): RadioTuningConfig {
     lowpassHzOffset: Math.round(clampNum(src.lowpassHzOffset, DEFAULT_RADIO_TUNING.lowpassHzOffset, -1000, 1500)),
     hissLevel: clampNum(src.hissLevel, DEFAULT_RADIO_TUNING.hissLevel, 0, 0.08),
   };
+}
+
+export function samplePauseRangeMs(
+  range: PauseRangeMs,
+  rng: () => number = Math.random,
+): number {
+  const minMs = Math.max(0, Math.round(range.min));
+  const maxMs = Math.max(minMs, Math.round(range.max));
+  const raw = rng();
+  const r = Math.max(0, Math.min(1, Number.isFinite(raw) ? raw : 0));
+  return Math.round(minMs + r * (maxMs - minMs));
 }
 
 export function sampleRogerDelayMs(
@@ -235,63 +325,13 @@ export interface RadioCallOptions {
   readonly onError?: (reason: string) => void;
 }
 
-const FAULT_SPOKEN_LABELS: Readonly<Record<FaultId, string>> = {
-  TITO_PAPER_OUT: 'out of ticket paper',
-  TITO_JAM: 'printer is jammed',
-  BILL_VAL_JAM: 'bill acceptor is jammed',
-  BILL_VAL_FAIL: "won't take any bills",
-  DOOR_OPEN_TILT: 'says door open',
-  BUTTON_STUCK: 'button is stuck',
-  TOUCH_DRIFT: "touchscreen isn't working right",
-  TOUCH_DEAD: "touchscreen isn't responding",
-  PSU_FAULT: 'machine went dark',
-  RAM_CLEAR_TILT: "machine's locked up with an error",
-};
-
-const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
-  [/\bNVRAM\b/g, 'N V ram'],
-  [/\bTITO\b/g, 'ticket'],
-  [/\bPSU\b/g, 'power supply'],
-  [/\bBV\b/g, 'bill validator'],
-  [/\bOOS\b/g, 'out of service'],
-  [/\bRAM\b/g, 'ram'],
-];
-
 const NEURAL_LIVE_TIMEOUT_MS = 2500;
 const NEURAL_FORCE_TIMEOUT_MS = 20000;
+const NEURAL_EXCHANGE_WAIT_TIMEOUT_MS = 12000;
 const WEB_SPEECH_WATCHDOG_MIN_MS = 4500;
 const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
 const BAKED_RADIO_MANIFEST_URL = './assets/radio/manifest.json';
 const BAKED_RADIO_BASE_URL = './assets/radio/';
-
-export function normalizeRadioThemeName(themeName?: string, spokenName?: string): string {
-  const raw = spokenName && spokenName.trim().length > 0 ? spokenName : themeName;
-  if (!raw || raw.trim().length === 0) return 'the floor';
-  const cleaned = raw
-    .replace(/[™®©*#]/g, '')
-    .replace(/&/g, ' and ')
-    .replace(/[!?]{2,}/g, '')
-    .replace(/[!?]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned.length > 0 ? cleaned : 'the floor';
-}
-
-export function formatRadioFaultLabel(faultId?: FaultId | null, symptomLabel?: string): string {
-  if (faultId && FAULT_SPOKEN_LABELS[faultId]) {
-    return FAULT_SPOKEN_LABELS[faultId];
-  }
-  const raw = (symptomLabel ?? '').trim();
-  if (!raw) return "machine's tilted";
-  let out = raw.replace(/[_/]+/g, ' ');
-  for (const [pattern, replacement] of ABBR_REPLACEMENTS) {
-    out = out.replace(pattern, replacement);
-  }
-  return out
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
 
 export function splitRadioCallClauses(text: string): string[] {
   const trimmed = text.trim();
@@ -849,6 +889,7 @@ let activeTimer: number | null = null;
 let activeClauseTimer: number | null = null;
 let activeDelayTimer: number | null = null;
 let activeDelayResolve: (() => void) | null = null;
+let activePlaybackResolve: (() => void) | null = null;
 let bakedManifest: BakedRadioManifest | null = null;
 let bakedManifestStarted = false;
 
@@ -945,8 +986,49 @@ function getWarmupNeuralVoices(): readonly NeuralRadioVoice[] {
   return out;
 }
 
+function cloneRadioTuning(t: RadioTuningConfig): RadioTuningConfig {
+  return {
+    ...t,
+    turn1To2PauseMs: { ...t.turn1To2PauseMs },
+    turn2To3PauseMs: { ...t.turn2To3PauseMs },
+    turn3To4PauseMs: { ...t.turn3To4PauseMs },
+  };
+}
+
+function mergeRadioTuning(base: RadioTuningConfig, patch?: RadioTuningInput): RadioTuningConfig {
+  if (!patch) return cloneRadioTuning(base);
+  const loweredMin =
+    patch.rogerDelayMaxSec !== undefined &&
+    patch.rogerDelayMinSec === undefined &&
+    patch.rogerDelayMaxSec < base.rogerDelayMinSec
+      ? Math.max(0, patch.rogerDelayMaxSec)
+      : undefined;
+  const useLegacyIntro =
+    patch.introToLocationPauseMs === undefined && patch.introPauseSec !== undefined;
+  const useLegacyLocFault =
+    patch.locationToFaultPauseMs === undefined &&
+    (patch.clausePauseSec !== undefined || patch.clausePauseMs !== undefined);
+  const merged: RadioTuningInput = {
+    ...base,
+    ...patch,
+    turn1To2PauseMs: patch.turn1To2PauseMs
+      ? { ...base.turn1To2PauseMs, ...patch.turn1To2PauseMs }
+      : { ...base.turn1To2PauseMs },
+    turn2To3PauseMs: patch.turn2To3PauseMs
+      ? { ...base.turn2To3PauseMs, ...patch.turn2To3PauseMs }
+      : { ...base.turn2To3PauseMs },
+    turn3To4PauseMs: patch.turn3To4PauseMs
+      ? { ...base.turn3To4PauseMs, ...patch.turn3To4PauseMs }
+      : { ...base.turn3To4PauseMs },
+    ...(useLegacyIntro ? { introToLocationPauseMs: undefined } : {}),
+    ...(useLegacyLocFault ? { locationToFaultPauseMs: undefined } : {}),
+    ...(loweredMin !== undefined ? { rogerDelayMinSec: loweredMin } : {}),
+  };
+  return sanitizeRadioTuning(merged);
+}
+
 export function getRadioTuning(): RadioTuningConfig {
-  return { ...radioTuning };
+  return cloneRadioTuning(radioTuning);
 }
 
 function notifyTuning(): void {
@@ -961,31 +1043,13 @@ function notifyTuning(): void {
 }
 
 export function setRadioTuning(patch: RadioTuningInput): RadioTuningConfig {
-  const loweredMin =
-    patch.rogerDelayMaxSec !== undefined &&
-    patch.rogerDelayMinSec === undefined &&
-    patch.rogerDelayMaxSec < radioTuning.rogerDelayMinSec
-      ? Math.max(0, patch.rogerDelayMaxSec)
-      : undefined;
-  const useLegacyIntro =
-    patch.introToLocationPauseMs === undefined && patch.introPauseSec !== undefined;
-  const useLegacyLocFault =
-    patch.locationToFaultPauseMs === undefined &&
-    (patch.clausePauseSec !== undefined || patch.clausePauseMs !== undefined);
-  const merged: RadioTuningInput = {
-    ...radioTuning,
-    ...patch,
-    ...(useLegacyIntro ? { introToLocationPauseMs: undefined } : {}),
-    ...(useLegacyLocFault ? { locationToFaultPauseMs: undefined } : {}),
-    ...(loweredMin !== undefined ? { rogerDelayMinSec: loweredMin } : {}),
-  };
-  radioTuning = sanitizeRadioTuning(merged);
+  radioTuning = mergeRadioTuning(radioTuning, patch);
   notifyTuning();
   return getRadioTuning();
 }
 
 export function resetRadioTuning(): RadioTuningConfig {
-  radioTuning = { ...DEFAULT_RADIO_TUNING };
+  radioTuning = cloneRadioTuning(DEFAULT_RADIO_TUNING);
   notifyTuning();
   return getRadioTuning();
 }
@@ -1296,8 +1360,18 @@ async function playBakedCall(
 
   const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
   await new Promise<void>((resolve) => {
+    const done = (): void => {
+      if (activePlaybackResolve === done) activePlaybackResolve = null;
+      if (activeTimer !== null) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+      resolve();
+    };
+    activePlaybackResolve = done;
     activeTimer = setTimeout(() => {
       activeTimer = null;
+      if (activePlaybackResolve === done) activePlaybackResolve = null;
       if (token === cancelToken) {
         clearActiveNodes();
         notifyCaption(null);
@@ -1310,59 +1384,36 @@ async function playBakedCall(
 
 export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: boolean }): void {
   lastFloorThemes = [...themes];
-  const uniqueThemes = new Map<string, string>();
-  for (const raw of themes) {
-    const clean = normalizeRadioThemeName(raw);
-    const id = resolveLocationClauseId(clean);
-    if (!uniqueThemes.has(id)) {
-      const def = ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === id);
-      uniqueThemes.set(id, def ? def.text : `at ${clean}`);
-    }
-  }
-  if (!uniqueThemes.has('loc_the_floor')) {
-    uniqueThemes.set('loc_the_floor', 'on the floor');
-  }
-
-  const allClauses: { id: string; text: string; kind: RadioClauseKind }[] = [];
-  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
-    allClauses.push({ id: intro.id, text: intro.text, kind: 'intro' });
-  }
-  for (const [id, text] of uniqueThemes.entries()) {
-    allClauses.push({ id, text, kind: 'location' });
-  }
+  const allClauses: { id: string; text: string }[] = [];
   for (const flt of ALL_RADIO_FAULT_CLAUSES) {
-    allClauses.push({ id: flt.id, text: flt.text, kind: 'fault' });
+    allClauses.push({ id: flt.id, text: flt.text });
   }
-  for (const roger of ALL_RADIO_ROGER_CLAUSES) {
-    allClauses.push({ id: roger.id, text: roger.text, kind: 'roger' });
+  for (const goAhead of GENERIC_TURN2_GO_AHEAD_CLAUSES) {
+    allClauses.push({ id: goAhead.id, text: goAhead.text });
   }
-  for (const opener of ALL_RADIO_ROGER_OPENERS) {
-    allClauses.push({ id: opener.id, text: opener.text, kind: 'roger_opener' });
-  }
-  trackedFloorClauses = allClauses.map(({ id, text }) => ({ id, text }));
+  trackedFloorClauses = allClauses;
   notifyReadiness();
 
   if (!worker || neuralStatus !== 'ready') return;
 
   // Warm active staff voices first, then +2 standby reserve voices, voice-by-voice.
   const warmPool = getWarmupNeuralVoices();
-  const items: { voice: string; speed: number; clause: string; trailingThresholdDb?: number }[] = [];
+  const items: { voice: string; speed: number; clause: string }[] = [];
   for (const voice of warmPool) {
     const bakedForVoice = bakedManifest?.clips[voice.id];
     const cachedForVoice = cachedClausesByVoice.get(voice.id);
     for (const c of allClauses) {
       if (bakedForVoice?.[c.id]) continue;
       if (cachedForVoice?.has(c.text)) continue;
-      const itemSpeed = computeClauseSynthesisSpeed(voice.speed, c.kind, DEFAULT_RADIO_TUNING);
-      const trailingThresholdDb =
-        c.kind === 'intro' || c.kind === 'roger_opener'
-          ? DEFAULT_RADIO_TUNING.introTrailingTrimDb
-          : undefined;
+      const cacheKey = makeRadioClipCacheKey(voice.id, voice.speed, c.text);
+      if (radioClipCache.hasCached(cacheKey)) {
+        markClauseCached(voice.id, c.text);
+        continue;
+      }
       items.push({
         voice: voice.id,
-        speed: itemSpeed,
+        speed: voice.speed,
         clause: c.text,
-        ...(trailingThresholdDb !== undefined ? { trailingThresholdDb } : {}),
       });
     }
   }
@@ -1604,6 +1655,11 @@ function clearActiveNodes(): void {
     activeDelayResolve = null;
     done();
   }
+  if (activePlaybackResolve) {
+    const done = activePlaybackResolve;
+    activePlaybackResolve = null;
+    done();
+  }
   if (activeVoiceSource) {
     try {
       activeVoiceSource.stop();
@@ -1644,6 +1700,103 @@ function canSpeakRadio(force: boolean): boolean {
   return true;
 }
 
+let workerVoiceMemory: KokoroVoiceMemorySnapshot = {
+  loadedCount: 0,
+  loadedBytes: 0,
+  estimated: true,
+};
+const voiceMemoryListeners = new Set<(snap: KokoroVoiceMemorySnapshot) => void>();
+const inFlightClipPromises = new Map<string, Promise<{ samples: Float32Array; sampleRate: number }>>();
+
+function notifyVoiceMemory(snap: KokoroVoiceMemorySnapshot): void {
+  workerVoiceMemory = snap;
+  for (const cb of voiceMemoryListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function getKokoroVoiceMemorySnapshot(): KokoroVoiceMemorySnapshot {
+  return { ...workerVoiceMemory };
+}
+
+export function onRadioVoiceMemoryChange(
+  cb: (snap: KokoroVoiceMemorySnapshot) => void,
+): () => void {
+  voiceMemoryListeners.add(cb);
+  return () => {
+    voiceMemoryListeners.delete(cb);
+  };
+}
+
+export async function clearRadioClipCache(): Promise<void> {
+  inFlightClipPromises.clear();
+  cachedClausesByVoice.clear();
+  await radioClipCache.clear();
+  if (worker) {
+    worker.postMessage({ type: 'clearCache' });
+  }
+  notifyReadiness();
+}
+
+function splicePcmChunks(
+  chunks: readonly Float32Array[],
+  sampleRate: number,
+  pauseSecs: readonly number[],
+  fallbackPauseSec = 0,
+): Float32Array {
+  const gapCount = Math.max(0, chunks.length - 1);
+  const gapLens: number[] = [];
+  let totalGapLen = 0;
+  for (let i = 0; i < gapCount; i += 1) {
+    const candidatePause = pauseSecs[i];
+    const rawPause =
+      typeof candidatePause === 'number' && Number.isFinite(candidatePause)
+        ? candidatePause
+        : fallbackPauseSec;
+    const clampedPause = Math.max(0, Math.min(1.5, Number.isFinite(rawPause) ? rawPause : 0));
+    const len = Math.max(0, Math.round(sampleRate * clampedPause));
+    gapLens.push(len);
+    totalGapLen += len;
+  }
+  const totalLen = chunks.reduce((sum, c) => sum + c.length, 0) + totalGapLen;
+  const output = new Float32Array(Math.max(1, totalLen));
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i += 1) {
+    output.set(chunks[i], offset);
+    offset += chunks[i].length + (gapLens[i] ?? 0);
+  }
+  return output;
+}
+
+function withPromiseTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(message));
+    }, timeoutMs) as unknown as number;
+    promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function synthesizeInWorker(
   clauses: readonly string[],
   voice: NeuralRadioVoice,
@@ -1665,7 +1818,6 @@ function synthesizeInWorker(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      // Leave entry in `pending`? Drop it so the late buffer is ignored while worker still caches clauses!
       pending.delete(id);
       reject(new Error('Neural synthesis timed out (falling back to standard voice)'));
     }, timeoutMs) as unknown as number;
@@ -1702,81 +1854,89 @@ function synthesizeInWorker(
   });
 }
 
-async function playNeuralCall(
-  text: string,
-  voiceId: string | null,
+async function getOrSynthesizeRadioClip(
+  voice: NeuralRadioVoice,
+  clauseText: string,
+  speed: number,
+  timeoutMs: number,
+  markReadyOnComplete = false,
+): Promise<{ samples: Float32Array; sampleRate: number }> {
+  const normalizedClause = clauseText.trim();
+  const key = makeRadioClipCacheKey(voice.id, speed, normalizedClause);
+  const cached = await radioClipCache.get(key);
+  if (cached) {
+    if (markReadyOnComplete) markClauseCached(voice.id, normalizedClause);
+    return cached;
+  }
+
+  const existing = inFlightClipPromises.get(key);
+  if (existing) {
+    return withPromiseTimeout(existing, timeoutMs, 'Neural synthesis timed out');
+  }
+
+  const synthPromise = synthesizeInWorker(
+    [normalizedClause],
+    voice,
+    timeoutMs,
+    speed,
+    [speed],
+    [null],
+    0,
+    [],
+    markReadyOnComplete,
+  )
+    .then(async (result) => {
+      await radioClipCache.set(key, result);
+      return result;
+    })
+    .finally(() => {
+      inFlightClipPromises.delete(key);
+    });
+
+  inFlightClipPromises.set(key, synthPromise);
+  return withPromiseTimeout(synthPromise, timeoutMs, 'Neural synthesis timed out');
+}
+
+function prefetchRadioClip(voice: NeuralRadioVoice, clauseText: string, speed: number): void {
+  if (!worker || neuralStatus !== 'ready' || !clauseText.trim()) return;
+  void getOrSynthesizeRadioClip(voice, clauseText, speed, NEURAL_FORCE_TIMEOUT_MS, false).catch(() => {
+    // Ignore background lookahead errors cleanly.
+  });
+}
+
+async function playNeuralPcmTransmission(
+  samples: Float32Array,
+  sampleRate: number,
+  captionText: string,
+  voice: NeuralRadioVoice,
   token: number,
   force: boolean,
   tuning: RadioTuningConfig,
-  bypassPoolCap: boolean,
   speakerName?: string,
-  isStillRelevant?: () => boolean,
   onStart?: () => void,
+  isStillValid?: () => boolean,
 ): Promise<void> {
-  const analyzed = analyzeRadioClauses(splitRadioCallClauses(text));
-  const clauses = analyzed.clauses;
-  const pauseSecs = buildClausePauseArray(clauses.length, analyzed.hasIntroSplit, tuning);
-  const candidatePool = bypassPoolCap && voiceId ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
-  const readyVoiceIds = new Set<string>();
-  for (const v of candidatePool) {
-    const cachedSet = cachedClausesByVoice.get(v.id);
-    if (cachedSet && clauses.every((c) => cachedSet.has(c))) {
-      readyVoiceIds.add(v.id);
-    }
-  }
-  const voice =
-    selectBestNeuralVoice(candidatePool, recentNeuralVoiceIds, readyVoiceIds, voiceId) ??
-    candidatePool[0];
-  recordRecentVoice(recentNeuralVoiceIds, voice.id);
-
-  const pitchRatio = Math.pow(2, tuning.pitchCents / 1200);
-  const baseEffectiveSpeed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
-  const clauseSpeeds = analyzed.clauseKinds.map((kind) =>
-    computeClauseSynthesisSpeed(voice.speed, kind, tuning),
-  );
-  const clauseTrailingTrimDbs = analyzed.clauseKinds.map((kind) =>
-    kind === 'intro' || kind === 'roger_opener' ? tuning.introTrailingTrimDb : null,
-  );
-  const isDefaultTuning =
-    tuning.pitchCents === 0 &&
-    tuning.speedScale === 1 &&
-    Math.abs(tuning.introSpeedMultiplier - DEFAULT_RADIO_TUNING.introSpeedMultiplier) < 0.001 &&
-    Math.round(tuning.introTrailingTrimDb) === DEFAULT_RADIO_TUNING.introTrailingTrimDb;
-
-  const timeoutMs =
-    force || getAudioPrefs().radioEnhancedVoices
-      ? NEURAL_FORCE_TIMEOUT_MS
-      : NEURAL_LIVE_TIMEOUT_MS;
-  const { samples, sampleRate } = await synthesizeInWorker(
-    clauses,
-    voice,
-    timeoutMs,
-    baseEffectiveSpeed,
-    clauseSpeeds,
-    clauseTrailingTrimDbs,
-    tuning.locationToFaultPauseMs / 1000,
-    pauseSecs,
-    isDefaultTuning,
-  );
   if (token !== cancelToken || !canSpeakRadio(force)) return;
-  if (isStillRelevant && !isStillRelevant()) return;
+  if (isStillValid && !isStillValid()) return;
 
   const ctx = await ensureUnlockedAudioContext(force);
   if (!ctx || token !== cancelToken || !canSpeakRadio(force)) return;
+  if (isStillValid && !isStillValid()) return;
 
+  const pitchRatio = Math.pow(2, tuning.pitchCents / 1200);
   const lowFreq = clampNum(voice.low + tuning.highpassHzOffset, 340, 80, 1200);
   const highFreq = clampNum(voice.high + tuning.lowpassHzOffset, 2900, Math.max(lowFreq + 300, 1000), 8000);
   const bus = createRadioBus(ctx, lowFreq, highFreq);
   activeBus = bus;
 
-  const buffer = ctx.createBuffer(1, samples.length, sampleRate);
+  const buffer = ctx.createBuffer(1, Math.max(1, samples.length), sampleRate);
   const copy = new Float32Array(samples.length);
   copy.set(samples);
   buffer.copyToChannel(copy, 0);
 
   onStart?.();
   notifyCaption({
-    text,
+    text: captionText,
     engine: 'neural',
     voiceLabel: voice.id,
     voiceRole: voice.role,
@@ -1805,8 +1965,18 @@ async function playNeuralCall(
 
   const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
   await new Promise<void>((resolve) => {
+    const done = (): void => {
+      if (activePlaybackResolve === done) activePlaybackResolve = null;
+      if (activeTimer !== null) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+      resolve();
+    };
+    activePlaybackResolve = done;
     activeTimer = setTimeout(() => {
       activeTimer = null;
+      if (activePlaybackResolve === done) activePlaybackResolve = null;
       if (token === cancelToken) {
         clearActiveNodes();
         notifyCaption(null);
@@ -1814,6 +1984,380 @@ async function playNeuralCall(
       resolve();
     }, waitMs) as unknown as number;
   });
+}
+
+async function playNeuralCall(
+  text: string,
+  voiceId: string | null,
+  token: number,
+  force: boolean,
+  tuning: RadioTuningConfig,
+  bypassPoolCap: boolean,
+  speakerName?: string,
+  isStillRelevant?: () => boolean,
+  onStart?: () => void,
+): Promise<void> {
+  const analyzed = analyzeRadioClauses(splitRadioCallClauses(text));
+  const clauses = analyzed.clauses;
+  const pauseSecs = buildClausePauseArray(clauses.length, analyzed.hasIntroSplit, tuning);
+  const candidatePool = bypassPoolCap && voiceId ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
+  const readyVoiceIds = new Set<string>();
+  for (const v of candidatePool) {
+    const cachedSet = cachedClausesByVoice.get(v.id);
+    if (cachedSet && clauses.every((c) => cachedSet.has(c))) {
+      readyVoiceIds.add(v.id);
+    }
+  }
+  const voice =
+    selectBestNeuralVoice(candidatePool, recentNeuralVoiceIds, readyVoiceIds, voiceId) ??
+    candidatePool[0];
+  recordRecentVoice(recentNeuralVoiceIds, voice.id);
+
+  const normalSpeed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
+  const isDefaultTuning = tuning.pitchCents === 0 && tuning.speedScale === 1;
+  const timeoutMs =
+    force || getAudioPrefs().radioEnhancedVoices
+      ? NEURAL_FORCE_TIMEOUT_MS
+      : NEURAL_LIVE_TIMEOUT_MS;
+
+  const chunks: Float32Array[] = [];
+  let sampleRate = 24000;
+  for (const clause of clauses) {
+    const clip = await getOrSynthesizeRadioClip(
+      voice,
+      clause,
+      normalSpeed,
+      timeoutMs,
+      isDefaultTuning,
+    );
+    sampleRate = clip.sampleRate;
+    chunks.push(clip.samples);
+    if (token !== cancelToken || !canSpeakRadio(force)) return;
+  }
+
+  const combined = splicePcmChunks(
+    chunks,
+    sampleRate,
+    pauseSecs,
+    tuning.locationToFaultPauseMs / 1000,
+  );
+  await playNeuralPcmTransmission(
+    combined,
+    sampleRate,
+    text,
+    voice,
+    token,
+    force,
+    tuning,
+    speakerName,
+    onStart,
+    isStillRelevant,
+  );
+}
+
+export interface RadioExchangeTechInfo {
+  readonly staffId?: string;
+  readonly name?: string;
+  readonly voiceId?: string | null;
+}
+
+export interface RadioExchangeOptions {
+  readonly exchangeId: string;
+  readonly callerStaffId?: string;
+  readonly callerName?: string | null;
+  readonly callerVoiceId?: string | null;
+  readonly tech?: RadioExchangeTechInfo | null;
+  readonly resolveTech?: () => RadioExchangeTechInfo | null;
+  readonly hasAvailableTech?: () => boolean;
+  readonly themeName?: string;
+  readonly spokenName?: string;
+  readonly faultId?: FaultId | null;
+  readonly symptomLabel?: string;
+  readonly startAtTurn?: 1 | 3;
+  readonly force?: boolean;
+  readonly bypassPoolCap?: boolean;
+  readonly tuning?: RadioTuningInput;
+  readonly rng?: () => number;
+  readonly isStillRelevant?: () => boolean;
+  readonly onTurnStart?: (turn: RadioExchangeTurnNumber) => void;
+  readonly onConfirmed?: () => void;
+  readonly onError?: (reason: string) => void;
+}
+
+interface ActiveExchangeHandle {
+  readonly attachTech: (tech: RadioExchangeTechInfo) => void;
+  techAssigned: boolean;
+  confirmed: boolean;
+  passedTurn2: boolean;
+  completed: boolean;
+}
+
+const activeExchanges = new Map<string, ActiveExchangeHandle>();
+
+export function attachTechToRadioExchange(
+  exchangeId: string,
+  tech: RadioExchangeTechInfo,
+): boolean {
+  const handle = activeExchanges.get(exchangeId);
+  if (!handle) return false;
+  if (handle.confirmed) return true;
+  if (handle.completed) return false;
+  if (handle.passedTurn2) {
+    return handle.techAssigned;
+  }
+  handle.attachTech(tech);
+  return true;
+}
+
+export function cancelRadioExchange(exchangeId: string): void {
+  activeExchanges.delete(exchangeId);
+  cancelVoiceExchange(exchangeId);
+}
+
+function resolveExchangeVoice(
+  candidatePool: readonly NeuralRadioVoice[],
+  explicitVoiceId: string | null | undefined,
+  avoidVoiceId: string | null,
+  rng: () => number,
+): NeuralRadioVoice {
+  if (explicitVoiceId) {
+    const exact = NEURAL_RADIO_VOICES.find((v) => v.id === explicitVoiceId);
+    if (exact && (exact.id !== avoidVoiceId || candidatePool.length === 1)) {
+      return exact;
+    }
+  }
+  const filtered =
+    avoidVoiceId && candidatePool.length > 1
+      ? candidatePool.filter((v) => v.id !== avoidVoiceId)
+      : candidatePool;
+  const pickPool = filtered.length > 0 ? filtered : NEURAL_RADIO_VOICES;
+  return (
+    selectBestNeuralVoice(pickPool, recentNeuralVoiceIds, new Set(), explicitVoiceId ?? null, rng) ??
+    pickPool[0]
+  );
+}
+
+function sleepCancelable(
+  ms: number,
+  token: number,
+  isCancelled: () => boolean,
+): Promise<void> {
+  const safeMs = Math.max(0, Math.round(ms));
+  if (safeMs <= 0 || token !== cancelToken || isCancelled()) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      if (activeDelayResolve === done) activeDelayResolve = null;
+      if (activeDelayTimer !== null) {
+        clearTimeout(activeDelayTimer);
+        activeDelayTimer = null;
+      }
+      resolve();
+    };
+    activeDelayResolve = done;
+    activeDelayTimer = setTimeout(done, safeMs) as unknown as number;
+  });
+}
+
+export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
+  const force = Boolean(opts.force);
+  if (!opts.exchangeId || !canSpeakRadio(force)) {
+    return Promise.resolve();
+  }
+
+  const rng = opts.rng ?? Math.random;
+  const tuning = mergeRadioTuning(radioTuning, opts.tuning);
+  const bypassPoolCap = Boolean(opts.bypassPoolCap);
+  const startAtTurn = opts.startAtTurn ?? 1;
+  const candidatePool = bypassPoolCap ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
+  const callerVoice = resolveExchangeVoice(candidatePool, opts.callerVoiceId, null, rng);
+  recordRecentVoice(recentNeuralVoiceIds, callerVoice.id);
+
+  let currentTech: RadioExchangeTechInfo | null = opts.tech ?? null;
+  let techVoice: NeuralRadioVoice | null = currentTech
+    ? resolveExchangeVoice(candidatePool, currentTech.voiceId, callerVoice.id, rng)
+    : null;
+  if (techVoice) {
+    recordRecentVoice(recentNeuralVoiceIds, techVoice.id);
+  }
+
+  const exchange = buildFourPartRadioExchange({
+    callerName: opts.callerName,
+    techName: currentTech?.name,
+    themeName: opts.themeName,
+    spokenName: opts.spokenName,
+    faultId: opts.faultId,
+    symptomLabel: opts.symptomLabel,
+    rng,
+  });
+  let turn2Spec: RadioExchangeTurnSpec = exchange.turns[1];
+  let turn4Spec: RadioExchangeTurnSpec = exchange.turns[3];
+
+  const callerSpeed = computeClauseSynthesisSpeed(callerVoice.speed, 'other', tuning);
+  const prefetchTechTurns = (): void => {
+    if (!techVoice || neuralStatus !== 'ready' || !worker) return;
+    const techSpeed = computeClauseSynthesisSpeed(techVoice.speed, 'other', tuning);
+    if (startAtTurn === 1) {
+      for (const c of turn2Spec.clauses) prefetchRadioClip(techVoice, c, techSpeed);
+    }
+    for (const c of turn4Spec.clauses) prefetchRadioClip(techVoice, c, techSpeed);
+  };
+
+  // Immediate pipelined lookahead synthesis for all known turns before Turn 1 finishes.
+  if (neuralStatus === 'ready' && worker) {
+    if (startAtTurn === 1) {
+      for (const c of exchange.turns[0].clauses) prefetchRadioClip(callerVoice, c, callerSpeed);
+    }
+    for (const c of exchange.turns[2].clauses) prefetchRadioClip(callerVoice, c, callerSpeed);
+    prefetchTechTurns();
+  }
+
+  const handle: ActiveExchangeHandle = {
+    techAssigned: Boolean(currentTech),
+    confirmed: false,
+    passedTurn2: false,
+    completed: false,
+    attachTech: (tech: RadioExchangeTechInfo) => {
+      currentTech = tech;
+      handle.techAssigned = true;
+      techVoice = resolveExchangeVoice(candidatePool, tech.voiceId, callerVoice.id, rng);
+      const rebuilt = rebuildExchangeTechTurns(exchange, tech.name);
+      turn2Spec = rebuilt.turn2;
+      turn4Spec = rebuilt.turn4;
+      prefetchTechTurns();
+    },
+  };
+  activeExchanges.set(opts.exchangeId, handle);
+
+  const isStillRelevant = (): boolean =>
+    canSpeakRadio(force) && (!opts.isStillRelevant || opts.isStillRelevant());
+
+  return enqueueVoiceTurn({
+    channel: 'radio',
+    priority: 'low',
+    exchangeId: opts.exchangeId,
+    force,
+    isStillRelevant,
+    onCancel: () => {
+      activeExchanges.delete(opts.exchangeId);
+      stopActiveRadioPlayback();
+    },
+    run: async (signal) => {
+      const token = cancelToken;
+      const isCancelled = (): boolean =>
+        signal.cancelled || token !== cancelToken || !isStillRelevant();
+
+      try {
+        const playTurn = async (turnNum: RadioExchangeTurnNumber): Promise<void> => {
+          if (isCancelled()) return;
+          if (turnNum === 2) {
+            handle.passedTurn2 = true;
+            prefetchTechTurns();
+          }
+          const spec =
+            turnNum === 1
+              ? exchange.turns[0]
+              : turnNum === 2
+                ? turn2Spec
+                : turnNum === 3
+                  ? exchange.turns[2]
+                  : turn4Spec;
+          const voice = spec.speaker === 'caller' ? callerVoice : techVoice ?? callerVoice;
+          const enhancedOnly = getAudioPrefs().radioEnhancedVoices;
+
+          opts.onTurnStart?.(turnNum);
+
+          if (neuralStatus === 'ready' && worker) {
+            try {
+              const turnSpeed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
+              const isDefaultTuning = tuning.pitchCents === 0 && tuning.speedScale === 1;
+              const chunks: Float32Array[] = [];
+              let sampleRate = 24000;
+              for (const clause of spec.clauses) {
+                const clip = await getOrSynthesizeRadioClip(
+                  voice,
+                  clause,
+                  turnSpeed,
+                  NEURAL_EXCHANGE_WAIT_TIMEOUT_MS,
+                  isDefaultTuning,
+                );
+                sampleRate = clip.sampleRate;
+                chunks.push(clip.samples);
+                if (isCancelled()) return;
+              }
+              const pauseSecs =
+                spec.clauses.length > 1
+                  ? Array.from({ length: spec.clauses.length - 1 }, () => tuning.locationToFaultPauseMs / 1000)
+                  : [];
+              const combined = splicePcmChunks(
+                chunks,
+                sampleRate,
+                pauseSecs,
+                tuning.locationToFaultPauseMs / 1000,
+              );
+              await playNeuralPcmTransmission(
+                combined,
+                sampleRate,
+                spec.text,
+                voice,
+                token,
+                force,
+                tuning,
+                spec.speakerLabel,
+                undefined,
+                () => !isCancelled(),
+              );
+              return;
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              opts.onError?.(msg);
+              if (enhancedOnly) return;
+            }
+          } else if (enhancedOnly) {
+            opts.onError?.(
+              neuralStatus === 'loading'
+                ? 'Enhanced voices still loading'
+                : 'Enhanced voices unavailable',
+            );
+            return;
+          }
+
+          if (isCancelled()) return;
+          await playWebSpeechCall(spec.text, token, force, tuning, spec.speakerLabel);
+        };
+
+        await runRadioExchangeScript({
+          startAtTurn,
+          isCancelled,
+          hasTech: () => {
+            if (!currentTech) {
+              const resolved = opts.resolveTech?.() ?? null;
+              if (resolved) {
+                handle.attachTech(resolved);
+              }
+            }
+            const available = opts.hasAvailableTech ? opts.hasAvailableTech() : true;
+            return Boolean(currentTech) && available;
+          },
+          sleep: (ms) => sleepCancelable(ms, token, isCancelled),
+          getTurn1To2PauseMs: () => samplePauseRangeMs(tuning.turn1To2PauseMs, rng),
+          getTurn2To3PauseMs: () => samplePauseRangeMs(tuning.turn2To3PauseMs, rng),
+          getTurn3To4PauseMs: () => samplePauseRangeMs(tuning.turn3To4PauseMs, rng),
+          playTurn,
+          onConfirmed: () => {
+            handle.confirmed = true;
+            opts.onConfirmed?.();
+          },
+        });
+      } finally {
+        handle.completed = true;
+        if (activeExchanges.get(opts.exchangeId) === handle) {
+          activeExchanges.delete(opts.exchangeId);
+        }
+      }
+    },
+  }).then(() => undefined);
 }
 
 function playWebSpeechCall(
@@ -1884,7 +2428,14 @@ function playWebSpeechCall(
       });
 
       let finished = false;
+      const cancelResolve = (): void => {
+        if (finished) return;
+        finished = true;
+        resolve();
+      };
+      activePlaybackResolve = cancelResolve;
       const finish = (): void => {
+        if (activePlaybackResolve === cancelResolve) activePlaybackResolve = null;
         if (finished) return;
         finished = true;
         if (activeTimer !== null) {
@@ -2031,12 +2582,40 @@ export function enableNeuralVoices(
       status?: NeuralVoiceStatus;
       device?: 'webgpu' | 'wasm';
       voice?: string;
+      speed?: number;
       clause?: string;
+      trailingThresholdDb?: number;
+      loadedCount?: number;
+      loadedBytes?: number;
+      estimated?: boolean;
       error?: string;
     };
 
+    if (data.type === 'voiceMemory' && typeof data.loadedCount === 'number' && typeof data.loadedBytes === 'number') {
+      notifyVoiceMemory({
+        loadedCount: data.loadedCount,
+        loadedBytes: data.loadedBytes,
+        estimated: Boolean(data.estimated),
+      });
+      return;
+    }
+
     if (data.type === 'cached' && data.voice && data.clause) {
       markClauseCached(data.voice, data.clause);
+      if (data.samples && typeof data.sampleRate === 'number') {
+        const key = makeRadioClipCacheKey(
+          data.voice,
+          typeof data.speed === 'number' ? data.speed : 1.0,
+          data.clause,
+          data.trailingThresholdDb !== undefined
+            ? { trailingThresholdDb: data.trailingThresholdDb }
+            : undefined,
+        );
+        void radioClipCache.set(key, {
+          samples: data.samples,
+          sampleRate: data.sampleRate,
+        });
+      }
       return;
     }
 
@@ -2081,6 +2660,8 @@ export function disableNeuralVoices(): void {
   worker.terminate();
   worker = null;
   cachedClausesByVoice.clear();
+  inFlightClipPromises.clear();
+  notifyVoiceMemory({ loadedCount: 0, loadedBytes: 0, estimated: true });
   for (const job of pending.values()) {
     job.reject(new Error('Neural TTS disabled.'));
   }
@@ -2121,6 +2702,7 @@ export function initRadioAudio(): void {
   window.addEventListener('pagehide', handleExit);
   window.addEventListener('beforeunload', handleExit);
   loadBakedRadioManifest();
+  void radioClipCache.syncIdbStats();
   if (getAudioPrefs().radioEnhancedVoices) {
     enableNeuralVoices();
   }
@@ -2167,7 +2749,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         }
       }
 
-      const tuning = sanitizeRadioTuning({ ...radioTuning, ...opts.tuning });
+      const tuning = mergeRadioTuning(radioTuning, opts.tuning);
       const bypassPoolCap = Boolean(opts.bypassPoolCap);
       const locId = resolveLocationClauseId(opts.themeName, opts.spokenName);
       const fltId = resolveFaultClauseId(opts.faultId);

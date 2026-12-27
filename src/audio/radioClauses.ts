@@ -149,3 +149,61 @@ export function resolveFaultClauseId(faultId?: FaultId | null): string {
   }
   return 'flt_service_tilt';
 }
+
+export const GENERIC_TURN2_GO_AHEAD_CLAUSES: readonly RadioClauseDef[] = [
+  { id: 't2_go_ahead', kind: 'roger', text: 'Go ahead.', label: 'Go ahead.' },
+  { id: 't2_yeah_go_ahead', kind: 'roger', text: 'Yeah, go ahead.', label: 'Yeah, go ahead.' },
+  { id: 't2_open_go_ahead', kind: 'roger', text: "I'm open, go ahead.", label: "I'm open, go ahead." },
+  { id: 't2_send_it', kind: 'roger', text: 'Go ahead, send it.', label: 'Go ahead, send it.' },
+];
+
+const FAULT_SPOKEN_LABELS: Readonly<Record<FaultId, string>> = {
+  TITO_PAPER_OUT: 'out of ticket paper',
+  TITO_JAM: 'printer is jammed',
+  BILL_VAL_JAM: 'bill acceptor is jammed',
+  BILL_VAL_FAIL: "won't take any bills",
+  DOOR_OPEN_TILT: 'says door open',
+  BUTTON_STUCK: 'button is stuck',
+  TOUCH_DRIFT: "touchscreen isn't working right",
+  TOUCH_DEAD: "touchscreen isn't responding",
+  PSU_FAULT: 'machine went dark',
+  RAM_CLEAR_TILT: "machine's locked up with an error",
+};
+
+const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
+  [/\bNVRAM\b/g, 'N V ram'],
+  [/\bTITO\b/g, 'ticket'],
+  [/\bPSU\b/g, 'power supply'],
+  [/\bBV\b/g, 'bill validator'],
+  [/\bOOS\b/g, 'out of service'],
+  [/\bRAM\b/g, 'ram'],
+];
+
+export function normalizeRadioThemeName(themeName?: string, spokenName?: string): string {
+  const raw = spokenName && spokenName.trim().length > 0 ? spokenName : themeName;
+  if (!raw || raw.trim().length === 0) return 'the floor';
+  const cleaned = raw
+    .replace(/[™®©*#]/g, '')
+    .replace(/&/g, ' and ')
+    .replace(/[!?]{2,}/g, '')
+    .replace(/[!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.length > 0 ? cleaned : 'the floor';
+}
+
+export function formatRadioFaultLabel(faultId?: FaultId | null, symptomLabel?: string): string {
+  if (faultId && FAULT_SPOKEN_LABELS[faultId]) {
+    return FAULT_SPOKEN_LABELS[faultId];
+  }
+  const raw = (symptomLabel ?? '').trim();
+  if (!raw) return "machine's tilted";
+  let out = raw.replace(/[_/]+/g, ' ');
+  for (const [pattern, replacement] of ABBR_REPLACEMENTS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}

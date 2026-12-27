@@ -1,8 +1,15 @@
 import './debugPanel.css';
-import { getRadioReadinessSnapshot } from '../audio/radioAudio';
+import {
+  clearRadioClipCache,
+  getKokoroVoiceMemorySnapshot,
+  getNeuralVoiceStatus,
+  getRadioReadinessSnapshot,
+  radioClipCache,
+} from '../audio/radioAudio';
 import type { RadioReadinessSnapshot } from '../audio/radioAudio';
 import { ALL_SFX_CUES } from '../audio/sfx';
 import type { SfxCue } from '../audio/sfx';
+import { collectAudioStorageTelemetry, formatBytes } from '../audio/storageStats';
 import { GRAPHICS_PRESET_META, NAMED_GRAPHICS_PRESETS } from '../render/graphicsSettings';
 import type { GraphicsPreset, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
 import { PAR_HOLD_TUNING } from '../sim/cabinets';
@@ -95,6 +102,7 @@ export interface DebugPanelCallbacks {
   onTestRadioBurst?: () => void;
   onStopRadio?: () => void;
   onToggleRadioAllVoices?: () => void;
+  onClearRadioCache?: () => void;
   onOpenAudioDebug?: () => void;
   onQueueGracefulOos?: (machineId?: string) => void;
   onForceGuestLeave?: (machineId?: string) => void;
@@ -108,6 +116,8 @@ export interface DebugPanelController {
     graphicsPreset?: GraphicsPreset,
   ) => void;
   updateRadioReadiness: (snapshot: RadioReadinessSnapshot) => void;
+  setVisible?: (visible: boolean) => void;
+  destroy?: () => void;
 }
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -665,6 +675,113 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     makeDebugBtn('Force Guest Leave (Selected)', () => callbacks.onForceGuestLeave?.(cabSelect.value || undefined), 'ok'),
   );
 
+  // 24. Task 52: Memory & Storage Telemetry
+  const storageSection = makeSection('Memory & Storage');
+  const storageGrid = createEl('div', 'hud-debug-telemetry');
+  const mkStorageCell = (label: string): HTMLSpanElement => {
+    const cell = createEl('div', 'hud-debug-cell');
+    const val = createEl('span', 'hud-debug-val', '—');
+    cell.append(createEl('span', 'hud-debug-cell-lbl', label), val);
+    storageGrid.append(cell);
+    return val;
+  };
+  const memModelVal = mkStorageCell('Model');
+  const memVoicesVal = mkStorageCell('Voices');
+  const memRamVal = mkStorageCell('Clip RAM');
+  const memIdbVal = mkStorageCell('Clip IDB');
+  const memHitVal = mkStorageCell('Cache Hit');
+  const memLocalVal = mkStorageCell('LocalStore');
+  const memOriginVal = mkStorageCell('Origin');
+  const memHeapVal = mkStorageCell('JS Heap');
+
+  let storageVisible = false;
+  let storageTimer: number | null = null;
+  let storageRefreshing = false;
+
+  const refreshStorageTelemetry = async (): Promise<void> => {
+    if (storageRefreshing) return;
+    storageRefreshing = true;
+    try {
+      const clipStats = await radioClipCache.syncIdbStats();
+      const status = getNeuralVoiceStatus();
+      const tel = await collectAudioStorageTelemetry({
+        clipCacheStats: clipStats,
+        voiceMemory: getKokoroVoiceMemorySnapshot(),
+        modelStatus: status.status,
+        modelDevice: status.device,
+      });
+      const estMark = tel.kokoroModel.estimated ? '~' : '';
+      memModelVal.textContent =
+        tel.kokoroModel.bytes > 0 ? `${estMark}${formatBytes(tel.kokoroModel.bytes)}` : '0 B';
+      const vEst = tel.kokoroVoices.estimated ? '~' : '';
+      const vBytes = Math.max(tel.kokoroVoices.loadedBytes, tel.kokoroVoices.cachedBytes);
+      memVoicesVal.textContent = `${tel.kokoroVoices.loadedCount}/${tel.kokoroVoices.cachedCount} (${vEst}${formatBytes(vBytes)})`;
+      memRamVal.textContent = `${tel.ramCache.clipCount} (${formatBytes(tel.ramCache.bytes)})`;
+      memIdbVal.textContent = tel.idbCache.available
+        ? `${tel.idbCache.clipCount} (${formatBytes(tel.idbCache.bytes)})`
+        : 'RAM-only';
+      const totalLookups = tel.l1Hits + tel.l2Hits + tel.misses;
+      memHitVal.textContent =
+        totalLookups > 0 ? `${Math.round(tel.cacheHitRate * 100)}% (${totalLookups})` : '—';
+      memLocalVal.textContent = tel.localStorage.available
+        ? `${tel.localStorage.keyCount}k (${formatBytes(tel.localStorage.bytes)})`
+        : 'N/A';
+      memOriginVal.textContent = tel.originStorage.available
+        ? `${formatBytes(tel.originStorage.usage)}/${formatBytes(tel.originStorage.quota)}`
+        : 'N/A';
+      memHeapVal.textContent = tel.jsHeap.available
+        ? `${formatBytes(tel.jsHeap.used)}`
+        : 'N/A';
+    } catch {
+      // Ignore telemetry failures cleanly.
+    } finally {
+      storageRefreshing = false;
+    }
+  };
+
+  storageSection.root.insertBefore(storageGrid, storageSection.body);
+  storageSection.body.classList.add('hud-debug-grid');
+  storageSection.body.append(
+    makeDebugBtn('Refresh', () => {
+      void refreshStorageTelemetry();
+    }, 'accent'),
+    makeDebugBtn('Clear Radio Cache', () => {
+      if (callbacks.onClearRadioCache) {
+        callbacks.onClearRadioCache();
+        window.setTimeout(() => void refreshStorageTelemetry(), 60);
+      } else {
+        void clearRadioClipCache().then(() => refreshStorageTelemetry());
+      }
+    }, 'warn'),
+  );
+
+  const stopStorageTimer = (): void => {
+    if (storageTimer !== null) {
+      window.clearInterval(storageTimer);
+      storageTimer = null;
+    }
+  };
+
+  const setVisible = (visible: boolean): void => {
+    storageVisible = visible;
+    stopStorageTimer();
+    if (storageVisible) {
+      void refreshStorageTelemetry();
+      storageTimer = window.setInterval(() => {
+        if (!storageVisible) {
+          stopStorageTimer();
+          return;
+        }
+        void refreshStorageTelemetry();
+      }, 3000);
+    }
+  };
+
+  const destroy = (): void => {
+    storageVisible = false;
+    stopStorageTimer();
+  };
+
   panel.append(
     telSection,
     faultSection,
@@ -685,6 +802,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     task44Section.root,
     task45Section.root,
     task49Section.root,
+    storageSection.root,
     econSection.root,
     partsSection.root,
     gamingSection.root,
@@ -760,5 +878,5 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
 
   updateRadioReadiness(getRadioReadinessSnapshot());
 
-  return { element: panel, update, updateRadioReadiness };
+  return { element: panel, update, updateRadioReadiness, setVisible, destroy };
 }

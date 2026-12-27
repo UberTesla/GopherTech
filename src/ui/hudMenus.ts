@@ -8,6 +8,7 @@ export interface DrawerController {
   readonly close: () => void;
   readonly isOpen: () => boolean;
   readonly bindTrigger: (btn: HTMLButtonElement) => void;
+  readonly onOpenChange?: (cb: (open: boolean) => void) => () => void;
 }
 
 const SUPPORTS_POPOVER =
@@ -68,9 +69,19 @@ export class DrawerManager {
     el.append(head, body);
 
     const triggers: HTMLButtonElement[] = [];
+    const openListeners = new Set<(open: boolean) => void>();
     const syncTriggers = (expanded: boolean): void => {
       for (const btn of triggers) {
         btn.setAttribute('aria-expanded', String(expanded));
+      }
+    };
+    const notifyOpenChange = (open: boolean): void => {
+      for (const cb of openListeners) {
+        try {
+          cb(open);
+        } catch {
+          // Ignore listener errors.
+        }
       }
     };
 
@@ -78,8 +89,9 @@ export class DrawerManager {
       SUPPORTS_POPOVER ? el.matches(':popover-open') : el.classList.contains('is-open');
 
     const close = (): void => {
+      const wasOpen = isOpen();
       if (SUPPORTS_POPOVER) {
-        if (el.matches(':popover-open')) {
+        if (wasOpen) {
           (el as HTMLElement & { hidePopover: () => void }).hidePopover();
         }
       } else {
@@ -87,6 +99,7 @@ export class DrawerManager {
         el.hidden = true;
       }
       syncTriggers(false);
+      if (wasOpen) notifyOpenChange(false);
     };
 
     const controller: DrawerController = {
@@ -94,9 +107,10 @@ export class DrawerManager {
       element: el,
       body,
       open: () => {
+        const wasOpen = isOpen();
         this.closeAll(controller);
         if (SUPPORTS_POPOVER) {
-          if (!el.matches(':popover-open')) {
+          if (!wasOpen) {
             (el as HTMLElement & { showPopover: () => void }).showPopover();
           }
         } else {
@@ -104,6 +118,7 @@ export class DrawerManager {
           el.classList.add('is-open');
         }
         syncTriggers(true);
+        if (!wasOpen) notifyOpenChange(true);
       },
       close,
       isOpen,
@@ -116,6 +131,12 @@ export class DrawerManager {
           if (isOpen()) close();
           else controller.open();
         });
+      },
+      onOpenChange: (cb: (open: boolean) => void): (() => void) => {
+        openListeners.add(cb);
+        return () => {
+          openListeners.delete(cb);
+        };
       },
     };
 

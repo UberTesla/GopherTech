@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cancelVoiceChannel,
+  cancelVoiceExchange,
   clearVoiceQueue,
   enqueueVoiceTurn,
   getVoiceQueueState,
@@ -137,5 +138,106 @@ describe('shared single-channel PA/Radio voiceQueue', () => {
     expect(events).toContain('first');
     expect(events).not.toContain('stale');
     expect(events).not.toContain('should-not-run');
+  });
+
+  it('keeps turns sharing an exchangeId contiguous so PA or other radio calls never split them', async () => {
+    clearVoiceQueue();
+    const events: string[] = [];
+
+    const t1 = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-1',
+      run: async () => {
+        events.push('ex1-t1');
+        expect(getVoiceQueueState().activeExchangeId).toBe('ex-1');
+        await wait(25);
+      },
+    });
+    const t2 = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-1',
+      run: async () => {
+        events.push('ex1-t2');
+        await wait(10);
+      },
+    });
+    await wait(5);
+
+    // High-priority PA arrives while ex-1 is active; must wait until after ex1-t2 and ex1-t3.
+    const highPa = enqueueVoiceTurn({
+      channel: 'pa',
+      priority: 'high',
+      run: async () => {
+        events.push('high-pa');
+      },
+    });
+    const otherRadio = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-2',
+      run: async () => {
+        events.push('ex2-t1');
+      },
+    });
+    const t3 = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-1',
+      run: async () => {
+        events.push('ex1-t3');
+      },
+    });
+
+    await Promise.all([t1, t2, highPa, otherRadio, t3]);
+    expect(events).toEqual(['ex1-t1', 'ex1-t2', 'ex1-t3', 'high-pa', 'ex2-t1']);
+    expect(getVoiceQueueState().activeExchangeId).toBeNull();
+  });
+
+  it('cancels active and pending turns for a specific exchangeId without dropping unrelated calls', async () => {
+    clearVoiceQueue();
+    const events: string[] = [];
+
+    const exA1 = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-a',
+      onCancel: () => events.push('a1-cancelled'),
+      run: async (sig) => {
+        events.push('a1-start');
+        await wait(30);
+        if (!sig.cancelled) events.push('a1-end');
+      },
+    });
+    const exA2 = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-a',
+      onCancel: () => events.push('a2-cancelled'),
+      run: async () => {
+        events.push('a2-should-not-run');
+      },
+    });
+    const exB = enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      exchangeId: 'ex-b',
+      run: async () => {
+        events.push('b-ran');
+      },
+    });
+
+    await wait(5);
+    cancelVoiceExchange('ex-a');
+    await Promise.all([exA1, exA2, exB]);
+
+    expect(events).toContain('a1-start');
+    expect(events).toContain('a1-cancelled');
+    expect(events).not.toContain('a1-end');
+    expect(events).toContain('a2-cancelled');
+    expect(events).not.toContain('a2-should-not-run');
+    expect(events).toContain('b-ran');
+    expect(getVoiceQueueState().activeExchangeId).toBeNull();
   });
 });

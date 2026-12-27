@@ -37,6 +37,7 @@ import {
   prewarmRadioFloor,
   resetRadioTuning,
   resolveStaffVoiceId,
+  samplePauseRangeMs,
   sampleRogerDelayMs,
   sanitizeRadioTuning,
   selectBestNeuralVoice,
@@ -289,8 +290,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
     expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
-    expect(snap.clausesPerVoice).toBe(29); // 6 intros + Dragon Link + the floor (2) + 11 faults + 6 rogers + 4 openers
-    expect(snap.targetClauses).toBe(6 * 29);
+    expect(snap.clausesPerVoice).toBe(15); // 11 faults + 4 generic Turn 2 go-ahead clauses
+    expect(snap.targetClauses).toBe(6 * 15);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
@@ -298,7 +299,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.activePoolSize).toBe(27);
     expect(snap.warmPoolSize).toBe(27);
     expect(snap.standbyTargetVoices).toBe(0);
-    expect(snap.targetClauses).toBe(27 * 29);
+    expect(snap.targetClauses).toBe(27 * 15);
 
     // Reset module flags cleanly for any subsequent test
     clearStaffVoiceBindings();
@@ -341,6 +342,11 @@ describe('radioAudio pure helpers & headless safety', () => {
   });
 
   it('sanitizes, updates, hydrates legacy pauses, and resets live radio tuning parameters safely', () => {
+    expect(DEFAULT_RADIO_TUNING.locationToFaultPauseMs).toBe(280);
+    expect(DEFAULT_RADIO_TUNING.turn1To2PauseMs).toEqual({ min: 450, max: 1100 });
+    expect(DEFAULT_RADIO_TUNING.turn2To3PauseMs).toEqual({ min: 250, max: 600 });
+    expect(DEFAULT_RADIO_TUNING.turn3To4PauseMs).toEqual({ min: 300, max: 800 });
+
     expect(
       sanitizeRadioTuning({
         introToLocationPauseMs: 900,
@@ -356,6 +362,9 @@ describe('radioAudio pure helpers & headless safety', () => {
     ).toEqual({
       introToLocationPauseMs: 500,
       locationToFaultPauseMs: 600,
+      turn1To2PauseMs: { min: 450, max: 1100 },
+      turn2To3PauseMs: { min: 250, max: 600 },
+      turn3To4PauseMs: { min: 300, max: 800 },
       introSpeedMultiplier: 1.25,
       introTrailingTrimDb: -15,
       rogerDelayMinSec: 3.5,
@@ -367,10 +376,13 @@ describe('radioAudio pure helpers & headless safety', () => {
       hissLevel: 0,
     });
 
-    // Legacy single-pause hydration keeps locationToFaultPauseMs from old value and defaults introToLocationPauseMs to 160
+    // Legacy single-pause hydration keeps locationToFaultPauseMs from old value and defaults introToLocationPauseMs + turn pause ranges
     const fromLegacySec = sanitizeRadioTuning({ clausePauseSec: 0.35 });
     expect(fromLegacySec.locationToFaultPauseMs).toBe(350);
     expect(fromLegacySec.introToLocationPauseMs).toBe(160);
+    expect(fromLegacySec.turn1To2PauseMs).toEqual({ min: 450, max: 1100 });
+    expect(fromLegacySec.turn2To3PauseMs).toEqual({ min: 250, max: 600 });
+    expect(fromLegacySec.turn3To4PauseMs).toEqual({ min: 300, max: 800 });
 
     const fromLegacyMs = sanitizeRadioTuning({ clausePauseMs: 340 });
     expect(fromLegacyMs.locationToFaultPauseMs).toBe(340);
@@ -383,6 +395,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     const updated = setRadioTuning({
       introToLocationPauseMs: 120,
       locationToFaultPauseMs: 420,
+      turn1To2PauseMs: { min: 600 },
       introSpeedMultiplier: 1.12,
       introTrailingTrimDb: -22,
       rogerDelayMinSec: 1.2,
@@ -392,6 +405,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     });
     expect(updated.introToLocationPauseMs).toBe(120);
     expect(updated.locationToFaultPauseMs).toBe(420);
+    expect(updated.turn1To2PauseMs).toEqual({ min: 600, max: 1100 });
     expect(updated.introSpeedMultiplier).toBe(1.12);
     expect(updated.introTrailingTrimDb).toBe(-22);
     expect(updated.rogerDelayMinSec).toBe(1.2);
@@ -400,12 +414,21 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(updated.pitchCents).toBe(-150);
     expect(getRadioTuning().locationToFaultPauseMs).toBe(420);
 
+    // Raising min above max pushes max up to preserve min <= max
+    expect(setRadioTuning({ turn1To2PauseMs: { min: 1500 } }).turn1To2PauseMs).toEqual({
+      min: 1500,
+      max: 1500,
+    });
+
     // Lowering max below min drags min down smoothly
     const lowered = setRadioTuning({ rogerDelayMaxSec: 0.5 });
     expect(lowered.rogerDelayMaxSec).toBe(0.5);
     expect(lowered.rogerDelayMinSec).toBe(0.5);
 
-    // Randomized delay sampling stays within [min, max]
+    // Randomized delay and pause range sampling stay within [min, max]
+    expect(samplePauseRangeMs({ min: 450, max: 1100 }, () => 0)).toBe(450);
+    expect(samplePauseRangeMs({ min: 450, max: 1100 }, () => 0.5)).toBe(775);
+    expect(samplePauseRangeMs({ min: 450, max: 1100 }, () => 1)).toBe(1100);
     expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 0)).toBe(600);
     expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 0.5)).toBe(1300);
     expect(sampleRogerDelayMs({ rogerDelayMinSec: 0.6, rogerDelayMaxSec: 2.0 }, () => 1)).toBe(2000);

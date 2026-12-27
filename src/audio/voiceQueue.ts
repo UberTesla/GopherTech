@@ -8,6 +8,7 @@ export interface VoiceTurnSignal {
 export interface VoiceTurnRequest {
   readonly channel: VoiceChannel;
   readonly priority: VoiceTurnPriority;
+  readonly exchangeId?: string;
   readonly force?: boolean;
   readonly isStillRelevant?: () => boolean;
   readonly onCancel?: () => void;
@@ -74,6 +75,15 @@ function drainNext(): void {
   }
 }
 
+function findLastPendingIndexForExchange(exchangeId: string): number {
+  for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
+    if (pendingQueue[i].req.exchangeId === exchangeId) {
+      return i;
+    }
+  }
+  return -1;
+}
+
 export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const turn: InternalTurn = { req, resolve, cancelled: false };
@@ -94,6 +104,22 @@ export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
       return;
     }
 
+    // Keep multi-turn radio exchanges atomic: continuation turns stick right after their group
+    // and never get dropped by the queue cap.
+    if (req.exchangeId) {
+      const lastGroupIdx = findLastPendingIndexForExchange(req.exchangeId);
+      if (lastGroupIdx !== -1) {
+        pendingQueue.splice(lastGroupIdx + 1, 0, turn);
+        drainNext();
+        return;
+      }
+      if (activeTurn !== null && activeTurn.req.exchangeId === req.exchangeId) {
+        pendingQueue.unshift(turn);
+        drainNext();
+        return;
+      }
+    }
+
     // High-priority PA can preempt low-priority PA, without cutting off an active radio call.
     if (
       req.channel === 'pa' &&
@@ -108,9 +134,12 @@ export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
       return;
     }
 
+    const activeExchangeId = activeTurn?.req.exchangeId;
     if (pendingQueue.length >= MAX_QUEUED_VOICE_TURNS) {
       if (req.priority === 'high') {
-        const lowIdx = pendingQueue.findIndex((t) => t.req.priority === 'low');
+        const lowIdx = pendingQueue.findIndex(
+          (t) => t.req.priority === 'low' && (!activeExchangeId || t.req.exchangeId !== activeExchangeId),
+        );
         if (lowIdx !== -1) {
           const [dropped] = pendingQueue.splice(lowIdx, 1);
           cancelTurn(dropped);
@@ -126,7 +155,23 @@ export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
     }
 
     if (req.priority === 'high') {
-      const firstLowIdx = pendingQueue.findIndex((t) => t.req.priority === 'low');
+      // Never cut in between pending turns belonging to the currently active exchange.
+      let insertIdx = 0;
+      if (activeExchangeId) {
+        while (
+          insertIdx < pendingQueue.length &&
+          pendingQueue[insertIdx].req.exchangeId === activeExchangeId
+        ) {
+          insertIdx += 1;
+        }
+      }
+      let firstLowIdx = -1;
+      for (let i = insertIdx; i < pendingQueue.length; i += 1) {
+        if (pendingQueue[i].req.priority === 'low') {
+          firstLowIdx = i;
+          break;
+        }
+      }
       if (firstLowIdx === -1) pendingQueue.push(turn);
       else pendingQueue.splice(firstLowIdx, 0, turn);
     } else {
@@ -135,6 +180,20 @@ export function enqueueVoiceTurn(req: VoiceTurnRequest): Promise<boolean> {
 
     drainNext();
   });
+}
+
+export function cancelVoiceExchange(exchangeId: string): void {
+  if (!exchangeId) return;
+  for (let i = pendingQueue.length - 1; i >= 0; i -= 1) {
+    if (pendingQueue[i].req.exchangeId === exchangeId) {
+      const [removed] = pendingQueue.splice(i, 1);
+      cancelTurn(removed);
+      removed.resolve(false);
+    }
+  }
+  if (activeTurn !== null && activeTurn.req.exchangeId === exchangeId) {
+    cancelTurn(activeTurn);
+  }
 }
 
 export function cancelVoiceChannel(channel: VoiceChannel): void {
@@ -164,11 +223,13 @@ export function clearVoiceQueue(): void {
 export function getVoiceQueueState(): {
   readonly activeChannel: VoiceChannel | null;
   readonly activePriority: VoiceTurnPriority | null;
+  readonly activeExchangeId: string | null;
   readonly pendingCount: number;
 } {
   return {
     activeChannel: activeTurn ? activeTurn.req.channel : null,
     activePriority: activeTurn ? activeTurn.req.priority : null,
+    activeExchangeId: activeTurn?.req.exchangeId ?? null,
     pendingCount: pendingQueue.length,
   };
 }

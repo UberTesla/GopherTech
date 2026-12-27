@@ -6,7 +6,8 @@ const KOKORO_ESM_URLS = [
   'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm',
   'https://esm.sh/kokoro-js@1.2.1',
 ] as const;
-const MAX_CLAUSE_CACHE_ENTRIES = 1024;
+const MAX_CLAUSE_CACHE_ENTRIES = 64;
+const ESTIMATED_VOICE_EMBEDDING_BYTES = 510 * 1024;
 const PREWARM_YIELD_WEBGPU_MS = 45;
 const PREWARM_YIELD_WASM_MS = 160;
 
@@ -38,7 +39,7 @@ interface PrewarmItem {
 }
 
 interface WorkerRequestMessage {
-  readonly type: 'init' | 'speak' | 'prewarm' | 'clearPrewarm';
+  readonly type: 'init' | 'speak' | 'prewarm' | 'clearPrewarm' | 'clearCache';
   readonly id?: number;
   readonly text?: string;
   readonly clauses?: string[];
@@ -76,6 +77,7 @@ let draining = false;
 
 const clauseCache = new Map<string, CachedClauseAudio>();
 const prewarmQueued = new Set<string>();
+const loadedVoices = new Set<string>();
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -177,12 +179,22 @@ async function synthesizeClause(
   speed: number,
   clause: string,
   trailingThresholdDb?: number,
+  transferCachedPcm = false,
 ): Promise<CachedClauseAudio> {
   const key = makeRadioClauseCacheKey(voice, speed, clause, trailingThresholdDb);
   const cached = getCachedClause(key);
   if (cached) return cached;
 
   const audio = await model.generate(clause, { voice, speed });
+  if (!loadedVoices.has(voice)) {
+    loadedVoices.add(voice);
+    workerScope.postMessage({
+      type: 'voiceMemory',
+      loadedCount: loadedVoices.size,
+      loadedBytes: loadedVoices.size * ESTIMATED_VOICE_EMBEDDING_BYTES,
+      estimated: true,
+    });
+  }
   // Trim Kokoro's leading/trailing silence into a fresh owned buffer so splices stay tight and click-free.
   const owned = trimPcmSilence(
     audio.audio,
@@ -196,7 +208,30 @@ async function synthesizeClause(
     sampleRate: audio.sampling_rate,
   };
   setCachedClause(key, entry);
-  workerScope.postMessage({ type: 'cached', voice, clause: clause.trim() });
+  if (transferCachedPcm) {
+    const copy = new Float32Array(owned.length);
+    copy.set(owned);
+    workerScope.postMessage(
+      {
+        type: 'cached',
+        voice,
+        speed,
+        clause: clause.trim(),
+        ...(trailingThresholdDb !== undefined ? { trailingThresholdDb } : {}),
+        samples: copy,
+        sampleRate: audio.sampling_rate,
+      },
+      [copy.buffer],
+    );
+  } else {
+    workerScope.postMessage({
+      type: 'cached',
+      voice,
+      speed,
+      clause: clause.trim(),
+      ...(trailingThresholdDb !== undefined ? { trailingThresholdDb } : {}),
+    });
+  }
   return entry;
 }
 
@@ -218,7 +253,14 @@ async function drainQueues(): Promise<void> {
       );
       try {
         const model = await ensureModel();
-        await synthesizeClause(model, item.voice, item.speed, item.clause, item.trailingThresholdDb);
+        await synthesizeClause(
+          model,
+          item.voice,
+          item.speed,
+          item.clause,
+          item.trailingThresholdDb,
+          true,
+        );
       } catch {
         // Ignore individual prewarm failures cleanly.
       }
@@ -259,6 +301,13 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
   }
 
   if (type === 'clearPrewarm') {
+    prewarmQueue.length = 0;
+    prewarmQueued.clear();
+    return;
+  }
+
+  if (type === 'clearCache') {
+    clauseCache.clear();
     prewarmQueue.length = 0;
     prewarmQueued.clear();
     return;

@@ -2,9 +2,11 @@ import './audioDebugPanel.css';
 import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
-  buildRadioRogerCallText,
-  buildRadioServiceCallText,
+  buildFourPartRadioExchange,
+  clearRadioClipCache,
   getActiveRadioCaption,
+  getKokoroVoiceMemorySnapshot,
+  getNeuralVoiceStatus,
   getRadioReadinessSnapshot,
   getRadioTuning,
   getRadioUseAllVoices,
@@ -12,39 +14,63 @@ import {
   onRadioCaptionChange,
   onRadioReadinessChange,
   onRadioTuningChange,
+  onRadioVoiceMemoryChange,
   previewRogerBeep,
+  radioClipCache,
   resetRadioTuning,
-  sampleRogerDelayMs,
   setRadioTuning,
   setRadioUseAllVoices,
   speakRadioCall,
+  speakRadioExchange,
   stopRadioCalls,
-  stripTtsMarkup,
 } from '../audio/radioAudio';
-import type { RadioReadinessSnapshot, RadioTuningConfig } from '../audio/radioAudio';
-import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_INTRO_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
+import type { PauseRangeMs, RadioReadinessSnapshot, RadioTuningConfig } from '../audio/radioAudio';
+import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
 import { RADIO_ROGER_BEEP_OPTIONS, getAudioPrefs } from '../audio/sfx';
-import type { FaultId } from '../sim/types';
 import type { RadioRogerBeep } from '../audio/sfx';
+import { collectAudioStorageTelemetry, formatBytes } from '../audio/storageStats';
+import type { FaultId } from '../sim/types';
 
 export interface AudioDebugPanelCallbacks {
   onAnnounce?: (msg: string) => void;
   onSetRadioEnhancedVoices?: (enabled: boolean) => void;
   onSetRadioRogerBeep?: (style: RadioRogerBeep) => void;
+  onClearRadioCache?: () => void;
 }
 
 export interface AudioDebugPanelController {
   readonly element: HTMLElement;
+  setVisible?: (visible: boolean) => void;
   destroy: () => void;
 }
 
 type VoiceGroupFilter = 'all' | 'us_f' | 'us_m' | 'uk_f' | 'uk_m';
+type RangeKey = 'turn1To2PauseMs' | 'turn2To3PauseMs' | 'turn3To4PauseMs';
+type ScalarKey =
+  | 'locationToFaultPauseMs'
+  | 'speedScale'
+  | 'pitchCents'
+  | 'highpassHzOffset'
+  | 'lowpassHzOffset'
+  | 'hissLevel';
 
 const PHRASE_PRESETS: readonly { label: string; text: string }[] = [
-  { label: 'Attendant Call', text: "Hey, slot tech? — at Dragon Link — touchscreen isn't working right." },
-  { label: 'Tech Roger (2-Part)', text: 'Copy that. — at Dragon Link' },
-  { label: 'Tech Roger (1-Part)', text: 'Copy, on my way.' },
-  { label: 'Jackpot Lockup', text: 'Heads up, slot tech. — at Triple Stars — jackpot lockup.' },
+  {
+    label: 'Turn 1 (Hail)',
+    text: 'Sarah to available tech.',
+  },
+  {
+    label: 'Turn 3 (Dispatch)',
+    text: "Can I get you to Dragon Link? — touchscreen isn't working right.",
+  },
+  {
+    label: 'Turn 4 (Confirm)',
+    text: 'Copy, Dragon Link.',
+  },
+  {
+    label: 'Jackpot Lockup',
+    text: 'Need a hand at Triple Stars. — jackpot lockup.',
+  },
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -58,7 +84,11 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-function makeBtn(label: string, onClick: () => void, tone?: 'accent' | 'ok' | 'warn'): HTMLButtonElement {
+function makeBtn(
+  label: string,
+  onClick: () => void,
+  tone?: 'accent' | 'ok' | 'warn',
+): HTMLButtonElement {
   const btn = createEl('button', 'hud-btn audio-lab-btn', label);
   btn.type = 'button';
   if (tone) btn.dataset.tone = tone;
@@ -77,10 +107,13 @@ function matchesGroup(id: string, filter: VoiceGroupFilter): boolean {
   return id.startsWith('bm_');
 }
 
-export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): AudioDebugPanelController {
+export function createAudioDebugPanel(
+  callbacks: AudioDebugPanelCallbacks,
+): AudioDebugPanelController {
   let selectedVoiceId = NEURAL_RADIO_VOICES[0].id;
   let activeFilter: VoiceGroupFilter = 'all';
   let activeSpeakingVoice = getActiveRadioCaption()?.voiceLabel ?? '';
+  let testExchangeSeq = 0;
 
   const root = createEl('div', 'audio-lab');
   root.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -96,16 +129,16 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   const statusSec = createEl('section', 'audio-lab-section');
   statusSec.append(createEl('span', 'audio-lab-heading', 'Engine & Warming'));
   const statusGrid = createEl('div', 'audio-lab-status-grid');
-  const mkStat = (label: string): HTMLSpanElement => {
+  const mkStat = (grid: HTMLElement, label: string): HTMLSpanElement => {
     const box = createEl('div', 'audio-lab-stat');
     const val = createEl('span', 'audio-lab-stat-val', '—');
     box.append(createEl('span', 'audio-lab-stat-lbl', label), val);
-    statusGrid.append(box);
+    grid.append(box);
     return val;
   };
-  const readyVal = mkStat('Ready');
-  const clausesVal = mkStat('Clauses');
-  const engineVal = mkStat('Engine');
+  const readyVal = mkStat(statusGrid, 'Ready');
+  const clausesVal = mkStat(statusGrid, 'Clauses');
+  const engineVal = mkStat(statusGrid, 'Engine');
   const statusBtns = createEl('div', 'audio-lab-row');
   const enableEnhBtn = makeBtn(
     'Enable Enhanced',
@@ -118,7 +151,9 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
       const next = !getRadioUseAllVoices();
       setRadioUseAllVoices(next);
       callbacks.onAnnounce?.(
-        next ? '[AUDIO LAB] All-27 pool: warming all 27 voices' : '[AUDIO LAB] Priority order: staff + 2 standby',
+        next
+          ? '[AUDIO LAB] All-27 pool: warming all 27 voices'
+          : '[AUDIO LAB] Priority order: staff + 2 standby',
       );
     },
     'accent',
@@ -127,12 +162,126 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   statusBtns.append(enableEnhBtn, allVoicesBtn, stopBtn);
   statusSec.append(statusGrid, statusBtns);
 
-  // 2. Live Tuning Sliders
+  // 2. Storage & Voices telemetry block
+  const storageSec = createEl('section', 'audio-lab-section');
+  storageSec.append(createEl('span', 'audio-lab-heading', 'Storage & Voices'));
+  const storageGrid = createEl('div', 'audio-lab-status-grid');
+  const stModelVal = mkStat(storageGrid, 'Model');
+  const stVoicesVal = mkStat(storageGrid, 'Voices Load/Cache');
+  const stRamVal = mkStat(storageGrid, 'Clip RAM');
+  const stIdbVal = mkStat(storageGrid, 'Clip IDB');
+  const stHitVal = mkStat(storageGrid, 'Hit Rate');
+  const stOriginVal = mkStat(storageGrid, 'Origin');
+
+  let panelVisible = false;
+  let storageTimer: number | null = null;
+  let storageRefreshing = false;
+  let lastCachedVoiceCount = 0;
+  let lastCachedVoiceBytes = 0;
+  let lastVoicesEstimated = true;
+
+  const syncClipAndVoiceCells = (): void => {
+    const c = radioClipCache.getStats();
+    const vm = getKokoroVoiceMemorySnapshot();
+    const vEst = vm.estimated || lastVoicesEstimated ? '~' : '';
+    const vBytes = Math.max(vm.loadedBytes, lastCachedVoiceBytes);
+    stVoicesVal.textContent = `${vm.loadedCount}/${lastCachedVoiceCount} (${vEst}${formatBytes(vBytes)})`;
+    stRamVal.textContent = `${c.ramClipCount} · ${formatBytes(c.ramBytes)}`;
+    stIdbVal.textContent = c.idbAvailable
+      ? `${c.idbClipCount} · ${formatBytes(c.idbBytes)}`
+      : 'RAM-only';
+    const totalLookups = c.l1Hits + c.l2Hits + c.misses;
+    const hitRate = totalLookups > 0 ? (c.l1Hits + c.l2Hits) / totalLookups : 0;
+    stHitVal.textContent =
+      totalLookups > 0 ? `${Math.round(hitRate * 100)}% (${c.l1Hits}/${c.l2Hits})` : '—';
+  };
+
+  const refreshStorage = async (): Promise<void> => {
+    if (storageRefreshing) return;
+    storageRefreshing = true;
+    try {
+      const clipStats = await radioClipCache.syncIdbStats();
+      const status = getNeuralVoiceStatus();
+      const tel = await collectAudioStorageTelemetry({
+        clipCacheStats: clipStats,
+        voiceMemory: getKokoroVoiceMemorySnapshot(),
+        modelStatus: status.status,
+        modelDevice: status.device,
+      });
+      lastCachedVoiceCount = tel.kokoroVoices.cachedCount;
+      lastCachedVoiceBytes = tel.kokoroVoices.cachedBytes;
+      lastVoicesEstimated = tel.kokoroVoices.estimated;
+      const mEst = tel.kokoroModel.estimated ? '~' : '';
+      stModelVal.textContent =
+        tel.kokoroModel.bytes > 0 ? `${mEst}${formatBytes(tel.kokoroModel.bytes)}` : '0 B';
+      syncClipAndVoiceCells();
+      stOriginVal.textContent = tel.originStorage.available
+        ? `${formatBytes(tel.originStorage.usage)}/${formatBytes(tel.originStorage.quota)}`
+        : 'N/A';
+    } catch {
+      // Ignore storage inspection errors cleanly.
+    } finally {
+      storageRefreshing = false;
+    }
+  };
+
+  const storageBtns = createEl('div', 'audio-lab-row');
+  storageBtns.append(
+    makeBtn('Refresh', () => {
+      void refreshStorage();
+    }, 'accent'),
+    makeBtn('Clear Cache', () => {
+      if (callbacks.onClearRadioCache) {
+        callbacks.onClearRadioCache();
+        window.setTimeout(() => void refreshStorage(), 60);
+      } else {
+        void clearRadioClipCache().then(() => refreshStorage());
+      }
+    }, 'warn'),
+  );
+  storageSec.append(storageGrid, storageBtns);
+
+  // 3. Live Tuning Sliders (turn-around pause ranges + Loc→Fault + EQ/speed/pitch/hiss)
   const tuneSec = createEl('section', 'audio-lab-section');
   tuneSec.append(createEl('span', 'audio-lab-heading', 'Live Radio Tuning'));
-  const sliderRefs: { key: keyof RadioTuningConfig; input: HTMLInputElement; val: HTMLSpanElement; fmt: (v: number) => string }[] = [];
-  const addSlider = (
-    key: keyof RadioTuningConfig,
+  const sliderSyncers: Array<(t: RadioTuningConfig) => void> = [];
+
+  const addRangePairSlider = (
+    key: RangeKey,
+    bound: 'min' | 'max',
+    label: string,
+    maxLimit: number,
+    step: number,
+  ): void => {
+    const row = createEl('label', 'audio-lab-slider-row');
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = '0';
+    input.max = String(maxLimit);
+    input.step = String(step);
+    const val = createEl('span', 'audio-lab-slider-val', `${DEFAULT_RADIO_TUNING[key][bound]}ms`);
+    input.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const num = Math.round(Number(input.value));
+      const cur: PauseRangeMs = getRadioTuning()[key];
+      const next: PauseRangeMs =
+        bound === 'min'
+          ? { min: num, max: Math.max(num, cur.max) }
+          : { min: Math.min(num, cur.min), max: num };
+      val.textContent = `${num}ms`;
+      setRadioTuning({ [key]: next });
+    });
+    row.append(createEl('span', undefined, label), input, val);
+    tuneSec.append(row);
+    sliderSyncers.push((t) => {
+      const num = t[key][bound];
+      input.value = String(num);
+      val.textContent = `${Math.round(num)}ms`;
+    });
+  };
+
+  const addScalarSlider = (
+    key: ScalarKey,
     label: string,
     min: number,
     max: number,
@@ -150,23 +299,29 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
       e.stopPropagation();
       const num = Number(input.value);
       val.textContent = fmt(num);
-      setRadioTuning({ [key]: num } as Partial<RadioTuningConfig>);
+      setRadioTuning({ [key]: num });
     });
     row.append(createEl('span', undefined, label), input, val);
     tuneSec.append(row);
-    sliderRefs.push({ key, input, val, fmt });
+    sliderSyncers.push((t) => {
+      const num = t[key];
+      input.value = String(num);
+      val.textContent = fmt(num);
+    });
   };
-  addSlider('introToLocationPauseMs', 'Intro → Loc Pause (ms)', 0, 500, 10, (v) => `${Math.round(v)}ms`);
-  addSlider('locationToFaultPauseMs', 'Loc → Fault Pause (ms)', 0, 600, 10, (v) => `${Math.round(v)}ms`);
-  addSlider('introSpeedMultiplier', 'Intro Speed', 0.95, 1.25, 0.01, (v) => `${v.toFixed(2)}×`);
-  addSlider('introTrailingTrimDb', 'Intro Trim (dB)', -45, -15, 1, (v) => `${Math.round(v)}dB`);
-  addSlider('rogerDelayMinSec', 'Roger Delay Min', 0, 5.0, 0.1, (v) => `${v.toFixed(1)}s`);
-  addSlider('rogerDelayMaxSec', 'Roger Delay Max', 0, 8.0, 0.1, (v) => `${v.toFixed(1)}s`);
-  addSlider('speedScale', 'Speed Scale', 0.7, 1.4, 0.02, (v) => `${v.toFixed(2)}×`);
-  addSlider('pitchCents', 'Pitch Shift', -600, 600, 25, (v) => `${v >= 0 ? '+' : ''}${(v / 100).toFixed(1)}st`);
-  addSlider('highpassHzOffset', 'High-Pass Offset', -150, 300, 10, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}Hz`);
-  addSlider('lowpassHzOffset', 'Low-Pass Offset', -1000, 1500, 50, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}Hz`);
-  addSlider('hissLevel', 'Radio Hiss', 0, 0.08, 0.005, (v) => v.toFixed(3));
+
+  addRangePairSlider('turn1To2PauseMs', 'min', 'Turn 1→2 Min (ms)', 3000, 50);
+  addRangePairSlider('turn1To2PauseMs', 'max', 'Turn 1→2 Max (ms)', 5000, 50);
+  addRangePairSlider('turn2To3PauseMs', 'min', 'Turn 2→3 Min (ms)', 2000, 50);
+  addRangePairSlider('turn2To3PauseMs', 'max', 'Turn 2→3 Max (ms)', 3000, 50);
+  addRangePairSlider('turn3To4PauseMs', 'min', 'Turn 3→4 Min (ms)', 2500, 50);
+  addRangePairSlider('turn3To4PauseMs', 'max', 'Turn 3→4 Max (ms)', 4000, 50);
+  addScalarSlider('locationToFaultPauseMs', 'Loc → Fault Pause (ms)', 0, 600, 10, (v) => `${Math.round(v)}ms`);
+  addScalarSlider('speedScale', 'Speed Scale', 0.7, 1.4, 0.02, (v) => `${v.toFixed(2)}×`);
+  addScalarSlider('pitchCents', 'Pitch Shift', -600, 600, 25, (v) => `${v >= 0 ? '+' : ''}${(v / 100).toFixed(1)}st`);
+  addScalarSlider('highpassHzOffset', 'High-Pass Offset', -150, 300, 10, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}Hz`);
+  addScalarSlider('lowpassHzOffset', 'Low-Pass Offset', -1000, 1500, 50, (v) => `${v >= 0 ? '+' : ''}${Math.round(v)}Hz`);
+  addScalarSlider('hissLevel', 'Radio Hiss', 0, 0.08, 0.005, (v) => v.toFixed(3));
 
   const beepRow = createEl('div', 'audio-lab-row');
   const beepSelect = document.createElement('select');
@@ -182,8 +337,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   beepSelect.value = getAudioPrefs().radioRogerBeep;
   beepSelect.addEventListener('change', (e) => {
     e.stopPropagation();
-    const style = beepSelect.value as RadioRogerBeep;
-    callbacks.onSetRadioRogerBeep?.(style);
+    callbacks.onSetRadioRogerBeep?.(beepSelect.value as RadioRogerBeep);
   });
   beepRow.append(beepSelect, makeBtn('Preview Beep', () => void previewRogerBeep(beepSelect.value as RadioRogerBeep)));
 
@@ -207,7 +361,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   );
   tuneSec.append(beepRow, tuneBtns);
 
-  // 3. Sample & Custom Phrase Runner
+  // 4. Sample & Custom Phrase Runner
   const phraseSec = createEl('section', 'audio-lab-section');
   phraseSec.append(createEl('span', 'audio-lab-heading', 'Sample & Custom Phrase'));
   const voiceSelect = document.createElement('select');
@@ -223,20 +377,6 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     selectedVoiceId = voiceSelect.value;
     syncVoiceCards();
   });
-
-  const introSelect = document.createElement('select');
-  introSelect.className = 'audio-lab-select';
-  introSelect.setAttribute('aria-label', 'Select opening phrase');
-  const randIntroOpt = document.createElement('option');
-  randIntroOpt.value = '';
-  randIntroOpt.textContent = `Intro: Random (${ALL_RADIO_INTRO_CLAUSES.length} options)`;
-  introSelect.append(randIntroOpt);
-  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
-    const opt = document.createElement('option');
-    opt.value = intro.id;
-    opt.textContent = stripTtsMarkup(intro.label ?? intro.text);
-    introSelect.append(opt);
-  }
 
   const tfRow = createEl('div', 'audio-lab-select-pair');
   const locSelect = document.createElement('select');
@@ -263,7 +403,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   customInput.type = 'text';
   customInput.className = 'audio-lab-input';
   customInput.placeholder = 'Custom phrase (use — for tuned pause)';
-  customInput.value = PHRASE_PRESETS[0].text;
+  customInput.value = PHRASE_PRESETS[1].text;
   customInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -282,25 +422,26 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     presetRow.append(chip);
   }
 
-  const getCurrentThemeCall = (): { text: string; themeName: string; faultId: FaultId | null } => {
+  const getSelectedLocationAndFault = (): { themeName: string; faultId: FaultId | null } => {
     const themeName = locSelect.value;
     const rawFlt = fltSelect.value;
     const faultId = rawFlt && rawFlt !== 'SERVICE_TILT' ? (rawFlt as FaultId) : null;
-    const introId = introSelect.value || undefined;
-    const text = buildRadioServiceCallText({
-      themeName,
-      faultId,
-      ...(introId ? { introId } : {}),
-    });
-    return { text, themeName, faultId };
+    return { themeName, faultId };
   };
 
   const speakThemeForVoice = (voiceId: string): void => {
-    const call = getCurrentThemeCall();
-    void speakRadioCall(call.text, {
+    const { themeName, faultId } = getSelectedLocationAndFault();
+    const exchange = buildFourPartRadioExchange({
+      callerName: 'Sarah',
+      techName: 'Mike',
+      themeName,
+      faultId,
+    });
+    void speakRadioCall(exchange.turns[2].text, {
       voiceId,
-      themeName: call.themeName,
-      faultId: call.faultId,
+      speakerName: 'Sarah',
+      themeName,
+      faultId,
       bypassPoolCap: true,
       force: true,
       onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
@@ -322,50 +463,46 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   phraseBtns.append(
     makeBtn('Speak Theme + Tilt', () => speakThemeForVoice(selectedVoiceId), 'accent'),
     makeBtn('Speak Custom', () => speakCustomForVoice(selectedVoiceId), 'ok'),
+    makeBtn('Speak Confirm', () => {
+      const { themeName, faultId } = getSelectedLocationAndFault();
+      const ex = buildFourPartRadioExchange({ techName: 'Mike', themeName, faultId });
+      void speakRadioCall(ex.turns[3].text, {
+        voiceId: selectedVoiceId,
+        speakerName: 'Mike',
+        bypassPoolCap: true,
+        force: true,
+        onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
+      });
+    }),
     makeBtn(
-      'Speak Tech Roger',
+      'Test 4-Part Call',
       () => {
-        void speakRadioCall(buildRadioRogerCallText({ themeName: locSelect.value }), {
-          voiceId: selectedVoiceId,
-          speakerName: 'Tech',
-          bypassPoolCap: true,
-          force: true,
-          onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
-        });
-      },
-    ),
-    makeBtn(
-      'Test Call + Roger',
-      () => {
-        const call = getCurrentThemeCall();
+        const { themeName, faultId } = getSelectedLocationAndFault();
         const attIdx = NEURAL_RADIO_VOICES.findIndex((v) => v.id === selectedVoiceId);
-        const techVoice = NEURAL_RADIO_VOICES[(Math.max(0, attIdx) + 1) % NEURAL_RADIO_VOICES.length];
-        const delayMs = sampleRogerDelayMs(getRadioTuning());
-        void speakRadioCall(call.text, {
-          voiceId: selectedVoiceId,
-          speakerName: 'Attendant',
-          themeName: call.themeName,
-          faultId: call.faultId,
+        const techVoice =
+          NEURAL_RADIO_VOICES[(Math.max(0, attIdx) + 1) % NEURAL_RADIO_VOICES.length];
+        testExchangeSeq += 1;
+        void speakRadioExchange({
+          exchangeId: `audio-lab-${testExchangeSeq}`,
+          callerName: 'Sarah',
+          callerVoiceId: selectedVoiceId,
+          tech: { name: 'Mike', voiceId: techVoice.id },
+          themeName,
+          faultId,
           bypassPoolCap: true,
           force: true,
           onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
         });
-        void speakRadioCall(buildRadioRogerCallText({ themeName: call.themeName }), {
-          voiceId: techVoice.id,
-          speakerName: 'Tech',
-          delayBeforeMs: delayMs,
-          bypassPoolCap: true,
-          force: false,
-          onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
-        });
-        callbacks.onAnnounce?.(`[AUDIO LAB] Call + Roger (${(delayMs / 1000).toFixed(1)}s delay)`);
+        callbacks.onAnnounce?.(
+          `[AUDIO LAB] 4-Part Call (${selectedVoiceId} ↔ ${techVoice.id})`,
+        );
       },
       'accent',
     ),
   );
-  phraseSec.append(voiceSelect, introSelect, tfRow, customInput, presetRow, phraseBtns);
+  phraseSec.append(voiceSelect, tfRow, customInput, presetRow, phraseBtns);
 
-  // 4. All 27 Voices Grid
+  // 5. All 27 Voices Grid
   const gridSec = createEl('section', 'audio-lab-section');
   gridSec.append(createEl('span', 'audio-lab-heading', 'Audition Voices (Click to Sample)'));
   const filterRow = createEl('div', 'audio-lab-chips');
@@ -427,12 +564,11 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     voiceGrid.append(card);
   }
   gridSec.append(filterRow, auditionBtn, voiceGrid);
-  root.append(statusSec, tuneSec, phraseSec, gridSec);
+  root.append(statusSec, storageSec, tuneSec, phraseSec, gridSec);
 
   function syncTuning(t: RadioTuningConfig): void {
-    for (const ref of sliderRefs) {
-      ref.input.value = String(t[ref.key]);
-      ref.val.textContent = ref.fmt(t[ref.key]);
+    for (const fn of sliderSyncers) {
+      fn(t);
     }
   }
 
@@ -475,6 +611,28 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     syncVoiceCards();
   }
 
+  const stopStorageTimer = (): void => {
+    if (storageTimer !== null) {
+      window.clearInterval(storageTimer);
+      storageTimer = null;
+    }
+  };
+
+  const setVisible = (visible: boolean): void => {
+    panelVisible = visible;
+    stopStorageTimer();
+    if (panelVisible) {
+      void refreshStorage();
+      storageTimer = window.setInterval(() => {
+        if (!panelVisible) {
+          stopStorageTimer();
+          return;
+        }
+        void refreshStorage();
+      }, 3000);
+    }
+  };
+
   syncTuning(getRadioTuning());
   syncReadiness(getRadioReadinessSnapshot());
 
@@ -484,13 +642,24 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     activeSpeakingVoice = cap?.voiceLabel ?? '';
     syncVoiceCards();
   });
+  const unsubCache = radioClipCache.onChange(() => {
+    if (panelVisible) syncClipAndVoiceCells();
+  });
+  const unsubVoiceMem = onRadioVoiceMemoryChange(() => {
+    if (panelVisible) syncClipAndVoiceCells();
+  });
 
   return {
     element: root,
+    setVisible,
     destroy: () => {
+      panelVisible = false;
+      stopStorageTimer();
       unsubReadiness();
       unsubTuning();
       unsubCaption();
+      unsubCache();
+      unsubVoiceMem();
     },
   };
 }

@@ -649,11 +649,15 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         onAnnounce: (msg) => announce(msg),
         onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
         onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
+        onClearRadioCache: () => callbacks.debugCallbacks?.onClearRadioCache?.(),
       })
     : null;
   if (audioDebugDrawer && audioDebugPanel) {
     audioDebugDrawer.body.append(audioDebugPanel.element);
   }
+  const unsubscribeAudioDebugOpen = audioDebugDrawer?.onOpenChange?.((open) => {
+    audioDebugPanel?.setVisible?.(open);
+  });
 
   const debugDrawer = callbacks.debugCallbacks
     ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
@@ -671,6 +675,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     debugDrawer.body.append(debugPanel.element);
     debugPanel.updateRadioReadiness(getRadioReadinessSnapshot());
   }
+  const unsubscribeDebugOpen = debugDrawer?.onOpenChange?.((open) => {
+    debugPanel?.setVisible?.(open);
+  });
   const unsubscribeRadioReadiness = onRadioReadinessChange((snap) => {
     debugPanel?.updateRadioReadiness(snap);
   });
@@ -1633,6 +1640,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     unsubscribePaSpeaking();
     unsubscribeRadioCaption();
     unsubscribeRadioReadiness();
+    unsubscribeAudioDebugOpen?.();
+    unsubscribeDebugOpen?.();
+    debugPanel?.destroy?.();
     audioDebugPanel?.destroy();
     settingsPanel.destroy();
     window.clearInterval(fpsTimer);
