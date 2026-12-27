@@ -308,17 +308,17 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         const chunks: Float32Array[] = [];
         for (let i = 0; i < parts.length; i += 1) {
           const part = parts[i];
+          const candidateSpeed = Array.isArray(clauseSpeeds) ? clauseSpeeds[i] : undefined;
           const partSpeed =
-            Array.isArray(clauseSpeeds) &&
-            typeof clauseSpeeds[i] === 'number' &&
-            Number.isFinite(clauseSpeeds[i])
-              ? clauseSpeeds[i]
+            typeof candidateSpeed === 'number' && Number.isFinite(candidateSpeed)
+              ? candidateSpeed
               : speed;
+          const candidateTrim = Array.isArray(clauseTrailingTrimDbs)
+            ? clauseTrailingTrimDbs[i]
+            : undefined;
           const rawTrim =
-            Array.isArray(clauseTrailingTrimDbs) &&
-            typeof clauseTrailingTrimDbs[i] === 'number' &&
-            Number.isFinite(clauseTrailingTrimDbs[i])
-              ? clauseTrailingTrimDbs[i]
+            typeof candidateTrim === 'number' && Number.isFinite(candidateTrim)
+              ? candidateTrim
               : undefined;
           const entry = await synthesizeClause(model, voice, partSpeed, part, rawTrim);
           sampleRate = entry.sampleRate;
