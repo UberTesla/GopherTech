@@ -19,7 +19,14 @@ import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diag
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
-import { SAVE_KEY } from '../sim/storage';
+import {
+  MAX_SAVE_IMPORT_BYTES,
+  buildSaveFilename,
+  parseSaveBackup,
+  prepareStoragePayloadForVariant,
+  serializeSaveBackup,
+} from '../sim/saveTransfer';
+import { SAVE_KEY, SAVE_VERSION } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
 import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FaultId, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
 import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
@@ -226,7 +233,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.49.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.50.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -523,6 +530,104 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onTestRadio: () => callbacks.onTestRadio?.(),
   }, currentAudio);
   settingsDrawer.body.append(settingsPanel.element);
+
+  // Save Backup (Export / Import JSON) section inside Settings drawer
+  const backupSection = createEl('section', 'hud-settings-section');
+  backupSection.dataset.section = 'backup';
+  backupSection.setAttribute('aria-label', 'Save backup export and import');
+  const backupHead = createEl('div', 'hud-settings-head');
+  backupHead.append(createEl('h3', 'hud-settings-heading', 'Save Backup'));
+  const backupActions = createEl('div', 'hud-drawer-grid');
+  const exportBtn = createEl('button', 'hud-btn hud-settings-reset-btn', 'Export JSON');
+  const importBtn = createEl('button', 'hud-btn hud-settings-reset-btn', 'Import JSON');
+  exportBtn.type = importBtn.type = 'button';
+  exportBtn.dataset.tooltip = 'Download a JSON backup of the active variant save';
+  importBtn.dataset.tooltip = 'Restore a JSON save backup into the active variant slot';
+  const importInput = document.createElement('input');
+  importInput.type = 'file';
+  importInput.accept = '.json,application/json';
+  importInput.hidden = true;
+  const backupStatus = createEl(
+    'p',
+    'hud-settings-summary',
+    `Slot: ${getVariantSaveKey(SAVE_KEY, activeVariant)}`,
+  );
+
+  exportBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    try {
+      callbacks.onSave?.();
+      const saveKey = getVariantSaveKey(SAVE_KEY, activeVariant);
+      const raw = window.localStorage.getItem(saveKey);
+      if (!raw) {
+        backupStatus.textContent = 'No save data found to export yet.';
+        return;
+      }
+      const parsed: unknown = JSON.parse(raw);
+      const json = serializeSaveBackup(parsed, { variant: activeVariant, saveKey });
+      const filename = buildSaveFilename(activeVariant);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      backupStatus.textContent = `Exported ${filename}`;
+      announce(`Exported ${filename}`);
+    } catch {
+      backupStatus.textContent = 'Export failed — could not read save data.';
+      announce('Save export failed');
+    }
+  });
+
+  importBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    importInput.click();
+  });
+
+  importInput.addEventListener('change', async () => {
+    const file = importInput.files?.[0];
+    try {
+      if (!file) return;
+      if (file.size > MAX_SAVE_IMPORT_BYTES) {
+        backupStatus.textContent = 'Import rejected: file exceeds 5 MB limit.';
+        return;
+      }
+      const text = await file.text();
+      const result = parseSaveBackup(text, activeVariant);
+      if (!result.ok) {
+        backupStatus.textContent = result.error;
+        return;
+      }
+      const mismatchNote = result.variantMismatch
+        ? `\n\nWARNING: This backup is from "${result.variantMismatch.from}", which differs from active mode "${result.variantMismatch.to}".`
+        : '';
+      const legacyNote = result.wasLegacyRaw ? '\n(Detected legacy raw save format.)' : '';
+      const confirmed = window.confirm(
+        `Overwrite your current "${activeVariant}" save with "${file.name}"?${mismatchNote}${legacyNote}\n\nThe page will reload after importing.`,
+      );
+      if (!confirmed) {
+        backupStatus.textContent = 'Import cancelled.';
+        return;
+      }
+      const saveKey = getVariantSaveKey(SAVE_KEY, activeVariant);
+      const payload = prepareStoragePayloadForVariant(result.state, activeVariant, SAVE_VERSION);
+      window.localStorage.setItem(saveKey, JSON.stringify(payload));
+      backupStatus.textContent = `Imported ${file.name} — reloading...`;
+      window.location.reload();
+    } catch {
+      backupStatus.textContent = 'Import failed — could not read file.';
+    } finally {
+      importInput.value = '';
+    }
+  });
+
+  backupActions.append(exportBtn, importBtn);
+  backupSection.append(backupHead, backupActions, backupStatus, importInput);
+  settingsPanel.element.append(backupSection);
 
   const fpsPill = createEl('div', 'hud-fps-pill', 'FPS --');
   fpsPill.setAttribute('aria-live', 'off');
