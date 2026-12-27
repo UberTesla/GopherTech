@@ -3,7 +3,7 @@ name: Deploy Experimental Variants to GitHub Pages
 on:
   push:
     branches:
-      - 'exp/45-*'
+      - 'exp/*'
   workflow_dispatch:
 
 permissions:
@@ -51,10 +51,10 @@ jobs:
           cp -R ./_build/main/dist/. ./_site/
 
           MAPPINGS=(
-            "exp/45-base:base"
-            "exp/45-arcade:arcade"
-            "exp/45-terrarium:terrarium"
-            "exp/45-compare:compare"
+            "exp/base:base"
+            "exp/arcade:arcade"
+            "exp/terrarium:terrarium"
+            "exp/compare:compare"
           )
 
           for ENTRY in "${MAPPINGS[@]}"; do
