@@ -11,6 +11,8 @@ import {
   normalizeRadioThemeName,
   pickNonRepeatingVoice,
   previewRogerBeep,
+  prewarmRadioFloor,
+  selectBestNeuralVoice,
   speakRadioCall,
   splitRadioCallClauses,
   stopRadioCalls,
@@ -91,8 +93,27 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(pickNonRepeatingVoice([], null, (v: { id: string }) => v.id)).toBeNull();
   });
 
+  it('prefers cached warm neural voices without repeating lastVoiceId and honors explicit overrides', () => {
+    const warm = new Set(['af_sarah', 'am_michael']);
+    expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'af_sarah', warm, null, () => 0)?.id).toBe(
+      'am_michael',
+    );
+    expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'am_michael', warm, null, () => 0)?.id).toBe(
+      'af_sarah',
+    );
+    expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'af_sarah', warm, 'am_fenrir')?.id).toBe(
+      'am_fenrir',
+    );
+    // Single warm voice matching lastVoiceId falls back to full pool so it alternates
+    const oneWarm = new Set(['af_heart']);
+    expect(selectBestNeuralVoice(NEURAL_RADIO_VOICES, 'af_heart', oneWarm, null, () => 0)?.id).toBe(
+      'af_bella',
+    );
+  });
+
   it('no-ops cleanly in headless Node/Vitest without Worker or speechSynthesis', async () => {
     expect(() => initRadioAudio()).not.toThrow();
+    expect(() => prewarmRadioFloor(['Dragon Link', 'Neon Nights'])).not.toThrow();
     await expect(speakRadioCall('Service call on Neon Nights — stuck button.', { force: true })).resolves.toBeUndefined();
     await expect(previewRogerBeep('motorola_tpt')).resolves.toBeUndefined();
     expect(getActiveRadioCaption()).toBeNull();

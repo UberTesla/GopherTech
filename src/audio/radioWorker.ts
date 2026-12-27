@@ -5,6 +5,9 @@ const KOKORO_ESM_URLS = [
   'https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm',
   'https://esm.sh/kokoro-js@1.2.1',
 ] as const;
+const MAX_CLAUSE_CACHE_ENTRIES = 180;
+
+type WorkerDevice = 'webgpu' | 'wasm';
 
 interface KokoroAudioOutput {
   readonly audio: Float32Array;
@@ -19,19 +22,26 @@ interface KokoroModule {
   KokoroTTS: {
     from_pretrained: (
       modelId: string,
-      options: { dtype: 'q8'; device: 'wasm' },
+      options: { dtype: 'fp32' | 'q8'; device: WorkerDevice },
     ) => Promise<KokoroModelInstance>;
   };
 }
 
+interface PrewarmItem {
+  readonly voice: string;
+  readonly speed: number;
+  readonly clause: string;
+}
+
 interface WorkerRequestMessage {
-  readonly type: 'init' | 'speak';
+  readonly type: 'init' | 'speak' | 'prewarm';
   readonly id?: number;
   readonly text?: string;
   readonly clauses?: string[];
   readonly pauseSec?: number;
   readonly voice?: string;
   readonly speed?: number;
+  readonly items?: PrewarmItem[];
 }
 
 interface WorkerGlobalLike {
@@ -42,10 +52,55 @@ interface WorkerGlobalLike {
   ) => void;
 }
 
+interface CachedClauseAudio {
+  readonly samples: Float32Array;
+  readonly sampleRate: number;
+}
+
 const workerScope = self as unknown as WorkerGlobalLike;
 
 let tts: KokoroModelInstance | null = null;
+let activeDevice: WorkerDevice = 'wasm';
 let loadingPromise: Promise<KokoroModelInstance> | null = null;
+let liveQueue: Array<() => Promise<void>> = [];
+let prewarmQueue: PrewarmItem[] = [];
+let draining = false;
+
+const clauseCache = new Map<string, CachedClauseAudio>();
+const prewarmSeen = new Set<string>();
+
+function makeCacheKey(voice: string, speed: number, clause: string): string {
+  return `${voice}|${speed.toFixed(2)}|${clause.trim()}`;
+}
+
+function getCachedClause(key: string): CachedClauseAudio | undefined {
+  const hit = clauseCache.get(key);
+  if (!hit) return undefined;
+  // Refresh insertion order for simple LRU/FIFO eviction.
+  clauseCache.delete(key);
+  clauseCache.set(key, hit);
+  return hit;
+}
+
+function setCachedClause(key: string, value: CachedClauseAudio): void {
+  if (clauseCache.has(key)) clauseCache.delete(key);
+  clauseCache.set(key, value);
+  if (clauseCache.size > MAX_CLAUSE_CACHE_ENTRIES) {
+    const oldest = clauseCache.keys().next().value;
+    if (oldest !== undefined) clauseCache.delete(oldest);
+  }
+}
+
+async function hasWebGpuAdapter(): Promise<boolean> {
+  try {
+    const nav = (globalThis as { navigator?: { gpu?: { requestAdapter: () => Promise<unknown> } } }).navigator;
+    if (!nav?.gpu || typeof nav.gpu.requestAdapter !== 'function') return false;
+    const adapter = await nav.gpu.requestAdapter();
+    return Boolean(adapter);
+  } catch {
+    return false;
+  }
+}
 
 async function importKokoro(): Promise<KokoroModule> {
   let lastError: unknown = null;
@@ -68,16 +123,31 @@ async function ensureModel(): Promise<KokoroModelInstance> {
   if (tts) return tts;
   if (!loadingPromise) {
     workerScope.postMessage({ type: 'status', status: 'loading' });
-    loadingPromise = importKokoro()
-      .then(({ KokoroTTS }) =>
-        KokoroTTS.from_pretrained(MODEL_ID, {
-          dtype: 'q8',
-          device: 'wasm',
-        }),
-      )
+    loadingPromise = (async () => {
+      const { KokoroTTS } = await importKokoro();
+      const canWebGpu = await hasWebGpuAdapter();
+      if (canWebGpu) {
+        try {
+          const gpuModel = await KokoroTTS.from_pretrained(MODEL_ID, {
+            dtype: 'fp32',
+            device: 'webgpu',
+          });
+          activeDevice = 'webgpu';
+          return gpuModel;
+        } catch {
+          // Fall back cleanly to quantized WASM if WebGPU fails on this driver/browser.
+        }
+      }
+      const wasmModel = await KokoroTTS.from_pretrained(MODEL_ID, {
+        dtype: 'q8',
+        device: 'wasm',
+      });
+      activeDevice = 'wasm';
+      return wasmModel;
+    })()
       .then((instance) => {
         tts = instance;
-        workerScope.postMessage({ type: 'status', status: 'ready' });
+        workerScope.postMessage({ type: 'status', status: 'ready', device: activeDevice });
         return instance;
       })
       .catch((err: unknown) => {
@@ -93,17 +163,88 @@ async function ensureModel(): Promise<KokoroModelInstance> {
   return loadingPromise;
 }
 
-workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessage>) => {
-  const { type, id, text, clauses, pauseSec = 0.28, voice, speed = 1.0 } = event.data ?? {};
+async function synthesizeClause(
+  model: KokoroModelInstance,
+  voice: string,
+  speed: number,
+  clause: string,
+): Promise<CachedClauseAudio> {
+  const key = makeCacheKey(voice, speed, clause);
+  const cached = getCachedClause(key);
+  if (cached) return cached;
 
-  void (async () => {
-    try {
-      if (type === 'init') {
-        await ensureModel();
-        return;
+  const audio = await model.generate(clause, { voice, speed });
+  // Copy into our own owned buffer before caching so callers never detach cached memory.
+  const owned = new Float32Array(audio.audio.length);
+  owned.set(audio.audio);
+  const entry: CachedClauseAudio = {
+    samples: owned,
+    sampleRate: audio.sampling_rate,
+  };
+  setCachedClause(key, entry);
+  workerScope.postMessage({ type: 'cached', voice, clause: clause.trim() });
+  return entry;
+}
+
+async function drainQueues(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  try {
+    while (liveQueue.length > 0 || prewarmQueue.length > 0) {
+      // Live speak requests always jump ahead of background prewarm items.
+      if (liveQueue.length > 0) {
+        const task = liveQueue.shift()!;
+        await task();
+        continue;
       }
+      const item = prewarmQueue.shift();
+      if (!item) continue;
+      try {
+        const model = await ensureModel();
+        await synthesizeClause(model, item.voice, item.speed, item.clause);
+      } catch {
+        // Ignore individual prewarm failures cleanly.
+      }
+    }
+  } finally {
+    draining = false;
+  }
+}
 
-      if (type === 'speak' && typeof id === 'number' && typeof voice === 'string') {
+workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessage>) => {
+  const { type, id, text, clauses, pauseSec = 0.28, voice, speed = 1.0, items } = event.data ?? {};
+
+  if (type === 'init') {
+    liveQueue.push(async () => {
+      try {
+        await ensureModel();
+      } catch {
+        // Status error already posted by ensureModel.
+      }
+    });
+    void drainQueues();
+    return;
+  }
+
+  if (type === 'prewarm' && Array.isArray(items)) {
+    for (const item of items) {
+      if (!item?.voice || !item?.clause?.trim()) continue;
+      const key = makeCacheKey(item.voice, item.speed ?? 1.0, item.clause);
+      if (clauseCache.has(key) || prewarmSeen.has(key)) continue;
+      prewarmSeen.add(key);
+      prewarmQueue.push({
+        voice: item.voice,
+        speed: item.speed ?? 1.0,
+        clause: item.clause.trim(),
+      });
+    }
+    void drainQueues();
+    return;
+  }
+
+  if (type === 'speak' && typeof id === 'number' && typeof voice === 'string') {
+    liveQueue.push(async () => {
+      try {
         const parts =
           Array.isArray(clauses) && clauses.length > 0
             ? clauses.filter((c) => typeof c === 'string' && c.trim().length > 0)
@@ -115,48 +256,43 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         }
 
         const model = await ensureModel();
-        let samples: Float32Array;
         let sampleRate = 24000;
+        const chunks: Float32Array[] = [];
+        for (const part of parts) {
+          const entry = await synthesizeClause(model, voice, speed, part);
+          sampleRate = entry.sampleRate;
+          chunks.push(entry.samples);
+        }
 
-        if (parts.length === 1) {
-          const audio = await model.generate(parts[0], { voice, speed });
-          samples = audio.audio;
-          sampleRate = audio.sampling_rate;
-        } else {
-          const chunks: Float32Array[] = [];
-          for (const part of parts) {
-            const audio = await model.generate(part, { voice, speed });
-            sampleRate = audio.sampling_rate;
-            chunks.push(audio.audio);
-          }
-          const gapLen = Math.max(0, Math.round(sampleRate * Math.max(0, Math.min(1, pauseSec))));
-          const totalLen =
-            chunks.reduce((sum, c) => sum + c.length, 0) + gapLen * (chunks.length - 1);
-          const combined = new Float32Array(totalLen);
-          let offset = 0;
-          for (let i = 0; i < chunks.length; i += 1) {
-            combined.set(chunks[i], offset);
-            offset += chunks[i].length + gapLen;
-          }
-          samples = combined;
+        // Always construct a fresh transferable buffer so cached arrays remain intact.
+        const gapLen =
+          chunks.length > 1 ? Math.max(0, Math.round(sampleRate * Math.max(0, Math.min(1, pauseSec)))) : 0;
+        const totalLen =
+          chunks.reduce((sum, c) => sum + c.length, 0) + gapLen * Math.max(0, chunks.length - 1);
+        const output = new Float32Array(totalLen);
+        let offset = 0;
+        for (let i = 0; i < chunks.length; i += 1) {
+          output.set(chunks[i], offset);
+          offset += chunks[i].length + gapLen;
         }
 
         workerScope.postMessage(
           {
             type: 'audio',
             id,
-            samples,
+            samples: output,
             sampleRate,
           },
-          [samples.buffer],
+          [output.buffer],
         );
+      } catch (err: unknown) {
+        workerScope.postMessage({
+          type: 'error',
+          id,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
-    } catch (err: unknown) {
-      workerScope.postMessage({
-        type: 'error',
-        id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  })();
+    });
+    void drainQueues();
+  }
 });

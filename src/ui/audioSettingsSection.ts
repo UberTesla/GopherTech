@@ -92,7 +92,10 @@ function formatRadioStatus(snap: RadioStatusSnapshot): { text: string; tone: str
     case 'loading':
       return { text: 'Downloading / Loading...', tone: 'warn' };
     case 'ready':
-      return { text: 'Ready', tone: 'ok' };
+      return {
+        text: snap.device === 'webgpu' ? 'Ready (WebGPU)' : 'Ready (WASM)',
+        tone: 'ok',
+      };
     case 'error':
       return { text: 'Error — using standard voices', tone: 'error' };
     default:
@@ -211,7 +214,7 @@ export function createAudioSettingsSection(
   const radioHelper = createEl(
     'p',
     'hud-settings-note hud-settings-note-left',
-    '~92 MB one-time download, cached locally',
+    'One-time download, cached locally (uses WebGPU when available)',
   );
   const radioStatusRow = createEl('div', 'hud-settings-row');
   radioStatusRow.append(createEl('span', 'hud-settings-row-label', 'Voice Engine'));

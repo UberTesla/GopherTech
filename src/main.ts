@@ -7,7 +7,9 @@ import {
   disableNeuralVoices,
   enableNeuralVoices,
   initRadioAudio,
+  onRadioStatusChange,
   previewRogerBeep,
+  prewarmRadioFloor,
   speakRadioCall,
   stopRadioCalls,
 } from './audio/radioAudio';
@@ -198,6 +200,15 @@ initAudioUnlock();
 initPaVoice();
 initRadioAudio();
 let lastSpokenPaKey: string | null = null;
+onRadioStatusChange((snap) => {
+  if (snap.status === 'ready') {
+    const themes = gameScene
+      .getSimState()
+      .machines.map((m) => m.spokenName ?? m.themeName ?? '')
+      .filter((t) => t.length > 0);
+    prewarmRadioFloor(themes);
+  }
+});
 
 function applyGraphicsDomClasses(config: GraphicsConfig): void {
   document.documentElement.classList.toggle('gfx-no-hud-fx', !config.hudEffects);
@@ -1279,7 +1290,10 @@ gameScene.setMachineFaultHandler((machine) => {
     spokenName: machine.spokenName,
     faultId: machine.activeFaultId,
   });
-  void speakRadioCall(line);
+  void speakRadioCall(line, {
+    isStillRelevant: () =>
+      gameScene.getSimState().machines.some((m) => m.id === machine.id && m.state === 'FAULTED'),
+  });
 });
 
 gameScene.setProjectionChangeHandler((mode) => {

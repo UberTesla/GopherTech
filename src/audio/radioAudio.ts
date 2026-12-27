@@ -30,6 +30,7 @@ export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
 
 export interface RadioStatusSnapshot {
   readonly status: NeuralVoiceStatus;
+  readonly device?: 'webgpu' | 'wasm';
   readonly error?: string;
 }
 
@@ -42,6 +43,7 @@ export interface ActiveRadioCaption {
 export interface RadioCallOptions {
   readonly voiceId?: string | null;
   readonly force?: boolean;
+  readonly isStillRelevant?: () => boolean;
   readonly onError?: (reason: string) => void;
 }
 
@@ -69,6 +71,8 @@ const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [
 
 const MAX_PENDING_CALLS = 4;
 const NEURAL_CLAUSE_PAUSE_SEC = 0.28;
+const NEURAL_LIVE_TIMEOUT_MS = 2500;
+const NEURAL_FORCE_TIMEOUT_MS = 20000;
 const WEB_SPEECH_CLAUSE_PAUSE_MS = 260;
 const WEB_SPEECH_WATCHDOG_MIN_MS = 4500;
 const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
@@ -154,6 +158,25 @@ export function pickNonRepeatingVoice<T>(
   return pool[idx];
 }
 
+export function selectBestNeuralVoice(
+  voices: readonly NeuralRadioVoice[],
+  lastVoiceId: string | null,
+  readyVoiceIds: ReadonlySet<string>,
+  explicitVoiceId?: string | null,
+  rng: () => number = Math.random,
+): NeuralRadioVoice | null {
+  if (voices.length === 0) return null;
+  if (explicitVoiceId) {
+    const exact = voices.find((v) => v.id === explicitVoiceId);
+    if (exact) return exact;
+  }
+  const warmVoices = voices.filter((v) => readyVoiceIds.has(v.id));
+  if (warmVoices.length >= 2 || (warmVoices.length === 1 && warmVoices[0].id !== lastVoiceId)) {
+    return pickNonRepeatingVoice(warmVoices, lastVoiceId, (v) => v.id, rng);
+  }
+  return pickNonRepeatingVoice(voices, lastVoiceId, (v) => v.id, rng);
+}
+
 interface PendingSynthesis {
   readonly resolve: (data: { samples: Float32Array; sampleRate: number }) => void;
   readonly reject: (err: Error) => void;
@@ -170,6 +193,7 @@ interface RadioBusNodes {
 let initialized = false;
 let worker: Worker | null = null;
 let neuralStatus: NeuralVoiceStatus = 'off';
+let neuralDevice: 'webgpu' | 'wasm' | undefined;
 let neuralError: string | undefined;
 let activeCaption: ActiveRadioCaption | null = null;
 let requestCounter = 0;
@@ -187,13 +211,19 @@ let activeTimer: number | null = null;
 let activeClauseTimer: number | null = null;
 
 const pending = new Map<number, PendingSynthesis>();
+const cachedClausesByVoice = new Map<string, Set<string>>();
 const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
 const captionListeners = new Set<(caption: ActiveRadioCaption | null) => void>();
 
-function notifyStatus(status: NeuralVoiceStatus, error?: string): void {
+function notifyStatus(status: NeuralVoiceStatus, error?: string, device?: 'webgpu' | 'wasm'): void {
   neuralStatus = status;
   neuralError = error;
-  const snap: RadioStatusSnapshot = error ? { status, error } : { status };
+  neuralDevice = status === 'ready' ? device ?? neuralDevice : undefined;
+  const snap: RadioStatusSnapshot = {
+    status,
+    ...(neuralDevice ? { device: neuralDevice } : {}),
+    ...(error ? { error } : {}),
+  };
   for (const cb of statusListeners) {
     try {
       cb(snap);
@@ -215,7 +245,54 @@ function notifyCaption(caption: ActiveRadioCaption | null): void {
 }
 
 export function getNeuralVoiceStatus(): RadioStatusSnapshot {
-  return neuralError ? { status: neuralStatus, error: neuralError } : { status: neuralStatus };
+  return {
+    status: neuralStatus,
+    ...(neuralDevice ? { device: neuralDevice } : {}),
+    ...(neuralError ? { error: neuralError } : {}),
+  };
+}
+
+function markClauseCached(voiceId: string, clause: string): void {
+  let set = cachedClausesByVoice.get(voiceId);
+  if (!set) {
+    set = new Set<string>();
+    cachedClausesByVoice.set(voiceId, set);
+  }
+  set.add(clause.trim());
+}
+
+export function prewarmRadioFloor(themes: readonly string[]): void {
+  if (!worker || neuralStatus !== 'ready') return;
+  const uniqueThemes = new Set<string>();
+  for (const raw of themes) {
+    uniqueThemes.add(normalizeRadioThemeName(raw));
+  }
+  uniqueThemes.add('the floor');
+
+  const phrases = new Set<string>();
+  for (const theme of uniqueThemes) {
+    if (theme === 'the floor') {
+      phrases.add('Slot tech needed on the floor');
+    } else {
+      phrases.add(`Slot tech needed at ${theme}`);
+    }
+  }
+  for (const label of Object.values(FAULT_SPOKEN_LABELS)) {
+    phrases.add(`${label}.`);
+  }
+
+  // Pre-warm the 2 baseline voices so calls stay instant and still alternate speakers.
+  const baselineVoices = [NEURAL_RADIO_VOICES[0], NEURAL_RADIO_VOICES[4]];
+  const items: { voice: string; speed: number; clause: string }[] = [];
+  for (const voice of baselineVoices) {
+    for (const clause of phrases) {
+      if (cachedClausesByVoice.get(voice.id)?.has(clause)) continue;
+      items.push({ voice: voice.id, speed: voice.speed, clause });
+    }
+  }
+  if (items.length > 0) {
+    worker.postMessage({ type: 'prewarm', items });
+  }
 }
 
 export function getActiveRadioCaption(): ActiveRadioCaption | null {
@@ -468,6 +545,7 @@ function canSpeakRadio(force: boolean): boolean {
 function synthesizeInWorker(
   clauses: readonly string[],
   voice: NeuralRadioVoice,
+  timeoutMs: number,
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   return new Promise((resolve, reject) => {
     if (!worker || neuralStatus !== 'ready') {
@@ -475,7 +553,30 @@ function synthesizeInWorker(
       return;
     }
     const id = ++requestCounter;
-    pending.set(id, { resolve, reject });
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      // Leave entry in `pending`? Drop it so the late buffer is ignored while worker still caches clauses!
+      pending.delete(id);
+      reject(new Error('Neural synthesis timed out (falling back to standard voice)'));
+    }, timeoutMs) as unknown as number;
+
+    pending.set(id, {
+      resolve: (data) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        for (const c of clauses) markClauseCached(voice.id, c);
+        resolve(data);
+      },
+      reject: (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    });
     worker.postMessage({
       type: 'speak',
       id,
@@ -488,17 +589,30 @@ function synthesizeInWorker(
   });
 }
 
-async function playNeuralCall(text: string, voiceId: string | null, token: number, force: boolean): Promise<void> {
-  const explicit = voiceId ? NEURAL_RADIO_VOICES.find((v) => v.id === voiceId) : undefined;
+async function playNeuralCall(
+  text: string,
+  voiceId: string | null,
+  token: number,
+  force: boolean,
+  isStillRelevant?: () => boolean,
+): Promise<void> {
+  const clauses = splitRadioCallClauses(text);
+  const readyVoiceIds = new Set<string>();
+  for (const v of NEURAL_RADIO_VOICES) {
+    const cachedSet = cachedClausesByVoice.get(v.id);
+    if (cachedSet && clauses.every((c) => cachedSet.has(c))) {
+      readyVoiceIds.add(v.id);
+    }
+  }
   const voice =
-    explicit ??
-    pickNonRepeatingVoice(NEURAL_RADIO_VOICES, lastNeuralVoiceId, (v) => v.id) ??
+    selectBestNeuralVoice(NEURAL_RADIO_VOICES, lastNeuralVoiceId, readyVoiceIds, voiceId) ??
     NEURAL_RADIO_VOICES[0];
   lastNeuralVoiceId = voice.id;
 
-  const clauses = splitRadioCallClauses(text);
-  const { samples, sampleRate } = await synthesizeInWorker(clauses, voice);
+  const timeoutMs = force ? NEURAL_FORCE_TIMEOUT_MS : NEURAL_LIVE_TIMEOUT_MS;
+  const { samples, sampleRate } = await synthesizeInWorker(clauses, voice, timeoutMs);
   if (token !== cancelToken || !canSpeakRadio(force)) return;
+  if (isStillRelevant && !isStillRelevant()) return;
 
   const ctx = await ensureUnlockedAudioContext(force);
   if (!ctx || token !== cancelToken || !canSpeakRadio(force)) return;
@@ -738,11 +852,19 @@ export function enableNeuralVoices(
       samples?: Float32Array;
       sampleRate?: number;
       status?: NeuralVoiceStatus;
+      device?: 'webgpu' | 'wasm';
+      voice?: string;
+      clause?: string;
       error?: string;
     };
 
+    if (data.type === 'cached' && data.voice && data.clause) {
+      markClauseCached(data.voice, data.clause);
+      return;
+    }
+
     if (data.type === 'status' && data.status) {
-      notifyStatus(data.status, data.error);
+      notifyStatus(data.status, data.error, data.device);
       onStatus?.(data.status, data.error);
       return;
     }
@@ -781,6 +903,7 @@ export function disableNeuralVoices(): void {
   }
   worker.terminate();
   worker = null;
+  cachedClausesByVoice.clear();
   for (const job of pending.values()) {
     job.reject(new Error('Neural TTS disabled.'));
   }
@@ -837,9 +960,10 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
     .then(async () => {
       pendingQueueCount = Math.max(0, pendingQueueCount - 1);
       if (token !== cancelToken || !canSpeakRadio(force)) return;
+      if (opts.isStillRelevant && !opts.isStillRelevant()) return;
       if (neuralStatus === 'ready' && worker) {
         try {
-          await playNeuralCall(trimmed, opts.voiceId ?? null, token, force);
+          await playNeuralCall(trimmed, opts.voiceId ?? null, token, force, opts.isStillRelevant);
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -847,6 +971,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
           console.warn('Neural TTS failed, falling back to Web Speech:', err);
         }
       }
+      if (opts.isStillRelevant && !opts.isStillRelevant()) return;
       await playWebSpeechCall(trimmed, token, force);
     })
     .catch((err) => {
