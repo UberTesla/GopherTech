@@ -491,20 +491,35 @@ export async function playPaClipBuffer(
 ): Promise<{ stop: () => void; ended: Promise<void> } | null> {
   if (audioSuppressed || audioPrefs.muted || audioPrefs.paVolume <= 0) return null;
   const ctx = ensureAudioContext();
-  if (!ctx || ctx.state !== 'running') return null;
+  if (!ctx) return null;
+  if (ctx.state === 'suspended') {
+    if (!audioUnlocked) return null;
+    try {
+      await ctx.resume();
+    } catch {
+      return null;
+    }
+  }
+  if (ctx.state !== 'running') return null;
   try {
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
     if (audioSuppressed || audioPrefs.muted || audioPrefs.paVolume <= 0) return null;
     const source = ctx.createBufferSource();
     source.buffer = decoded;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1250, ctx.currentTime);
-    filter.Q.setValueAtTime(0.7, ctx.currentTime);
+    const useFx = audioPrefs.paIntercomFx;
+    const filter = useFx ? ctx.createBiquadFilter() : null;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(Math.max(0.0002, audioPrefs.paVolume), ctx.currentTime);
-    source.connect(filter);
-    filter.connect(gain);
+    const gainLevel = Math.max(0.0002, audioPrefs.paVolume * (useFx ? 1.15 : 1));
+    gain.gain.setValueAtTime(gainLevel, ctx.currentTime);
+    if (filter) {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1250, ctx.currentTime);
+      filter.Q.setValueAtTime(0.7, ctx.currentTime);
+      source.connect(filter);
+      filter.connect(gain);
+    } else {
+      source.connect(gain);
+    }
     gain.connect(ctx.destination);
 
     let stopped = false;
@@ -517,7 +532,7 @@ export async function playPaClipBuffer(
       stopped = true;
       try {
         source.disconnect();
-        filter.disconnect();
+        filter?.disconnect();
         gain.disconnect();
       } catch {
         // Ignore disconnect errors.

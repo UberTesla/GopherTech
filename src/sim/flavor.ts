@@ -47,51 +47,243 @@ export const PA_TUNING = {
 } as const;
 
 export const PA_LINES: readonly PaLineDef[] = [
-  // Ambient (4)
+  // Ambient (25 recorded clips)
   {
     id: 'amb-01',
     category: 'ambient',
-    text: 'Slot technician required on the floor. A guest insists the machine owes them a bonus... it does not.',
+    text: 'Slot tech to the floor. A patron insists the machine owed them a bonus.',
   },
   {
     id: 'amb-02',
     category: 'ambient',
-    text: 'Patrons are kindly reminded that slapping the bill validator is not an approved diagnostic step... Thank you.',
+    text: 'Reminder: slapping the bill validator is not an approved diagnostic step.',
   },
   {
-    id: 'amb-03',
+    id: 'pa-001',
     category: 'ambient',
-    text: 'Would staff please stop leaving coffee cups on the drop buckets... Management would prefer dry currency.',
+    text: 'Technicians are reminded not to flirt with the cocktail servers.',
   },
   {
-    id: 'amb-04',
+    id: 'pa-005',
     category: 'ambient',
-    text: 'For your comfort, the carpet pattern was carefully selected to conceal spills... and hope.',
+    text: 'Staff are reminded that the parts cage is not a personal vending machine.',
+  },
+  {
+    id: 'pa-006',
+    category: 'ambient',
+    text: 'Will the technician who borrowed the good multimeter please return it today?',
+  },
+  {
+    id: 'pa-009',
+    category: 'ambient',
+    text: 'Please refrain from telling guests that the machine is simply tired.',
+  },
+  {
+    id: 'pa-016',
+    category: 'ambient',
+    text: 'Would the guest rubbing the glass with a lucky troll doll please remember: the RNG cannot see it.',
+  },
+  {
+    id: 'pa-017',
+    category: 'ambient',
+    text: 'Patrons are reminded that threatening the cabinet will not trigger the bonus.',
+  },
+  {
+    id: 'pa-018',
+    category: 'ambient',
+    text: 'Guests are kindly asked not to spit on the touchscreen for good luck.',
+  },
+  {
+    id: 'pa-019',
+    category: 'ambient',
+    text: 'Will the patron blowing on the spin button please step back from the glass.',
+  },
+  {
+    id: 'pa-021',
+    category: 'ambient',
+    text: 'Patrons are reminded that hammering the spin button harder does not increase the payout.',
+  },
+  {
+    id: 'pa-026',
+    category: 'ambient',
+    text: 'Will the gentleman arguing with a reel machine please remember: it cannot hear you.',
+  },
+  {
+    id: 'pa-028',
+    category: 'ambient',
+    text: "Would the guest waving a rabbit's foot at the ceiling camera please stop.",
+  },
+  {
+    id: 'pa-030',
+    category: 'ambient',
+    text: 'Patrons are reminded that the house edge is not a personal insult.',
+  },
+  {
+    id: 'pa-032',
+    category: 'ambient',
+    text: 'The casino is not responsible for lost wallets, lost tempers, or lost dignity.',
+  },
+  {
+    id: 'pa-033',
+    category: 'ambient',
+    text: 'Attention guests. The complimentary coffee is hot, bitter, and best avoided.',
+  },
+  {
+    id: 'pa-034',
+    category: 'ambient',
+    text: 'Please note that the carpet pattern was carefully chosen to induce mild disorientation.',
+  },
+  {
+    id: 'pa-035',
+    category: 'ambient',
+    text: 'There are no clocks on the casino floor. Simply enjoy the void.',
+  },
+  {
+    id: 'pa-036',
+    category: 'ambient',
+    text: 'Reminder. The restrooms are located past the machines you are currently avoiding.',
+  },
+  {
+    id: 'pa-037',
+    category: 'ambient',
+    text: 'Will the owner of a damp, unlabeled casino ticket please let it go.',
+  },
+  {
+    id: 'pa-038',
+    category: 'ambient',
+    text: 'Management thanks you for choosing us over a much wiser financial decision.',
+  },
+  {
+    id: 'pa-039',
+    category: 'ambient',
+    text: 'Guests are reminded that the ATM charges a fee, and also judges you.',
+  },
+  {
+    id: 'pa-040',
+    category: 'ambient',
+    text: 'Attention floor staff. Someone has left a half-eaten sandwich on bank nine.',
+  },
+  {
+    id: 'pa-041',
+    category: 'ambient',
+    text: 'Please enjoy our relaxing ambient noise of 400 simultaneous chimes.',
+  },
+  {
+    id: 'pa-046',
+    category: 'ambient',
+    text: 'Reminder: blowing dust out of a cabinet only moves it onto the carpet.',
   },
 
-  // Chaos (4)
+  // Chaos (15 recorded clips)
   {
-    id: 'cha-01',
+    id: 'pa-008',
     category: 'chaos',
-    text: 'Repeat call logged. Apparently, it booted fine for ten seconds was not a permanent solution.',
+    text: 'Hiding in the break room will not make the candle stop flashing.',
   },
   {
-    id: 'cha-02',
+    id: 'pa-010',
     category: 'chaos',
-    text: 'Attention guests: please disregard the flickering lights. The cabinets have always communicated like that.',
+    text: 'Attention staff: smelling ozone is not a valid reason for an early lunch.',
   },
   {
-    id: 'cha-03',
+    id: 'pa-011',
     category: 'chaos',
-    text: 'A replacement board has been promoted to paperweight... Please update the core bin accordingly.',
+    text: 'Technicians are reminded not to swap working boards just to see what happens.',
   },
   {
-    id: 'cha-04',
+    id: 'pa-012',
     category: 'chaos',
-    text: 'A cabinet has entered interpretive error mode. Technicians, please bring a multimeter... and patience.',
+    text: 'Will the trainee pairing on bank four please stop guessing and ask someone.',
+  },
+  {
+    id: 'pa-014',
+    category: 'chaos',
+    text: 'Please do not leave loose screws on top of the cabinets... again.',
+  },
+  {
+    id: 'pa-023',
+    category: 'chaos',
+    text: 'Please do not unplug a neighboring cabinet to charge your telephone.',
+  },
+  {
+    id: 'pa-024',
+    category: 'chaos',
+    text: 'Guests are reminded that the machine is not warm. It is merely overheating.',
+  },
+  {
+    id: 'pa-025',
+    category: 'chaos',
+    text: 'Patrons are asked not to pour their complimentary drinks into the bill validator.',
+  },
+  {
+    id: 'pa-043',
+    category: 'chaos',
+    text: 'Cage update: we are officially out of spares and running purely on hope.',
+  },
+  {
+    id: 'pa-044',
+    category: 'chaos',
+    text: 'Technicians are reminded that the core bin is not a spare parts library.',
+  },
+  {
+    id: 'pa-045',
+    category: 'chaos',
+    text: 'We are currently out of thermal printer paper. Again.',
+  },
+  {
+    id: 'pa-047',
+    category: 'chaos',
+    text: 'The bench queue is currently full. Please break fewer things.',
+  },
+  {
+    id: 'pa-048',
+    category: 'chaos',
+    text: 'Will whoever ordered 40 of the wrong power supplies please report to the cage.',
+  },
+  {
+    id: 'pa-049',
+    category: 'chaos',
+    text: 'Attention staff: yes, the new parts shipment is still delayed.',
+  },
+  {
+    id: 'pa-050',
+    category: 'chaos',
+    text: 'Technicians are reminded to label broken boards before returning them to the shelf.',
   },
 
-  // Win (3)
+  // Shady (5 recorded clips)
+  {
+    id: 'pa-003',
+    category: 'shady',
+    text: 'Technicians are asked to stop hiding dead bills inside the dropbox.',
+  },
+  {
+    id: 'pa-004',
+    category: 'shady',
+    text: 'Please remember that electrical tape is not a structural repair.',
+  },
+  {
+    id: 'pa-007',
+    category: 'shady',
+    text: 'Technicians are advised to close the logic door before walking away.',
+  },
+  {
+    id: 'pa-015',
+    category: 'shady',
+    text: 'Staff are kindly asked to stop rolling their eyes in view of surveillance.',
+  },
+  {
+    id: 'pa-042',
+    category: 'shady',
+    text: 'Reminder: all complaints should be written neatly and placed directly into the shredder.',
+  },
+
+  // Win (1 recorded clip + 3 TTS fallback)
+  {
+    id: 'pa-027',
+    category: 'win',
+    text: 'Guests are advised that watching someone else win does not entitle them to a turn.',
+  },
   {
     id: 'win-01',
     category: 'win',
@@ -108,29 +300,12 @@ export const PA_LINES: readonly PaLineDef[] = [
     text: 'High-limit bell ringing. The main cage is presently checking behind the filing cabinets... Thank you.',
   },
 
-  // Shady (4)
+  // Rush (1 recorded clip + 3 TTS fallback)
   {
-    id: 'sha-01',
-    category: 'shady',
-    text: 'Coin test failed. Somewhere upstairs, a compliance binder has burst into polite flames.',
+    id: 'pa-022',
+    category: 'rush',
+    text: 'Would the guest holding three machines with empty cups please choose.',
   },
-  {
-    id: 'sha-02',
-    category: 'shady',
-    text: 'Gaming Control would like a brief word on the floor... Kindly stop hiding the red pen.',
-  },
-  {
-    id: 'sha-03',
-    category: 'shady',
-    text: 'Another regulatory fine has been recorded. Please consider it continuing education... at full price.',
-  },
-  {
-    id: 'sha-04',
-    category: 'shady',
-    text: 'Gentle reminder to engineering: looks close enough is not admissible during an audit... Thank you.',
-  },
-
-  // Rush (3)
   {
     id: 'rus-01',
     category: 'rush',
@@ -147,7 +322,17 @@ export const PA_LINES: readonly PaLineDef[] = [
     text: 'Floor traffic is spiking. Cocktail servers have been temporarily upgraded... to miracle workers.',
   },
 
-  // Shift (3)
+  // Shift (2 recorded clips + 3 TTS fallback)
+  {
+    id: 'pa-013',
+    category: 'shift',
+    text: 'Bench technicians are reminded that they are occasionally allowed to see daylight.',
+  },
+  {
+    id: 'pa-031',
+    category: 'shift',
+    text: 'Management would like to remind everyone that morale is currently mandatory.',
+  },
   {
     id: 'shf-01',
     category: 'shift',
@@ -164,7 +349,7 @@ export const PA_LINES: readonly PaLineDef[] = [
     text: 'Watch handoff complete. Please brief your relief before sprint-walking to the car park... Thank you.',
   },
 
-  // Fortress (3)
+  // Fortress (3 TTS fallback)
   {
     id: 'for-01',
     category: 'fortress',

@@ -10,9 +10,9 @@ import {
 import { createDefaultWorld } from './worldSetup';
 
 describe('flavor PA catalog & queue', () => {
-  it('contains 20-24+ unique IDs covering all 7 categories and all micro-bark groups', () => {
-    expect(PA_LINES.length).toBeGreaterThanOrEqual(20);
-    expect(PA_LINES.length).toBeLessThanOrEqual(26);
+  it('contains 45-80 unique IDs covering all 7 categories and all micro-bark groups', () => {
+    expect(PA_LINES.length).toBeGreaterThanOrEqual(45);
+    expect(PA_LINES.length).toBeLessThanOrEqual(80);
     const ids = PA_LINES.map((l) => l.id);
     expect(new Set(ids).size).toBe(ids.length);
 
