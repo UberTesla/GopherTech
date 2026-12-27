@@ -44,14 +44,14 @@ describe('sfx helpers & headless safety', () => {
       paEnabled: false,
     });
 
-    // Out-of-range numeric values & invalid types
+    // Out-of-range numeric values & legacy removed PA TTS fields ignored safely
     const clamped = sanitizeAudioPrefs({
       muted: 'yes',
       volume: 5,
       paEnabled: 1,
       paVoiceEnabled: false,
       paVolume: -2,
-      paVoiceUri: 42,
+      paVoiceUri: 'legacy-voice',
       paRate: 3,
       paPitch: 0.2,
       paIntercomFx: false,
@@ -66,9 +66,6 @@ describe('sfx helpers & headless safety', () => {
       paEnabled: DEFAULT_AUDIO_PREFS.paEnabled,
       paVoiceEnabled: false,
       paVolume: 0,
-      paVoiceUri: '',
-      paRate: 1.25,
-      paPitch: 0.75,
       paIntercomFx: false,
       radioEnabled: false,
       radioVolume: 1,
@@ -85,14 +82,10 @@ describe('sfx helpers & headless safety', () => {
     const nonFinite = sanitizeAudioPrefs({
       volume: Number.NaN,
       paVolume: Infinity,
-      paRate: -Infinity,
-      paPitch: Number.NaN,
       radioVolume: Number.NaN,
     });
     expect(nonFinite.volume).toBe(DEFAULT_AUDIO_PREFS.volume);
     expect(nonFinite.paVolume).toBe(DEFAULT_AUDIO_PREFS.paVolume);
-    expect(nonFinite.paRate).toBe(DEFAULT_AUDIO_PREFS.paRate);
-    expect(nonFinite.paPitch).toBe(DEFAULT_AUDIO_PREFS.paPitch);
     expect(nonFinite.radioVolume).toBe(DEFAULT_AUDIO_PREFS.radioVolume);
   });
 

@@ -790,7 +790,10 @@ async function playNeuralCall(
     NEURAL_RADIO_VOICES[0];
   lastNeuralVoiceId = voice.id;
 
-  const timeoutMs = force ? NEURAL_FORCE_TIMEOUT_MS : NEURAL_LIVE_TIMEOUT_MS;
+  const timeoutMs =
+    force || getAudioPrefs().radioEnhancedVoices
+      ? NEURAL_FORCE_TIMEOUT_MS
+      : NEURAL_LIVE_TIMEOUT_MS;
   const { samples, sampleRate } = await synthesizeInWorker(clauses, voice, timeoutMs);
   if (token !== cancelToken || !canSpeakRadio(force)) return;
   if (isStillRelevant && !isStillRelevant()) return;
@@ -1215,6 +1218,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
       }
 
       if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
+      const enhancedOnly = getAudioPrefs().radioEnhancedVoices;
       if (neuralStatus === 'ready' && worker) {
         try {
           await playNeuralCall(trimmed, opts.voiceId ?? null, token, force, () =>
@@ -1224,8 +1228,18 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           opts.onError?.(msg);
+          if (enhancedOnly) {
+            return;
+          }
           console.warn('Neural TTS failed, falling back to Web Speech:', err);
         }
+      } else if (enhancedOnly) {
+        opts.onError?.(
+          neuralStatus === 'loading'
+            ? 'Enhanced voices still loading'
+            : 'Enhanced voices unavailable',
+        );
+        return;
       }
       if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
       await playWebSpeechCall(trimmed, token, force);

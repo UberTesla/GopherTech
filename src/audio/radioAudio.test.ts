@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setRadioEnhancedVoices } from './sfx';
 import {
   NEURAL_RADIO_VOICES,
   buildRadioServiceCallText,
@@ -153,5 +154,19 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(resolveFaultClauseId('BILL_VAL_JAM')).toBe('flt_bill_val_jam');
     expect(resolveFaultClauseId('PSU_FAULT')).toBe('flt_psu_fault');
     expect(resolveFaultClauseId(null)).toBe('flt_service_tilt');
+  });
+
+  it('refuses low-quality Web Speech fallback when radioEnhancedVoices is enabled', async () => {
+    setRadioEnhancedVoices(true);
+    let errorMsg: string | undefined;
+    await speakRadioCall('Service call on Neon Nights — stuck button.', {
+      force: true,
+      onError: (reason) => {
+        errorMsg = reason;
+      },
+    });
+    setRadioEnhancedVoices(false);
+    expect(errorMsg).toBe('Enhanced voices unavailable');
+    expect(getActiveRadioCaption()).toBeNull();
   });
 });

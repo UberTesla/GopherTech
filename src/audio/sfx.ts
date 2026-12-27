@@ -58,9 +58,6 @@ export interface AudioPrefs {
   readonly paEnabled: boolean;
   readonly paVoiceEnabled: boolean;
   readonly paVolume: number;
-  readonly paVoiceUri: string;
-  readonly paRate: number;
-  readonly paPitch: number;
   readonly paIntercomFx: boolean;
   readonly radioEnabled: boolean;
   readonly radioVolume: number;
@@ -74,9 +71,6 @@ export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   paEnabled: true,
   paVoiceEnabled: true,
   paVolume: 0.9,
-  paVoiceUri: '',
-  paRate: 0.93,
-  paPitch: 0.94,
   paIntercomFx: true,
   radioEnabled: true,
   radioVolume: 0.85,
@@ -127,11 +121,6 @@ function clampUnit(raw: number, fallback: number): number {
   return Math.max(0, Math.min(1, raw));
 }
 
-function clampRateOrPitch(raw: number, fallback: number): number {
-  if (!Number.isFinite(raw)) return fallback;
-  return Math.max(0.75, Math.min(1.25, raw));
-}
-
 export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ...DEFAULT_AUDIO_PREFS };
@@ -145,11 +134,6 @@ export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
       typeof obj.paVoiceEnabled === 'boolean' ? obj.paVoiceEnabled : DEFAULT_AUDIO_PREFS.paVoiceEnabled,
     paVolume:
       typeof obj.paVolume === 'number' ? clampUnit(obj.paVolume, DEFAULT_AUDIO_PREFS.paVolume) : DEFAULT_AUDIO_PREFS.paVolume,
-    paVoiceUri: typeof obj.paVoiceUri === 'string' ? obj.paVoiceUri : DEFAULT_AUDIO_PREFS.paVoiceUri,
-    paRate:
-      typeof obj.paRate === 'number' ? clampRateOrPitch(obj.paRate, DEFAULT_AUDIO_PREFS.paRate) : DEFAULT_AUDIO_PREFS.paRate,
-    paPitch:
-      typeof obj.paPitch === 'number' ? clampRateOrPitch(obj.paPitch, DEFAULT_AUDIO_PREFS.paPitch) : DEFAULT_AUDIO_PREFS.paPitch,
     paIntercomFx:
       typeof obj.paIntercomFx === 'boolean' ? obj.paIntercomFx : DEFAULT_AUDIO_PREFS.paIntercomFx,
     radioEnabled:
@@ -365,21 +349,6 @@ export function setPaVolume(volume: number): void {
       // Ignore live gain ramp errors.
     }
   }
-}
-
-export function setPaVoiceUri(uri: string): void {
-  audioPrefs = { ...audioPrefs, paVoiceUri: uri };
-  persistPrefs();
-}
-
-export function setPaRate(rate: number): void {
-  audioPrefs = { ...audioPrefs, paRate: clampRateOrPitch(rate, DEFAULT_AUDIO_PREFS.paRate) };
-  persistPrefs();
-}
-
-export function setPaPitch(pitch: number): void {
-  audioPrefs = { ...audioPrefs, paPitch: clampRateOrPitch(pitch, DEFAULT_AUDIO_PREFS.paPitch) };
-  persistPrefs();
 }
 
 export function getRadioMasterGain(ctx: AudioContext): AudioNode {

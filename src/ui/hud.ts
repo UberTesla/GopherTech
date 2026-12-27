@@ -150,9 +150,6 @@ export interface HudCallbacks {
   onSetPaEnabled?: (enabled: boolean) => void;
   onSetPaVoiceEnabled?: (enabled: boolean) => void;
   onSetPaVolume?: (volume: number) => void;
-  onSetPaVoiceUri?: (uri: string) => void;
-  onSetPaRate?: (rate: number) => void;
-  onSetPaPitch?: (pitch: number) => void;
   onSetPaIntercomFx?: (enabled: boolean) => void;
   onTestPaVoice?: () => void;
   onSetRadioEnabled?: (enabled: boolean) => void;
@@ -208,7 +205,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.3';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.4';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -474,9 +471,6 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     onSetPaEnabled: (enabled) => callbacks.onSetPaEnabled?.(enabled),
     onSetPaVoiceEnabled: (enabled) => callbacks.onSetPaVoiceEnabled?.(enabled),
     onSetPaVolume: (volume) => callbacks.onSetPaVolume?.(volume),
-    onSetPaVoiceUri: (uri) => callbacks.onSetPaVoiceUri?.(uri),
-    onSetPaRate: (rate) => callbacks.onSetPaRate?.(rate),
-    onSetPaPitch: (pitch) => callbacks.onSetPaPitch?.(pitch),
     onSetPaIntercomFx: (enabled) => callbacks.onSetPaIntercomFx?.(enabled),
     onTestPaVoice: () => callbacks.onTestPaVoice?.(),
     onSetRadioEnabled: (enabled) => callbacks.onSetRadioEnabled?.(enabled),

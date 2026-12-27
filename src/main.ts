@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import Phaser from 'phaser';
 import './ui/styles.css';
-import { initPaVoice, isPaVoiceSupported, speakPaLine, stopPaSpeech } from './audio/paVoice';
+import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import {
   buildRadioServiceCallText,
   disableNeuralVoices,
@@ -20,10 +20,7 @@ import {
   setMuted,
   setPaEnabled,
   setPaIntercomFx,
-  setPaPitch,
-  setPaRate,
   setPaVoiceEnabled,
-  setPaVoiceUri,
   setPaVolume,
   setRadioEnabled,
   setRadioEnhancedVoices,
@@ -331,18 +328,6 @@ export const hud = initHud({
     setPaVolume(volume);
     hud.updateAudioPrefs(getAudioPrefs());
   },
-  onSetPaVoiceUri: (uri) => {
-    setPaVoiceUri(uri);
-    hud.updateAudioPrefs(getAudioPrefs());
-  },
-  onSetPaRate: (rate) => {
-    setPaRate(rate);
-    hud.updateAudioPrefs(getAudioPrefs());
-  },
-  onSetPaPitch: (pitch) => {
-    setPaPitch(pitch);
-    hud.updateAudioPrefs(getAudioPrefs());
-  },
   onSetPaIntercomFx: (enabled) => {
     setPaIntercomFx(enabled);
     hud.updateAudioPrefs(getAudioPrefs());
@@ -372,8 +357,8 @@ export const hud = initHud({
               ? 'PA Voice is off'
               : prefs.paVolume <= 0
                 ? 'PA Volume is 0%'
-                : !isPaVoiceSupported()
-                  ? 'Browser TTS unavailable'
+                : !hasPaClip(msg.id)
+                  ? `No recording mapped for ${msg.id}`
                   : 'PA playback blocked';
         hud.announce(`Test PA blocked: ${why}`);
       }
@@ -395,7 +380,7 @@ export const hud = initHud({
         if (status === 'ready') {
           hud.announce('Enhanced radio voices ready');
         } else if (status === 'error') {
-          hud.announce(`Enhanced voices unavailable (${err ?? 'error'}) — using standard voices`);
+          hud.announce(`Enhanced voices unavailable (${err ?? 'error'})`);
         }
       });
     } else {

@@ -1,4 +1,3 @@
-import { getAvailablePaVoices, isPaVoiceSupported, onVoicesChanged } from '../audio/paVoice';
 import { getNeuralVoiceStatus, onRadioStatusChange } from '../audio/radioAudio';
 import type { RadioStatusSnapshot } from '../audio/radioAudio';
 import { RADIO_ROGER_BEEP_OPTIONS } from '../audio/sfx';
@@ -10,9 +9,6 @@ export interface AudioSettingsCallbacks {
   onSetPaEnabled?: (enabled: boolean) => void;
   onSetPaVoiceEnabled?: (enabled: boolean) => void;
   onSetPaVolume?: (volume: number) => void;
-  onSetPaVoiceUri?: (uri: string) => void;
-  onSetPaRate?: (rate: number) => void;
-  onSetPaPitch?: (pitch: number) => void;
   onSetPaIntercomFx?: (enabled: boolean) => void;
   onTestPaVoice?: () => void;
   onSetRadioEnabled?: (enabled: boolean) => void;
@@ -97,7 +93,7 @@ function formatRadioStatus(snap: RadioStatusSnapshot): { text: string; tone: str
         tone: 'ok',
       };
     case 'error':
-      return { text: 'Error — using standard voices', tone: 'error' };
+      return { text: 'Error (unavailable)', tone: 'error' };
     default:
       return { text: 'Off', tone: 'off' };
   }
@@ -137,63 +133,6 @@ export function createAudioSettingsSection(
   );
   const paFxRow = makeCheckRow('Intercom FX', (enabled) => callbacks.onSetPaIntercomFx?.(enabled));
   paFxRow.row.dataset.tooltip = 'Casino chime, desk mic clicks, and subtle speaker hiss bed';
-
-  const voiceSupported = isPaVoiceSupported();
-  const voiceRow = createEl('label', 'hud-settings-row');
-  voiceRow.append(createEl('span', 'hud-settings-row-label', 'Voice'));
-  const voiceSelect = document.createElement('select');
-  voiceSelect.className = 'hud-settings-select hud-settings-voice-select';
-  voiceSelect.setAttribute('aria-label', 'PA announcer voice');
-  voiceSelect.disabled = !voiceSupported;
-  voiceSelect.addEventListener('change', (e) => {
-    e.stopPropagation();
-    callbacks.onSetPaVoiceUri?.(voiceSelect.value);
-  });
-  voiceRow.append(voiceSelect);
-
-  const voiceNote = createEl('p', 'hud-settings-note', 'Browser TTS unavailable');
-  voiceNote.hidden = voiceSupported;
-
-  let lastVoiceUri = initialAudio.paVoiceUri;
-  const populateVoices = (): void => {
-    const prev = lastVoiceUri;
-    voiceSelect.textContent = '';
-    const autoOpt = document.createElement('option');
-    autoOpt.value = '';
-    autoOpt.textContent = 'Auto (Recommended)';
-    voiceSelect.append(autoOpt);
-    if (voiceSupported) {
-      for (const v of getAvailablePaVoices()) {
-        const opt = document.createElement('option');
-        opt.value = v.voiceURI;
-        opt.textContent = `${v.name} (${v.lang})`;
-        voiceSelect.append(opt);
-      }
-    }
-    const hasMatch = Array.from(voiceSelect.options).some((o) => o.value === prev);
-    voiceSelect.value = hasMatch ? prev : '';
-  };
-  populateVoices();
-  const unsubscribeVoices = onVoicesChanged(populateVoices);
-
-  const paRateRow = makeAudioSlider(
-    'Rate',
-    'PA speech rate',
-    0.75,
-    1.25,
-    0.01,
-    (v) => `${v.toFixed(2)}×`,
-    (v) => callbacks.onSetPaRate?.(v),
-  );
-  const paPitchRow = makeAudioSlider(
-    'Pitch',
-    'PA speech pitch',
-    0.75,
-    1.25,
-    0.01,
-    (v) => `${v.toFixed(2)}×`,
-    (v) => callbacks.onSetPaPitch?.(v),
-  );
 
   // Two-Way Radio subsection
   const radioSubhead = createEl('div', 'hud-settings-subhead', 'Two-Way Radio');
@@ -262,7 +201,7 @@ export function createAudioSettingsSection(
   });
   const testPaBtn = createEl('button', 'hud-btn hud-settings-reset-btn', 'Test PA');
   testPaBtn.type = 'button';
-  testPaBtn.dataset.tooltip = 'Preview current PA voice, rate, pitch, and intercom FX';
+  testPaBtn.dataset.tooltip = 'Preview a recorded PA announcement and intercom FX';
   testPaBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     callbacks.onTestPaVoice?.();
@@ -276,10 +215,6 @@ export function createAudioSettingsSection(
     paVoiceRow.row,
     paVolRow.row,
     paFxRow.row,
-    voiceRow,
-    voiceNote,
-    paRateRow.row,
-    paPitchRow.row,
     radioSubhead,
     radioRow.row,
     radioVolRow.row,
@@ -303,16 +238,6 @@ export function createAudioSettingsSection(
     paVolRow.valEl.textContent = `${paPct}%`;
     paFxRow.input.checked = prefs.paIntercomFx;
 
-    lastVoiceUri = prefs.paVoiceUri;
-    if (document.activeElement !== voiceSelect) {
-      const hasMatch = Array.from(voiceSelect.options).some((o) => o.value === prefs.paVoiceUri);
-      voiceSelect.value = hasMatch ? prefs.paVoiceUri : '';
-    }
-    if (document.activeElement !== paRateRow.slider) paRateRow.slider.value = String(prefs.paRate);
-    paRateRow.valEl.textContent = `${prefs.paRate.toFixed(2)}×`;
-    if (document.activeElement !== paPitchRow.slider) paPitchRow.slider.value = String(prefs.paPitch);
-    paPitchRow.valEl.textContent = `${prefs.paPitch.toFixed(2)}×`;
-
     radioRow.input.checked = prefs.radioEnabled;
     const radioPct = Math.round(prefs.radioVolume * 100);
     if (document.activeElement !== radioVolRow.slider) radioVolRow.slider.value = String(radioPct);
@@ -324,7 +249,6 @@ export function createAudioSettingsSection(
   }
 
   function destroy(): void {
-    unsubscribeVoices();
     unsubscribeRadioStatus();
   }
 
