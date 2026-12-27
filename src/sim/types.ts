@@ -756,6 +756,7 @@ export interface SlotTech {
   clockedOut?: boolean;
   taskPriorities?: Record<TaskCategory, number>;
   activityLog?: ActivityLogEntry[];
+  radioVoiceId?: string;
   knownFaults: Partial<Record<FaultId, number>>;
 }
 

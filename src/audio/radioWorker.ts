@@ -1,5 +1,5 @@
 /// <reference lib="es2022" />
-import { trimPcmSilence } from './radioPcm';
+import { makeRadioClauseCacheKey, trimPcmSilence } from './radioPcm';
 
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const KOKORO_ESM_URLS = [
@@ -34,6 +34,7 @@ interface PrewarmItem {
   readonly voice: string;
   readonly speed: number;
   readonly clause: string;
+  readonly trailingThresholdDb?: number;
 }
 
 interface WorkerRequestMessage {
@@ -41,6 +42,8 @@ interface WorkerRequestMessage {
   readonly id?: number;
   readonly text?: string;
   readonly clauses?: string[];
+  readonly clauseSpeeds?: number[];
+  readonly clauseTrailingTrimDbs?: (number | null)[];
   readonly pauseSec?: number;
   readonly pauseSecs?: number[];
   readonly voice?: string;
@@ -76,10 +79,6 @@ const prewarmQueued = new Set<string>();
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function makeCacheKey(voice: string, speed: number, clause: string): string {
-  return `${voice}|${speed.toFixed(2)}|${clause.trim()}`;
 }
 
 function getCachedClause(key: string): CachedClauseAudio | undefined {
@@ -177,14 +176,21 @@ async function synthesizeClause(
   voice: string,
   speed: number,
   clause: string,
+  trailingThresholdDb?: number,
 ): Promise<CachedClauseAudio> {
-  const key = makeCacheKey(voice, speed, clause);
+  const key = makeRadioClauseCacheKey(voice, speed, clause, trailingThresholdDb);
   const cached = getCachedClause(key);
   if (cached) return cached;
 
   const audio = await model.generate(clause, { voice, speed });
   // Trim Kokoro's leading/trailing silence into a fresh owned buffer so splices stay tight and click-free.
-  const owned = trimPcmSilence(audio.audio, audio.sampling_rate);
+  const owned = trimPcmSilence(
+    audio.audio,
+    audio.sampling_rate,
+    trailingThresholdDb !== undefined
+      ? { trailingThresholdDb, trailingFadeSec: 0.012 }
+      : undefined,
+  );
   const entry: CachedClauseAudio = {
     samples: owned,
     sampleRate: audio.sampling_rate,
@@ -207,10 +213,12 @@ async function drainQueues(): Promise<void> {
       }
       const item = prewarmQueue.shift();
       if (!item) continue;
-      prewarmQueued.delete(makeCacheKey(item.voice, item.speed, item.clause));
+      prewarmQueued.delete(
+        makeRadioClauseCacheKey(item.voice, item.speed, item.clause, item.trailingThresholdDb),
+      );
       try {
         const model = await ensureModel();
-        await synthesizeClause(model, item.voice, item.speed, item.clause);
+        await synthesizeClause(model, item.voice, item.speed, item.clause, item.trailingThresholdDb);
       } catch {
         // Ignore individual prewarm failures cleanly.
       }
@@ -224,7 +232,19 @@ async function drainQueues(): Promise<void> {
 }
 
 workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessage>) => {
-  const { type, id, text, clauses, pauseSec = 0.22, pauseSecs, voice, speed = 1.0, items } = event.data ?? {};
+  const {
+    type,
+    id,
+    text,
+    clauses,
+    clauseSpeeds,
+    clauseTrailingTrimDbs,
+    pauseSec = 0.22,
+    pauseSecs,
+    voice,
+    speed = 1.0,
+    items,
+  } = event.data ?? {};
 
   if (type === 'init') {
     liveQueue.push(async () => {
@@ -251,13 +271,19 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
     }
     for (const item of items) {
       if (!item?.voice || !item?.clause?.trim()) continue;
-      const key = makeCacheKey(item.voice, item.speed ?? 1.0, item.clause);
+      const itemSpeed = item.speed ?? 1.0;
+      const itemTrimDb =
+        typeof item.trailingThresholdDb === 'number' && Number.isFinite(item.trailingThresholdDb)
+          ? item.trailingThresholdDb
+          : undefined;
+      const key = makeRadioClauseCacheKey(item.voice, itemSpeed, item.clause, itemTrimDb);
       if (clauseCache.has(key) || prewarmQueued.has(key)) continue;
       prewarmQueued.add(key);
       prewarmQueue.push({
         voice: item.voice,
-        speed: item.speed ?? 1.0,
+        speed: itemSpeed,
         clause: item.clause.trim(),
+        ...(itemTrimDb !== undefined ? { trailingThresholdDb: itemTrimDb } : {}),
       });
     }
     void drainQueues();
@@ -280,8 +306,21 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         const model = await ensureModel();
         let sampleRate = 24000;
         const chunks: Float32Array[] = [];
-        for (const part of parts) {
-          const entry = await synthesizeClause(model, voice, speed, part);
+        for (let i = 0; i < parts.length; i += 1) {
+          const part = parts[i];
+          const partSpeed =
+            Array.isArray(clauseSpeeds) &&
+            typeof clauseSpeeds[i] === 'number' &&
+            Number.isFinite(clauseSpeeds[i])
+              ? clauseSpeeds[i]
+              : speed;
+          const rawTrim =
+            Array.isArray(clauseTrailingTrimDbs) &&
+            typeof clauseTrailingTrimDbs[i] === 'number' &&
+            Number.isFinite(clauseTrailingTrimDbs[i])
+              ? clauseTrailingTrimDbs[i]
+              : undefined;
+          const entry = await synthesizeClause(model, voice, partSpeed, part, rawTrim);
           sampleRate = entry.sampleRate;
           chunks.push(entry.samples);
         }

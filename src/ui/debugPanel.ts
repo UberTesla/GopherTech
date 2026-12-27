@@ -622,12 +622,12 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
   const radioPoolVal = mkRadioCell('Voice Pool');
 
   const radioAllBtn = makeDebugBtn(
-    'All 27 Voices: OFF',
+    'All-27: OFF (Priority order)',
     () => callbacks.onToggleRadioAllVoices?.(),
     'accent',
   );
   radioAllBtn.dataset.tooltip =
-    'Debug override: use and warm all 27 Kokoro voices instead of matching current staff count';
+    'Debug override: Priority order (staff + 2 standby) when OFF, or full All-27 pool when ON';
   radioAllBtn.setAttribute('aria-pressed', 'false');
 
   const audioLabBtn = makeDebugBtn(
@@ -750,11 +750,11 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
         : `${snap.cachedClauses}/${snap.targetClauses}`;
     }
     radioPoolVal.textContent = snap.useAllVoices
-      ? `All (${snap.totalVoices})`
-      : `Staff (${snap.activePoolSize}+${snap.standbyTargetVoices})`;
+      ? `All-27 pool (${snap.totalVoices})`
+      : `Priority order (${snap.activePoolSize}+${snap.standbyTargetVoices})`;
     radioAllBtn.textContent = snap.useAllVoices
-      ? `All ${snap.totalVoices} Voices: ON`
-      : `All ${snap.totalVoices} Voices: OFF`;
+      ? `All-${snap.totalVoices}: ON (All-27 pool)`
+      : `All-${snap.totalVoices}: OFF (Priority order)`;
     radioAllBtn.setAttribute('aria-pressed', String(snap.useAllVoices));
   }
 

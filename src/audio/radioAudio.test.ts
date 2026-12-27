@@ -4,9 +4,16 @@ import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
   RADIO_STANDBY_WARM_VOICES,
+  RADIO_VOICE_PRIORITY,
+  ROGER_LOCATION_FREE_CHANCE,
+  analyzeRadioClauses,
+  buildClausePauseArray,
+  buildRadioRogerCall,
   buildRadioRogerCallText,
   buildRadioServiceCall,
   buildRadioServiceCallText,
+  clearStaffVoiceBindings,
+  computeClauseSynthesisSpeed,
   computeRadioVoiceReadiness,
   disableNeuralVoices,
   enableNeuralVoices,
@@ -20,8 +27,11 @@ import {
   getRadioUseAllVoices,
   getWarmupNeuralVoicePool,
   initRadioAudio,
+  makeRadioClauseCacheKey,
   normalizeRadioThemeName,
+  pickNextRadioVoice,
   pickNonRepeatingVoice,
+  pickStandbyRadioVoices,
   pickWeightedVoice,
   previewRogerBeep,
   prewarmRadioFloor,
@@ -36,12 +46,15 @@ import {
   speakRadioCall,
   splitRadioCallClauses,
   stopRadioCalls,
+  stripTtsMarkup,
+  syncRadioStaffRoster,
 } from './radioAudio';
 import {
   ALL_RADIO_FAULT_CLAUSES,
   ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
   ALL_RADIO_ROGER_CLAUSES,
+  ALL_RADIO_ROGER_OPENERS,
   resolveFaultClauseId,
   resolveLocationClauseId,
 } from './radioClauses';
@@ -70,24 +83,33 @@ describe('radioAudio pure helpers & headless safety', () => {
   });
 
   it('builds 3-part composable intro/location/fault calls and expands structured intros cleanly', () => {
-    expect(splitRadioCallClauses('Slot tech needed at Dragon Link — bill acceptor is jammed.')).toEqual([
-      'Slot tech needed at Dragon Link',
+    expect(splitRadioCallClauses('Hey, slot tech? — at Dragon Link — bill acceptor is jammed.')).toEqual([
+      'Hey, slot tech?',
+      'at Dragon Link',
       'bill acceptor is jammed.',
     ]);
     expect(splitRadioCallClauses('Simple call.')).toEqual(['Simple call.']);
     expect(splitRadioCallClauses('   ')).toEqual([]);
 
     expect(
-      expandIntroLocationClauses(['Slot tech needed at Dragon Link', 'bill acceptor is jammed.']),
+      expandIntroLocationClauses(['Hey, slot tech? at Dragon Link', 'bill acceptor is jammed.']),
     ).toEqual({
-      clauses: ['Slot tech needed', 'at Dragon Link', 'bill acceptor is jammed.'],
+      clauses: ['Hey, slot [tech](+1)?', 'at Dragon Link', 'bill acceptor is jammed.'],
       hasIntroSplit: true,
     });
     expect(
-      expandIntroLocationClauses(['Need a slot tech on the floor', 'button is stuck.']),
+      analyzeRadioClauses(['Hey, slot tech?', 'at Dragon Link', 'bill acceptor is jammed.']),
     ).toEqual({
-      clauses: ['Need a slot tech', 'on the floor', 'button is stuck.'],
+      clauses: ['Hey, slot [tech](+1)?', 'at Dragon Link', 'bill acceptor is jammed.'],
       hasIntroSplit: true,
+      clauseKinds: ['intro', 'location', 'fault'],
+    });
+    expect(
+      analyzeRadioClauses(['Copy that.', 'at Dragon Link']),
+    ).toEqual({
+      clauses: ['Copy that.', 'at Dragon Link'],
+      hasIntroSplit: true,
+      clauseKinds: ['roger_opener', 'location'],
     });
     expect(expandIntroLocationClauses(['Copy that', 'heading there now.'])).toEqual({
       clauses: ['Copy that', 'heading there now.'],
@@ -100,16 +122,17 @@ describe('radioAudio pure helpers & headless safety', () => {
         faultId: 'BILL_VAL_JAM',
         rng: () => 0,
       }),
-    ).toBe('Slot tech needed at Dragon Link — bill acceptor is jammed.');
+    ).toBe('Hey, slot tech? — at Dragon Link — bill acceptor is jammed.');
 
     const custom = buildRadioServiceCall({
       themeName: 'Dragon Link',
       faultId: 'TOUCH_DRIFT',
-      introId: 'intro_can_i_get_a_tech',
+      introId: 'intro_hey_slot_tech',
     });
-    expect(custom.text).toBe("Can I get a tech at Dragon Link — touchscreen isn't working right.");
+    expect(custom.text).toBe("Hey, slot tech? — at Dragon Link — touchscreen isn't working right.");
+    expect(custom.text).not.toContain('[');
     expect(custom.clauses).toEqual([
-      'Can I get a tech',
+      'Hey, slot [tech](+1)?',
       'at Dragon Link',
       "touchscreen isn't working right.",
     ]);
@@ -118,9 +141,17 @@ describe('radioAudio pure helpers & headless safety', () => {
       buildRadioServiceCallText({
         themeName: undefined,
         faultId: 'PSU_FAULT',
-        introId: 'intro_service_call',
+        introId: 'intro_floor_to_tech',
       }),
-    ).toBe('Service call on the floor — machine went dark.');
+    ).toBe('Floor to tech. — on the floor — machine went dark.');
+
+    expect(
+      buildRadioServiceCallText({
+        themeName: 'Dragon Link',
+        faultId: 'BUTTON_STUCK',
+        introId: 'intro_heads_up_slot_tech',
+      }),
+    ).toBe('Heads up, slot tech. — at Dragon Link — button is stuck.');
   });
 
   it('never repeats the same speaker twice in a row when multiple voices exist', () => {
@@ -248,6 +279,7 @@ describe('radioAudio pure helpers & headless safety', () => {
   });
 
   it('tracks staff count and all-voices override cleanly in headless mode', () => {
+    clearStaffVoiceBindings();
     setRadioStaffCount(4);
     setRadioUseAllVoices(false);
     prewarmRadioFloor(['Dragon Link', 'Neon Nights']);
@@ -257,8 +289,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
     expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
-    expect(snap.clausesPerVoice).toBe(24); // 6 intros + Dragon Link + the floor (2) + 11 faults + 5 rogers
-    expect(snap.targetClauses).toBe(6 * 24);
+    expect(snap.clausesPerVoice).toBe(29); // 6 intros + Dragon Link + the floor (2) + 11 faults + 6 rogers + 4 openers
+    expect(snap.targetClauses).toBe(6 * 29);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
@@ -266,9 +298,10 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.activePoolSize).toBe(27);
     expect(snap.warmPoolSize).toBe(27);
     expect(snap.standbyTargetVoices).toBe(0);
-    expect(snap.targetClauses).toBe(27 * 24);
+    expect(snap.targetClauses).toBe(27 * 29);
 
     // Reset module flags cleanly for any subsequent test
+    clearStaffVoiceBindings();
     setRadioUseAllVoices(false);
     setRadioStaffCount(1);
   });
@@ -307,11 +340,13 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.targetClauses).toBe(4);
   });
 
-  it('sanitizes, updates, and resets live radio tuning parameters safely', () => {
+  it('sanitizes, updates, hydrates legacy pauses, and resets live radio tuning parameters safely', () => {
     expect(
       sanitizeRadioTuning({
-        introPauseSec: 2,
-        clausePauseSec: 5,
+        introToLocationPauseMs: 900,
+        locationToFaultPauseMs: 900,
+        introSpeedMultiplier: 2.0,
+        introTrailingTrimDb: -5,
         rogerDelayMinSec: 3.5,
         rogerDelayMaxSec: 1.0,
         speedScale: 0.1,
@@ -319,8 +354,10 @@ describe('radioAudio pure helpers & headless safety', () => {
         hissLevel: -1,
       }),
     ).toEqual({
-      introPauseSec: 0.6,
-      clausePauseSec: 1.0,
+      introToLocationPauseMs: 500,
+      locationToFaultPauseMs: 600,
+      introSpeedMultiplier: 1.25,
+      introTrailingTrimDb: -15,
       rogerDelayMinSec: 3.5,
       rogerDelayMaxSec: 3.5,
       speedScale: 0.7,
@@ -330,21 +367,38 @@ describe('radioAudio pure helpers & headless safety', () => {
       hissLevel: 0,
     });
 
+    // Legacy single-pause hydration keeps locationToFaultPauseMs from old value and defaults introToLocationPauseMs to 160
+    const fromLegacySec = sanitizeRadioTuning({ clausePauseSec: 0.35 });
+    expect(fromLegacySec.locationToFaultPauseMs).toBe(350);
+    expect(fromLegacySec.introToLocationPauseMs).toBe(160);
+
+    const fromLegacyMs = sanitizeRadioTuning({ clausePauseMs: 340 });
+    expect(fromLegacyMs.locationToFaultPauseMs).toBe(340);
+    expect(fromLegacyMs.introToLocationPauseMs).toBe(160);
+
+    const fromBothLegacy = sanitizeRadioTuning({ introPauseSec: 0.08, clausePauseSec: 0.42 });
+    expect(fromBothLegacy.introToLocationPauseMs).toBe(80);
+    expect(fromBothLegacy.locationToFaultPauseMs).toBe(420);
+
     const updated = setRadioTuning({
-      introPauseSec: 0.08,
-      clausePauseSec: 0.42,
+      introToLocationPauseMs: 120,
+      locationToFaultPauseMs: 420,
+      introSpeedMultiplier: 1.12,
+      introTrailingTrimDb: -22,
       rogerDelayMinSec: 1.2,
       rogerDelayMaxSec: 2.8,
       speedScale: 1.12,
       pitchCents: -150,
     });
-    expect(updated.introPauseSec).toBe(0.08);
-    expect(updated.clausePauseSec).toBe(0.42);
+    expect(updated.introToLocationPauseMs).toBe(120);
+    expect(updated.locationToFaultPauseMs).toBe(420);
+    expect(updated.introSpeedMultiplier).toBe(1.12);
+    expect(updated.introTrailingTrimDb).toBe(-22);
     expect(updated.rogerDelayMinSec).toBe(1.2);
     expect(updated.rogerDelayMaxSec).toBe(2.8);
     expect(updated.speedScale).toBe(1.12);
     expect(updated.pitchCents).toBe(-150);
-    expect(getRadioTuning().clausePauseSec).toBe(0.42);
+    expect(getRadioTuning().locationToFaultPauseMs).toBe(420);
 
     // Lowering max below min drags min down smoothly
     const lowered = setRadioTuning({ rogerDelayMaxSec: 0.5 });
@@ -397,16 +451,18 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(getNeuralVoiceStatus().status).toBe('off');
   });
 
-  it('derives exhaustive unique radio intro, location, fault, and roger clauses for pre-baking', () => {
+  it('derives exhaustive unique radio intro, location, fault, roger, and opener clauses for pre-baking', () => {
     expect(ALL_RADIO_INTRO_CLAUSES.length).toBe(6);
     expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
     expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
-    expect(ALL_RADIO_ROGER_CLAUSES.length).toBe(5);
+    expect(ALL_RADIO_ROGER_CLAUSES.length).toBe(6);
+    expect(ALL_RADIO_ROGER_OPENERS.length).toBe(4);
     const allIds = [
       ...ALL_RADIO_INTRO_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_FAULT_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_ROGER_CLAUSES.map((c) => c.id),
+      ...ALL_RADIO_ROGER_OPENERS.map((c) => c.id),
     ];
     expect(new Set(allIds).size).toBe(allIds.length);
     expect(ALL_RADIO_ROGER_CLAUSES.map((c) => c.text)).toContain(buildRadioRogerCallText(() => 0));
@@ -451,5 +507,166 @@ describe('radioAudio pure helpers & headless safety', () => {
     setRadioEnhancedVoices(false);
     expect(errorMsg).toBe('Enhanced voices unavailable');
     expect(getActiveRadioCaption()).toBeNull();
+  });
+
+  it('strips Kokoro misaki inline stress markup cleanly without altering plain text', () => {
+    expect(stripTtsMarkup('Hey, slot [tech](+1)?')).toBe('Hey, slot tech?');
+    expect(stripTtsMarkup('On my way   [now](-2).')).toBe('On my way now.');
+    expect(stripTtsMarkup('Plain radio call, no markup! — at Dragon Link.')).toBe(
+      'Plain radio call, no markup! — at Dragon Link.',
+    );
+    expect(stripTtsMarkup('   [Copy](+1)   that.  ')).toBe('Copy that.');
+  });
+
+  it('never ends any attendant intro or roger clause/opener with a dangling preposition', () => {
+    const dangling = /\b(to|at|on|for|in|by)$/i;
+    const allOpenersAndIntros = [
+      ...ALL_RADIO_INTRO_CLAUSES,
+      ...ALL_RADIO_ROGER_OPENERS,
+      ...ALL_RADIO_ROGER_CLAUSES,
+    ];
+    for (const c of allOpenersAndIntros) {
+      const cleaned = stripTtsMarkup(c.text).replace(/[.!?,;:\s]+$/g, '');
+      expect(cleaned).not.toMatch(dangling);
+    }
+  });
+
+  it('mixes 1-part location-free rogers and 2-part standalone opener + location replies deterministically', () => {
+    expect(ROGER_LOCATION_FREE_CHANCE).toBe(0.55);
+
+    const makeSeqRng = (vals: readonly number[]): (() => number) => {
+      let i = 0;
+      return () => vals[Math.min(i++, vals.length - 1)];
+    };
+
+    const onePart = buildRadioRogerCall({
+      themeName: 'Dragon Link',
+      rng: makeSeqRng([0.2, 0.0]),
+    });
+    expect(onePart.locationFree).toBe(true);
+    expect(onePart.clauses.length).toBe(1);
+    expect(ALL_RADIO_ROGER_CLAUSES.map((c) => c.text)).toContain(onePart.text);
+    expect(buildClausePauseArray(onePart.clauses.length, false, DEFAULT_RADIO_TUNING)).toEqual([]);
+
+    const twoPart = buildRadioRogerCall({
+      themeName: 'Dragon Link',
+      rng: makeSeqRng([0.8, 0.0]),
+    });
+    expect(twoPart.locationFree).toBe(false);
+    expect(twoPart.clauses).toEqual(['Copy that.', 'at Dragon Link']);
+    expect(twoPart.text).toBe('Copy that. — at Dragon Link');
+    expect(ALL_RADIO_ROGER_OPENERS.map((o) => o.text)).toContain(twoPart.clauses[0]);
+    expect(buildClausePauseArray(twoPart.clauses.length, true, DEFAULT_RADIO_TUNING)).toEqual([
+      DEFAULT_RADIO_TUNING.introToLocationPauseMs / 1000,
+    ]);
+    expect(buildClausePauseArray(3, true, DEFAULT_RADIO_TUNING)).toEqual([
+      DEFAULT_RADIO_TUNING.introToLocationPauseMs / 1000,
+      DEFAULT_RADIO_TUNING.locationToFaultPauseMs / 1000,
+    ]);
+  });
+
+  it('applies introSpeedMultiplier only to intros and includes effective speed/trim in cache keys', () => {
+    const baseSpeed = 1.0;
+    const tDefault = sanitizeRadioTuning({ introSpeedMultiplier: 1.08 });
+    const tFaster = sanitizeRadioTuning({ introSpeedMultiplier: 1.2 });
+
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'intro', tDefault)).toBeCloseTo(1.08, 4);
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'intro', tFaster)).toBeCloseTo(1.2, 4);
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'location', tFaster)).toBe(baseSpeed);
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'fault', tFaster)).toBe(baseSpeed);
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'roger', tFaster)).toBe(baseSpeed);
+    expect(computeClauseSynthesisSpeed(baseSpeed, 'roger_opener', tFaster)).toBe(baseSpeed);
+
+    // Respects max/min synthesis bounds
+    expect(
+      computeClauseSynthesisSpeed(1.9, 'intro', sanitizeRadioTuning({ speedScale: 1.4, introSpeedMultiplier: 1.25 })),
+    ).toBe(2.0);
+
+    const keyA = makeRadioClauseCacheKey(
+      'af_heart',
+      computeClauseSynthesisSpeed(baseSpeed, 'intro', tDefault),
+      'Hey, slot [tech](+1)?',
+      -26,
+    );
+    const keyB = makeRadioClauseCacheKey(
+      'af_heart',
+      computeClauseSynthesisSpeed(baseSpeed, 'intro', tFaster),
+      'Hey, slot [tech](+1)?',
+      -26,
+    );
+    const keyC = makeRadioClauseCacheKey(
+      'af_heart',
+      computeClauseSynthesisSpeed(baseSpeed, 'intro', tDefault),
+      'Hey, slot [tech](+1)?',
+      -35,
+    );
+    expect(keyA).not.toBe(keyB);
+    expect(keyA).not.toBe(keyC);
+  });
+
+  it('trims more trailing low-level tail at -26 dB than -40 dB, fades to zero, and enforces the 120ms floor', () => {
+    const sr = 1000;
+    const raw = new Float32Array(500);
+    for (let i = 100; i < 300; i += 1) raw[i] = 0.5; // speech core
+    for (let i = 300; i < 400; i += 1) raw[i] = 0.02; // ~-34 dB breathy tail
+
+    const loose = trimPcmSilence(raw, sr, { trailingThresholdDb: -40 });
+    const tight = trimPcmSilence(raw, sr, { trailingThresholdDb: -26 });
+    expect(tight.length).toBeLessThan(loose.length);
+    expect(tight[tight.length - 1]).toBe(0);
+    expect(loose[loose.length - 1]).toBe(0);
+    expect(tight[0]).toBe(0);
+
+    // Leading trim unchanged between -40 dB and -26 dB: 100 - 14 = 86, so sample 14 in output is core speech start
+    expect(tight[14]).toBeCloseTo(0.5, 4);
+    expect(loose[14]).toBeCloseTo(0.5, 4);
+
+    // Very quiet clip respects minimum 120 ms retained length floor
+    const quiet = new Float32Array(300);
+    for (let i = 50; i < 250; i += 1) quiet[i] = 0.02;
+    const quietTrimmed = trimPcmSilence(quiet, sr, { trailingThresholdDb: -26 });
+    expect(quietTrimmed.length).toBe(120);
+    expect(quietTrimmed[quietTrimmed.length - 1]).toBe(0);
+
+    // All-silent clip with tighter trailing trim also respects the 120 ms floor
+    const silent = new Float32Array(300);
+    expect(trimPcmSilence(silent, sr, { trailingThresholdDb: -26 }).length).toBe(120);
+  });
+
+  it('orders NEURAL_RADIO_VOICES by RADIO_VOICE_PRIORITY and preserves legacy saved voice bindings in roster sync', () => {
+    expect(NEURAL_RADIO_VOICES.map((v) => v.id)).toEqual([...RADIO_VOICE_PRIORITY]);
+    expect(NEURAL_RADIO_VOICES[0].id).toBe('af_heart');
+    expect(NEURAL_RADIO_VOICES[1].id).toBe('am_michael');
+    expect(NEURAL_RADIO_VOICES[2].id).toBe('af_bella');
+    expect(NEURAL_RADIO_VOICES[26].id).toBe('am_adam');
+
+    // Direct helper checks
+    expect(pickNextRadioVoice({ assignedVoices: [], existingVoiceId: 'am_adam' })).toBe('am_adam');
+    expect(pickStandbyRadioVoices(['am_adam', 'af_heart'], 2, false)).toEqual([
+      'am_michael',
+      'af_bella',
+    ]);
+
+    // Legacy binding preserved by resolveStaffVoiceId even when outside small active pool
+    const legacyBindings = new Map<string, string>([['legacy-tech', 'am_adam']]);
+    expect(
+      resolveStaffVoiceId('legacy-tech', NEURAL_RADIO_VOICES.slice(0, 2), legacyBindings),
+    ).toBe('am_adam');
+
+    // syncRadioStaffRoster preserves legacy binding and warms active + next 2 highest-priority unassigned voices
+    clearStaffVoiceBindings();
+    setRadioUseAllVoices(false);
+    const staff = [{ id: 's1', radioVoiceId: 'am_adam' }, { id: 's2' }];
+    syncRadioStaffRoster(staff);
+    expect(staff[0].radioVoiceId).toBe('am_adam');
+    expect(staff[1].radioVoiceId).toBe('af_heart');
+    const snap = getRadioReadinessSnapshot();
+    expect(snap.activePoolSize).toBe(2);
+    expect(snap.standbyTargetVoices).toBe(2);
+    expect(snap.warmPoolSize).toBe(4);
+
+    clearStaffVoiceBindings();
+    setRadioUseAllVoices(false);
+    setRadioStaffCount(1);
   });
 });

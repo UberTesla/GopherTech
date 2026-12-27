@@ -19,6 +19,7 @@ import {
   setRadioUseAllVoices,
   speakRadioCall,
   stopRadioCalls,
+  stripTtsMarkup,
 } from '../audio/radioAudio';
 import type { RadioReadinessSnapshot, RadioTuningConfig } from '../audio/radioAudio';
 import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_INTRO_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
@@ -40,9 +41,10 @@ export interface AudioDebugPanelController {
 type VoiceGroupFilter = 'all' | 'us_f' | 'us_m' | 'uk_f' | 'uk_m';
 
 const PHRASE_PRESETS: readonly { label: string; text: string }[] = [
-  { label: 'Attendant Call', text: "Can I get a tech at Dragon Link — touchscreen isn't working right." },
-  { label: 'Tech Roger', text: 'Copy that — heading to Dragon Link now.' },
-  { label: 'Jackpot Lockup', text: 'Hand-pay verification needed at Triple Stars — jackpot lockup.' },
+  { label: 'Attendant Call', text: "Hey, slot tech? — at Dragon Link — touchscreen isn't working right." },
+  { label: 'Tech Roger (2-Part)', text: 'Copy that. — at Dragon Link' },
+  { label: 'Tech Roger (1-Part)', text: 'Copy, on my way.' },
+  { label: 'Jackpot Lockup', text: 'Heads up, slot tech. — at Triple Stars — jackpot lockup.' },
 ];
 
 function createEl<K extends keyof HTMLElementTagNameMap>(
@@ -111,11 +113,13 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     'ok',
   );
   const allVoicesBtn = makeBtn(
-    'All 27 Voices: OFF',
+    'All 27: OFF (Priority order)',
     () => {
       const next = !getRadioUseAllVoices();
       setRadioUseAllVoices(next);
-      callbacks.onAnnounce?.(next ? '[AUDIO LAB] Warming all 27 voices' : '[AUDIO LAB] Pool: staff + 2 standby');
+      callbacks.onAnnounce?.(
+        next ? '[AUDIO LAB] All-27 pool: warming all 27 voices' : '[AUDIO LAB] Priority order: staff + 2 standby',
+      );
     },
     'accent',
   );
@@ -152,8 +156,10 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     tuneSec.append(row);
     sliderRefs.push({ key, input, val, fmt });
   };
-  addSlider('introPauseSec', 'Pause (intro→theme)', 0, 0.6, 0.01, (v) => `${v.toFixed(2)}s`);
-  addSlider('clausePauseSec', 'Pause (theme→tilt)', 0, 1.0, 0.02, (v) => `${v.toFixed(2)}s`);
+  addSlider('introToLocationPauseMs', 'Intro → Loc Pause (ms)', 0, 500, 10, (v) => `${Math.round(v)}ms`);
+  addSlider('locationToFaultPauseMs', 'Loc → Fault Pause (ms)', 0, 600, 10, (v) => `${Math.round(v)}ms`);
+  addSlider('introSpeedMultiplier', 'Intro Speed', 0.95, 1.25, 0.01, (v) => `${v.toFixed(2)}×`);
+  addSlider('introTrailingTrimDb', 'Intro Trim (dB)', -45, -15, 1, (v) => `${Math.round(v)}dB`);
   addSlider('rogerDelayMinSec', 'Roger Delay Min', 0, 5.0, 0.1, (v) => `${v.toFixed(1)}s`);
   addSlider('rogerDelayMaxSec', 'Roger Delay Max', 0, 8.0, 0.1, (v) => `${v.toFixed(1)}s`);
   addSlider('speedScale', 'Speed Scale', 0.7, 1.4, 0.02, (v) => `${v.toFixed(2)}×`);
@@ -223,12 +229,12 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   introSelect.setAttribute('aria-label', 'Select opening phrase');
   const randIntroOpt = document.createElement('option');
   randIntroOpt.value = '';
-  randIntroOpt.textContent = 'Intro: Random (6 options)';
+  randIntroOpt.textContent = `Intro: Random (${ALL_RADIO_INTRO_CLAUSES.length} options)`;
   introSelect.append(randIntroOpt);
   for (const intro of ALL_RADIO_INTRO_CLAUSES) {
     const opt = document.createElement('option');
     opt.value = intro.id;
-    opt.textContent = intro.text;
+    opt.textContent = stripTtsMarkup(intro.label ?? intro.text);
     introSelect.append(opt);
   }
 
@@ -319,7 +325,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     makeBtn(
       'Speak Tech Roger',
       () => {
-        void speakRadioCall(buildRadioRogerCallText(), {
+        void speakRadioCall(buildRadioRogerCallText({ themeName: locSelect.value }), {
           voiceId: selectedVoiceId,
           speakerName: 'Tech',
           bypassPoolCap: true,
@@ -344,7 +350,7 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
           force: true,
           onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
         });
-        void speakRadioCall(buildRadioRogerCallText(), {
+        void speakRadioCall(buildRadioRogerCallText({ themeName: call.themeName }), {
           voiceId: techVoice.id,
           speakerName: 'Tech',
           delayBeforeMs: delayMs,
@@ -462,8 +468,8 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
     clausesVal.textContent = `${snap.cachedClauses}/${snap.targetClauses}`;
     enableEnhBtn.hidden = snap.status === 'ready' || snap.status === 'loading';
     allVoicesBtn.textContent = snap.useAllVoices
-      ? `All ${snap.totalVoices} Voices: ON`
-      : `All ${snap.totalVoices} Voices: OFF`;
+      ? `All ${snap.totalVoices}: ON (All-27 pool)`
+      : `All ${snap.totalVoices}: OFF (Priority order)`;
     allVoicesBtn.setAttribute('aria-pressed', String(snap.useAllVoices));
     beepSelect.value = getAudioPrefs().radioRogerBeep;
     syncVoiceCards();

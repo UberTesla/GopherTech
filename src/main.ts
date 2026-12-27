@@ -5,6 +5,7 @@ import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoi
 import {
   buildRadioRogerCallText,
   buildRadioServiceCallText,
+  clearStaffVoiceBindings,
   disableNeuralVoices,
   enableNeuralVoices,
   getRadioTuning,
@@ -15,10 +16,10 @@ import {
   prewarmRadioFloor,
   resolveVoiceForStaff,
   sampleRogerDelayMs,
-  setRadioStaffCount,
   setRadioUseAllVoices,
   speakRadioCall,
   stopRadioCalls,
+  syncRadioStaffRoster,
 } from './audio/radioAudio';
 import {
   getAudioPrefs,
@@ -213,7 +214,7 @@ initRadioAudio();
 let lastSpokenPaKey: string | null = null;
 let lastRadioThemeSig = '';
 function syncRadioFloorContext(state: ReturnType<typeof gameScene.getSimState>, forcePrewarm = false): void {
-  setRadioStaffCount(state.techs.length);
+  syncRadioStaffRoster(state.techs);
   const themes = state.machines
     .map((m) => m.spokenName ?? m.themeName ?? '')
     .filter((t) => t.length > 0);
@@ -781,6 +782,7 @@ export const hud = initHud({
   onReset: () => {
     respondedRadioCallIds.clear();
     activeSpokenRadioCallId = null;
+    clearStaffVoiceBindings();
     clearActivePlacement();
     gameScene.resetFloor();
     hud.setSpeedDisplay(gameScene.getSimState().speed);
@@ -1335,8 +1337,8 @@ export const hud = initHud({
       const count = gameScene.getSimState().techs.length;
       hud.announce(
         next
-          ? '[DEBUG] Radio pool: ALL 27 voices (warming gracefully)'
-          : `[DEBUG] Radio pool: staff-matched (${Math.max(1, Math.min(27, count))} active + 2 standby)`,
+          ? '[DEBUG] Radio pool: All-27 pool (warming gracefully)'
+          : `[DEBUG] Radio pool: Priority order (${Math.max(1, Math.min(27, count))} active + 2 standby)`,
       );
     },
     onQueueGracefulOos: (machineId) => {
@@ -1396,7 +1398,10 @@ gameScene.setRadioEventHandler((ev) => {
         if (oldest !== undefined) respondedRadioCallIds.delete(oldest);
       }
     }
-    const line = buildRadioRogerCallText();
+    const line = buildRadioRogerCallText({
+      themeName: ev.themeName,
+      spokenName: ev.spokenName,
+    });
     void speakRadioCall(line, {
       voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),
       speakerName: ev.speakerName,

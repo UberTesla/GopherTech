@@ -5,6 +5,7 @@ import {
   onRadioCaptionChange,
   onRadioReadinessChange,
   stopRadioCalls,
+  stripTtsMarkup,
 } from '../audio/radioAudio';
 import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
 import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
@@ -455,7 +456,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       delete radioTickerEl.dataset.tooltipTitle;
       return;
     }
-    radioTextEl.textContent = cap.text;
+    radioTextEl.textContent = stripTtsMarkup(cap.text);
     const badgeParts: string[] = [];
     if (cap.speakerName) badgeParts.push(cap.speakerName);
     if (cap.voiceLabel) badgeParts.push(cap.voiceLabel);

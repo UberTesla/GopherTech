@@ -11,12 +11,36 @@ import {
   ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
   ALL_RADIO_ROGER_CLAUSES,
+  ALL_RADIO_ROGER_OPENERS,
+  ROGER_LOCATION_FREE_CHANCE,
   resolveFaultClauseId,
   resolveLocationClauseId,
+  stripTtsMarkup,
 } from './radioClauses';
-import { trimPcmSilence } from './radioPcm';
+import { makeRadioClauseCacheKey, trimPcmSilence } from './radioPcm';
 import { cancelVoiceChannel, enqueueVoiceTurn } from './voiceQueue';
+import {
+  RADIO_VOICE_PRIORITY,
+  getRadioVoicePriorityIndex,
+  isValidRadioVoiceId,
+  pickNextRadioVoice,
+  pickStandbyRadioVoices,
+  syncStaffRadioVoices,
+} from '../sim/radioVoices';
+import type { RadioVoiceGender, RadioVoiceId, StaffVoiceRecord } from '../sim/radioVoices';
 import type { FaultId } from '../sim/types';
+
+export {
+  RADIO_VOICE_PRIORITY,
+  ROGER_LOCATION_FREE_CHANCE,
+  isValidRadioVoiceId,
+  makeRadioClauseCacheKey,
+  pickNextRadioVoice,
+  pickStandbyRadioVoices,
+  stripTtsMarkup,
+  syncStaffRadioVoices,
+};
+export type { RadioVoiceGender, RadioVoiceId, StaffVoiceRecord };
 
 export interface NeuralRadioVoice {
   readonly id: string;
@@ -27,35 +51,34 @@ export interface NeuralRadioVoice {
 }
 
 export const NEURAL_RADIO_VOICES: readonly NeuralRadioVoice[] = [
-  // Interleaved US voices first so small staff rosters get balanced M/F variety
+  // Ordered to match RADIO_VOICE_PRIORITY (official Kokoro-82M quality, interleaved F/M; am_adam last)
   { id: 'af_heart', role: 'US F · Neutral baseline', low: 340, high: 3000, speed: 1.02 },
   { id: 'am_michael', role: 'US M · Neutral baseline', low: 300, high: 2800, speed: 1.0 },
   { id: 'af_bella', role: 'US F · Slightly brisk, clear', low: 380, high: 3150, speed: 1.06 },
   { id: 'am_fenrir', role: 'US M · Slightly punchier', low: 290, high: 2650, speed: 1.05 },
-  { id: 'af_sarah', role: 'US F · Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
+  { id: 'bf_emma', role: 'UK F · Brisk, tidy', low: 375, high: 3120, speed: 1.04 },
   { id: 'am_puck', role: 'US M · Upbeat, clear', low: 360, high: 3050, speed: 1.04 },
+  { id: 'af_kore', role: 'US F · Firm, clear', low: 370, high: 3080, speed: 1.02 },
+  { id: 'bm_george', role: 'UK M · Warm, resonant', low: 285, high: 2680, speed: 0.97 },
+  { id: 'af_sarah', role: 'US F · Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
+  { id: 'bm_fable', role: 'UK M · Light, expressive', low: 325, high: 2920, speed: 1.03 },
+  { id: 'af_aoede', role: 'US F · Smooth, steady', low: 345, high: 2950, speed: 1.0 },
   { id: 'af_nicole', role: 'US F · Quieter, close-mic', low: 320, high: 2750, speed: 0.96 },
-  { id: 'am_adam', role: 'US M · Steady, warm', low: 285, high: 2700, speed: 0.99 },
+  { id: 'bm_lewis', role: 'UK M · Dry, direct', low: 305, high: 2750, speed: 1.02 },
   { id: 'af_alloy', role: 'US F · Even, balanced', low: 355, high: 2980, speed: 1.01 },
-  { id: 'am_echo', role: 'US M · Crisp, dry', low: 315, high: 2860, speed: 1.03 },
+  { id: 'am_liam', role: 'US M · Calm, measured', low: 295, high: 2740, speed: 0.97 },
   { id: 'af_nova', role: 'US F · Bright, energetic', low: 385, high: 3180, speed: 1.05 },
+  { id: 'am_echo', role: 'US M · Crisp, dry', low: 315, high: 2860, speed: 1.03 },
+  { id: 'bf_isabella', role: 'UK F · Even, poised', low: 350, high: 2990, speed: 0.99 },
+  { id: 'am_onyx', role: 'US M · Deep, calm', low: 280, high: 2600, speed: 0.96 },
+  { id: 'af_sky', role: 'US F · Light, crisp', low: 390, high: 3160, speed: 1.05 },
   { id: 'am_eric', role: 'US M · Direct, clipped', low: 310, high: 2760, speed: 1.04 },
   { id: 'af_jessica', role: 'US F · Relaxed, natural', low: 335, high: 2920, speed: 0.99 },
-  { id: 'am_liam', role: 'US M · Calm, measured', low: 295, high: 2740, speed: 0.97 },
-  { id: 'af_kore', role: 'US F · Firm, clear', low: 370, high: 3080, speed: 1.02 },
-  { id: 'am_onyx', role: 'US M · Deep, calm', low: 280, high: 2600, speed: 0.96 },
-  { id: 'af_aoede', role: 'US F · Smooth, steady', low: 345, high: 2950, speed: 1.0 },
-  { id: 'af_river', role: 'US F · Soft, conversational', low: 330, high: 2880, speed: 0.98 },
-  { id: 'af_sky', role: 'US F · Light, crisp', low: 390, high: 3160, speed: 1.05 },
-  // UK voices
-  { id: 'bf_alice', role: 'UK F · Clear, composed', low: 365, high: 3060, speed: 1.01 },
   { id: 'bm_daniel', role: 'UK M · Formal, steady', low: 300, high: 2780, speed: 1.0 },
-  { id: 'bf_emma', role: 'UK F · Brisk, tidy', low: 375, high: 3120, speed: 1.04 },
-  { id: 'bm_george', role: 'UK M · Warm, resonant', low: 285, high: 2680, speed: 0.97 },
-  { id: 'bf_isabella', role: 'UK F · Even, poised', low: 350, high: 2990, speed: 0.99 },
-  { id: 'bm_fable', role: 'UK M · Light, expressive', low: 325, high: 2920, speed: 1.03 },
+  { id: 'af_river', role: 'US F · Soft, conversational', low: 330, high: 2880, speed: 0.98 },
+  { id: 'bf_alice', role: 'UK F · Clear, composed', low: 365, high: 3060, speed: 1.01 },
   { id: 'bf_lily', role: 'UK F · Soft, polite', low: 340, high: 2940, speed: 0.98 },
-  { id: 'bm_lewis', role: 'UK M · Dry, direct', low: 305, high: 2750, speed: 1.02 },
+  { id: 'am_adam', role: 'US M · Steady, warm', low: 285, high: 2700, speed: 0.99 },
 ];
 
 export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
@@ -95,8 +118,10 @@ export interface RadioVoiceDebugStatus {
 }
 
 export interface RadioTuningConfig {
-  readonly introPauseSec: number;
-  readonly clausePauseSec: number;
+  readonly introToLocationPauseMs: number;
+  readonly locationToFaultPauseMs: number;
+  readonly introSpeedMultiplier: number;
+  readonly introTrailingTrimDb: number;
   readonly rogerDelayMinSec: number;
   readonly rogerDelayMaxSec: number;
   readonly speedScale: number;
@@ -106,11 +131,19 @@ export interface RadioTuningConfig {
   readonly hissLevel: number;
 }
 
+export type RadioTuningInput = Partial<RadioTuningConfig> & {
+  readonly introPauseSec?: number;
+  readonly clausePauseSec?: number;
+  readonly clausePauseMs?: number;
+};
+
 export const RADIO_STANDBY_WARM_VOICES = 2;
 
 export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
-  introPauseSec: 0.04,
-  clausePauseSec: 0.22,
+  introToLocationPauseMs: 160,
+  locationToFaultPauseMs: 220,
+  introSpeedMultiplier: 1.08,
+  introTrailingTrimDb: -26,
   rogerDelayMinSec: 0.6,
   rogerDelayMaxSec: 2.0,
   speedScale: 1.0,
@@ -125,16 +158,39 @@ function clampNum(v: unknown, fallback: number, min: number, max: number): numbe
   return Math.max(min, Math.min(max, v));
 }
 
-export function sanitizeRadioTuning(raw?: Partial<RadioTuningConfig>): RadioTuningConfig {
+export function sanitizeRadioTuning(raw?: RadioTuningInput): RadioTuningConfig {
   const src = raw ?? {};
+  const introToLocationPauseMs =
+    typeof src.introToLocationPauseMs === 'number' && Number.isFinite(src.introToLocationPauseMs)
+      ? Math.round(clampNum(src.introToLocationPauseMs, DEFAULT_RADIO_TUNING.introToLocationPauseMs, 0, 500))
+      : typeof src.introPauseSec === 'number' && Number.isFinite(src.introPauseSec)
+        ? Math.round(clampNum(src.introPauseSec * 1000, DEFAULT_RADIO_TUNING.introToLocationPauseMs, 0, 500))
+        : DEFAULT_RADIO_TUNING.introToLocationPauseMs;
+  const locationToFaultPauseMs =
+    typeof src.locationToFaultPauseMs === 'number' && Number.isFinite(src.locationToFaultPauseMs)
+      ? Math.round(clampNum(src.locationToFaultPauseMs, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
+      : typeof src.clausePauseSec === 'number' && Number.isFinite(src.clausePauseSec)
+        ? Math.round(clampNum(src.clausePauseSec * 1000, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
+        : typeof src.clausePauseMs === 'number' && Number.isFinite(src.clausePauseMs)
+          ? Math.round(clampNum(src.clausePauseMs, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
+          : DEFAULT_RADIO_TUNING.locationToFaultPauseMs;
   const rogerDelayMinSec = clampNum(src.rogerDelayMinSec, DEFAULT_RADIO_TUNING.rogerDelayMinSec, 0, 5.0);
   const rogerDelayMaxSec = Math.max(
     rogerDelayMinSec,
     clampNum(src.rogerDelayMaxSec, DEFAULT_RADIO_TUNING.rogerDelayMaxSec, 0, 8.0),
   );
   return {
-    introPauseSec: clampNum(src.introPauseSec, DEFAULT_RADIO_TUNING.introPauseSec, 0, 0.6),
-    clausePauseSec: clampNum(src.clausePauseSec, DEFAULT_RADIO_TUNING.clausePauseSec, 0, 1.0),
+    introToLocationPauseMs,
+    locationToFaultPauseMs,
+    introSpeedMultiplier: clampNum(
+      src.introSpeedMultiplier,
+      DEFAULT_RADIO_TUNING.introSpeedMultiplier,
+      0.95,
+      1.25,
+    ),
+    introTrailingTrimDb: Math.round(
+      clampNum(src.introTrailingTrimDb, DEFAULT_RADIO_TUNING.introTrailingTrimDb, -45, -15),
+    ),
     rogerDelayMinSec,
     rogerDelayMaxSec,
     speedScale: clampNum(src.speedScale, DEFAULT_RADIO_TUNING.speedScale, 0.7, 1.4),
@@ -173,7 +229,7 @@ export interface RadioCallOptions {
   readonly force?: boolean;
   readonly bypassPoolCap?: boolean;
   readonly delayBeforeMs?: number;
-  readonly tuning?: Partial<RadioTuningConfig>;
+  readonly tuning?: RadioTuningInput;
   readonly isStillRelevant?: () => boolean;
   readonly onStart?: () => void;
   readonly onError?: (reason: string) => void;
@@ -247,44 +303,142 @@ export function splitRadioCallClauses(text: string): string[] {
   return parts.length > 0 ? parts : [trimmed];
 }
 
-const INTROS_LONGEST_FIRST = [...ALL_RADIO_INTRO_CLAUSES].sort((a, b) => b.text.length - a.text.length);
+export type RadioClauseKind = 'intro' | 'roger_opener' | 'location' | 'fault' | 'roger' | 'other';
+
+interface MatchableClause {
+  readonly raw: string;
+  readonly matchText: string;
+  readonly matchLower: string;
+}
+
+const INTROS_LONGEST_FIRST: readonly MatchableClause[] = (() => {
+  const entries: MatchableClause[] = [];
+  const seen = new Set<string>();
+  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
+    for (const candidate of [intro.text, stripTtsMarkup(intro.text)]) {
+      const lower = candidate.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      entries.push({ raw: intro.text, matchText: candidate, matchLower: lower });
+    }
+  }
+  return entries.sort((a, b) => b.matchText.length - a.matchText.length);
+})();
+
+const ROGER_OPENERS_LONGEST_FIRST: readonly MatchableClause[] = [...ALL_RADIO_ROGER_OPENERS]
+  .map((o) => ({ raw: o.text, matchText: o.text, matchLower: o.text.toLowerCase() }))
+  .sort((a, b) => b.matchText.length - a.matchText.length);
+
+const SINGLE_ROGER_SET = new Set(ALL_RADIO_ROGER_CLAUSES.map((r) => r.text.toLowerCase()));
+
+export function computeClauseSynthesisSpeed(
+  baseSpeed: number,
+  clauseKind: RadioClauseKind,
+  tuning: Pick<RadioTuningConfig, 'speedScale' | 'pitchCents' | 'introSpeedMultiplier'>,
+): number {
+  const pitchRatio = Math.pow(2, tuning.pitchCents / 1200);
+  const mult = clauseKind === 'intro' ? tuning.introSpeedMultiplier : 1;
+  if (tuning.pitchCents === 0 && tuning.speedScale === 1 && mult === 1) {
+    return baseSpeed;
+  }
+  return Math.max(0.5, Math.min(2.0, (baseSpeed * tuning.speedScale * mult) / pitchRatio));
+}
+
+export function analyzeRadioClauses(clauses: readonly string[]): {
+  clauses: string[];
+  hasIntroSplit: boolean;
+  clauseKinds: RadioClauseKind[];
+} {
+  if (clauses.length === 3) {
+    const firstLower = clauses[0].trim().toLowerCase();
+    const matchedIntro = INTROS_LONGEST_FIRST.find((i) => i.matchLower === firstLower);
+    if (matchedIntro) {
+      return {
+        clauses: [matchedIntro.raw, clauses[1], clauses[2]],
+        hasIntroSplit: true,
+        clauseKinds: ['intro', 'location', 'fault'],
+      };
+    }
+  }
+  if (clauses.length === 2) {
+    const first = clauses[0].trim();
+    const firstLower = first.toLowerCase();
+    for (const intro of INTROS_LONGEST_FIRST) {
+      const prefix = `${intro.matchLower} `;
+      if (firstLower.startsWith(prefix) && first.length > prefix.length) {
+        const rest = first.slice(intro.matchText.length).trim();
+        if (rest.length > 0) {
+          return {
+            clauses: [intro.raw, rest, clauses[1]],
+            hasIntroSplit: true,
+            clauseKinds: ['intro', 'location', 'fault'],
+          };
+        }
+      }
+    }
+    const matchedOpener = ROGER_OPENERS_LONGEST_FIRST.find((o) => o.matchLower === firstLower);
+    if (matchedOpener) {
+      return {
+        clauses: [matchedOpener.raw, clauses[1]],
+        hasIntroSplit: true,
+        clauseKinds: ['roger_opener', 'location'],
+      };
+    }
+  }
+  if (clauses.length === 1) {
+    const only = clauses[0].trim();
+    const onlyLower = only.toLowerCase();
+    for (const opener of ROGER_OPENERS_LONGEST_FIRST) {
+      const prefix = `${opener.matchLower} `;
+      if (onlyLower.startsWith(prefix) && only.length > prefix.length) {
+        const rest = only.slice(opener.matchText.length).trim();
+        if (rest.length > 0) {
+          return {
+            clauses: [opener.raw, rest],
+            hasIntroSplit: true,
+            clauseKinds: ['roger_opener', 'location'],
+          };
+        }
+      }
+    }
+    if (SINGLE_ROGER_SET.has(onlyLower)) {
+      return {
+        clauses: [only],
+        hasIntroSplit: false,
+        clauseKinds: ['roger'],
+      };
+    }
+  }
+  return {
+    clauses: [...clauses],
+    hasIntroSplit: false,
+    clauseKinds: clauses.map(() => 'other'),
+  };
+}
 
 export function expandIntroLocationClauses(clauses: readonly string[]): {
   clauses: string[];
   hasIntroSplit: boolean;
 } {
-  if (clauses.length === 2) {
-    const first = clauses[0].trim();
-    const firstLower = first.toLowerCase();
-    for (const intro of INTROS_LONGEST_FIRST) {
-      const prefix = `${intro.text.toLowerCase()} `;
-      if (firstLower.startsWith(prefix) && first.length > prefix.length) {
-        const rest = first.slice(intro.text.length).trim();
-        if (rest.length > 0) {
-          return {
-            clauses: [intro.text, rest, clauses[1]],
-            hasIntroSplit: true,
-          };
-        }
-      }
-    }
-  }
-  return { clauses: [...clauses], hasIntroSplit: false };
+  const analyzed = analyzeRadioClauses(clauses);
+  return { clauses: analyzed.clauses, hasIntroSplit: analyzed.hasIntroSplit };
 }
 
-function buildClausePauseArray(
+export function buildClausePauseArray(
   clauseCount: number,
   hasIntroSplit: boolean,
-  tuning: RadioTuningConfig,
+  tuning: Pick<RadioTuningConfig, 'introToLocationPauseMs' | 'locationToFaultPauseMs'>,
 ): number[] {
   const gapCount = Math.max(0, clauseCount - 1);
   if (gapCount === 0) return [];
-  if (hasIntroSplit && gapCount >= 2) {
-    const gaps = [tuning.introPauseSec];
-    for (let i = 1; i < gapCount; i += 1) gaps.push(tuning.clausePauseSec);
+  const introPauseSec = tuning.introToLocationPauseMs / 1000;
+  const locFaultPauseSec = tuning.locationToFaultPauseMs / 1000;
+  if (hasIntroSplit) {
+    const gaps = [introPauseSec];
+    for (let i = 1; i < gapCount; i += 1) gaps.push(locFaultPauseSec);
     return gaps;
   }
-  return Array.from({ length: gapCount }, () => tuning.clausePauseSec);
+  return Array.from({ length: gapCount }, () => locFaultPauseSec);
 }
 
 export interface RadioServiceCallBuild {
@@ -321,7 +475,7 @@ export function buildRadioServiceCall(opts: {
   }
 
   return {
-    text: `${chosenIntro.text} ${locationText} — ${faultText}`,
+    text: `${stripTtsMarkup(chosenIntro.text)} — ${locationText} — ${faultText}`,
     clauses: [chosenIntro.text, locationText, faultText],
     introId: chosenIntro.id,
     locationId: resolveLocationClauseId(opts.themeName, opts.spokenName),
@@ -340,12 +494,63 @@ export function buildRadioServiceCallText(opts: {
   return buildRadioServiceCall(opts).text;
 }
 
-export function buildRadioRogerCallText(rng: () => number = Math.random): string {
+export interface RadioRogerCallOptions {
+  readonly themeName?: string;
+  readonly spokenName?: string;
+  readonly locationFreeChance?: number;
+  readonly rng?: () => number;
+}
+
+export interface RadioRogerCallBuild {
+  readonly text: string;
+  readonly clauses: readonly [string] | readonly [string, string];
+  readonly locationFree: boolean;
+  readonly rogerId: string;
+  readonly locationId?: string;
+}
+
+export function buildRadioRogerCall(opts: RadioRogerCallOptions = {}): RadioRogerCallBuild {
+  const rng = opts.rng ?? Math.random;
+  const chance = clampNum(opts.locationFreeChance, ROGER_LOCATION_FREE_CHANCE, 0, 1);
+  const roll = clampNum(rng(), 0, 0, 0.999999);
+  if (roll < chance) {
+    const idxRaw = clampNum(rng(), 0, 0, 0.999999);
+    const idx = Math.max(
+      0,
+      Math.min(ALL_RADIO_ROGER_CLAUSES.length - 1, Math.floor(idxRaw * ALL_RADIO_ROGER_CLAUSES.length)),
+    );
+    const chosen = ALL_RADIO_ROGER_CLAUSES[idx];
+    return {
+      text: stripTtsMarkup(chosen.text),
+      clauses: [chosen.text],
+      locationFree: true,
+      rogerId: chosen.id,
+    };
+  }
+  const idxRaw = clampNum(rng(), 0, 0, 0.999999);
   const idx = Math.max(
     0,
-    Math.min(ALL_RADIO_ROGER_CLAUSES.length - 1, Math.floor(rng() * ALL_RADIO_ROGER_CLAUSES.length)),
+    Math.min(ALL_RADIO_ROGER_OPENERS.length - 1, Math.floor(idxRaw * ALL_RADIO_ROGER_OPENERS.length)),
   );
-  return ALL_RADIO_ROGER_CLAUSES[idx].text;
+  const opener = ALL_RADIO_ROGER_OPENERS[idx];
+  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
+  const locationText = theme === 'the floor' ? 'on the floor' : `at ${theme}`;
+  return {
+    text: `${stripTtsMarkup(opener.text)} — ${locationText}`,
+    clauses: [opener.text, locationText],
+    locationFree: false,
+    rogerId: opener.id,
+    locationId: resolveLocationClauseId(opts.themeName, opts.spokenName),
+  };
+}
+
+export function buildRadioRogerCallText(
+  optsOrRng?: RadioRogerCallOptions | (() => number),
+): string {
+  if (typeof optsOrRng === 'function') {
+    return buildRadioRogerCall({ rng: optsOrRng }).text;
+  }
+  return buildRadioRogerCall(optsOrRng).text;
 }
 
 export function resolveStaffVoiceId(
@@ -355,21 +560,47 @@ export function resolveStaffVoiceId(
   avoidVoiceId?: string | null,
 ): string | null {
   if (activePool.length === 0) return null;
-  const poolIds = new Set(activePool.map((v) => v.id));
   const existing = bindings.get(staffId);
-  if (existing && poolIds.has(existing) && (existing !== avoidVoiceId || activePool.length === 1)) {
+  if (
+    existing &&
+    isValidRadioVoiceId(existing) &&
+    (existing !== avoidVoiceId || activePool.length === 1)
+  ) {
     return existing;
   }
 
+  const poolIds = new Set(activePool.map((v) => v.id));
   const used = new Set<string>();
+  const assignedVoices: string[] = [];
   for (const [id, vId] of bindings.entries()) {
-    if (id !== staffId && poolIds.has(vId)) used.add(vId);
+    if (id !== staffId) {
+      assignedVoices.push(vId);
+      if (poolIds.has(vId)) used.add(vId);
+    }
   }
-  const candidateUnused = activePool.find((v) => !used.has(v.id) && v.id !== avoidVoiceId);
-  const candidateAvoid = activePool.find((v) => v.id !== avoidVoiceId);
-  const chosen = candidateUnused ?? candidateAvoid ?? activePool[0];
-  bindings.set(staffId, chosen.id);
-  return chosen.id;
+
+  const sortedPool = [...activePool].sort(
+    (a, b) => getRadioVoicePriorityIndex(a.id) - getRadioVoicePriorityIndex(b.id),
+  );
+  const candidateUnused = sortedPool.find((v) => !used.has(v.id) && v.id !== avoidVoiceId);
+  if (candidateUnused) {
+    bindings.set(staffId, candidateUnused.id);
+    return candidateUnused.id;
+  }
+
+  if (activePool.length < RADIO_VOICE_PRIORITY.length) {
+    const candidateAvoid = sortedPool.find((v) => v.id !== avoidVoiceId) ?? sortedPool[0];
+    bindings.set(staffId, candidateAvoid.id);
+    return candidateAvoid.id;
+  }
+
+  const chosen = pickNextRadioVoice({
+    assignedVoices,
+    reservedVoices: avoidVoiceId ? [avoidVoiceId] : undefined,
+    useAllVoices: false,
+  });
+  bindings.set(staffId, chosen);
+  return chosen;
 }
 
 const RECENCY_WEIGHTS: readonly number[] = [0, 0.12, 0.3, 0.55, 0.8];
@@ -454,6 +685,12 @@ export function selectBestNeuralVoice(
   return pickWeightedVoice(voices, recent, (v) => v.id, rng);
 }
 
+function sortByVoicePriority(voices: readonly NeuralRadioVoice[]): NeuralRadioVoice[] {
+  return [...voices].sort(
+    (a, b) => getRadioVoicePriorityIndex(a.id) - getRadioVoicePriorityIndex(b.id),
+  );
+}
+
 export function getEffectiveNeuralVoicePool(
   voices: readonly NeuralRadioVoice[],
   staffCount: number,
@@ -462,7 +699,7 @@ export function getEffectiveNeuralVoicePool(
   if (voices.length === 0) return [];
   if (useAllVoices) return voices;
   const clamped = Math.max(1, Math.min(voices.length, Math.floor(staffCount || 1)));
-  return voices.slice(0, clamped);
+  return sortByVoicePriority(voices).slice(0, clamped);
 }
 
 export function getWarmupNeuralVoicePool(
@@ -476,7 +713,7 @@ export function getWarmupNeuralVoicePool(
   const active = Math.max(1, Math.floor(staffCount || 1));
   const extra = Math.max(0, Math.floor(standbyExtra));
   const clamped = Math.min(voices.length, active + extra);
-  return voices.slice(0, clamped);
+  return sortByVoicePriority(voices).slice(0, clamped);
 }
 
 export function computeRadioVoiceReadiness(params: {
@@ -630,6 +867,35 @@ let lastFloorThemes: string[] = [];
 let trackedFloorClauses: { id: string; text: string }[] = [];
 const staffVoiceBindings = new Map<string, string>();
 
+export function syncRadioStaffRoster(staff: readonly StaffVoiceRecord[]): void {
+  const prevActiveSig = getActiveNeuralVoices()
+    .map((v) => v.id)
+    .join(',');
+  const prevWarmSig = getWarmupNeuralVoices()
+    .map((v) => v.id)
+    .join(',');
+
+  const synced = syncStaffRadioVoices(staff, { useAllVoices: radioUseAllVoices });
+  staffVoiceBindings.clear();
+  for (const [staffId, voiceId] of synced.entries()) {
+    staffVoiceBindings.set(staffId, voiceId);
+  }
+  radioStaffCount = Math.max(1, staff.length);
+
+  const nextActiveSig = getActiveNeuralVoices()
+    .map((v) => v.id)
+    .join(',');
+  const nextWarmSig = getWarmupNeuralVoices()
+    .map((v) => v.id)
+    .join(',');
+  if (nextActiveSig !== prevActiveSig || nextWarmSig !== prevWarmSig) {
+    notifyReadiness();
+    if (!radioUseAllVoices && worker && neuralStatus === 'ready') {
+      prewarmRadioFloor(lastFloorThemes, { replace: true });
+    }
+  }
+}
+
 export function resolveVoiceForStaff(staffId?: string, avoidStaffId?: string): string | null {
   if (!staffId || radioUseAllVoices) return null;
   const avoidVoiceId = avoidStaffId ? staffVoiceBindings.get(avoidStaffId) ?? null : null;
@@ -641,11 +907,42 @@ export function clearStaffVoiceBindings(): void {
 }
 
 function getActiveNeuralVoices(): readonly NeuralRadioVoice[] {
-  return getEffectiveNeuralVoicePool(NEURAL_RADIO_VOICES, radioStaffCount, radioUseAllVoices);
+  if (radioUseAllVoices) return NEURAL_RADIO_VOICES;
+  const byId = new Map(NEURAL_RADIO_VOICES.map((v) => [v.id, v]));
+  const selectedIds = new Set<string>();
+  for (const voiceId of staffVoiceBindings.values()) {
+    if (byId.has(voiceId)) selectedIds.add(voiceId);
+  }
+  const targetCount = Math.max(1, Math.min(NEURAL_RADIO_VOICES.length, Math.floor(radioStaffCount || 1)));
+  for (const id of RADIO_VOICE_PRIORITY) {
+    if (selectedIds.size >= targetCount) break;
+    if (byId.has(id)) selectedIds.add(id);
+  }
+  const pool: NeuralRadioVoice[] = [];
+  for (const id of RADIO_VOICE_PRIORITY) {
+    if (selectedIds.has(id)) {
+      const v = byId.get(id);
+      if (v) pool.push(v);
+    }
+  }
+  return pool;
 }
 
 function getWarmupNeuralVoices(): readonly NeuralRadioVoice[] {
-  return getWarmupNeuralVoicePool(NEURAL_RADIO_VOICES, radioStaffCount, radioUseAllVoices);
+  if (radioUseAllVoices) return NEURAL_RADIO_VOICES;
+  const active = getActiveNeuralVoices();
+  const byId = new Map(NEURAL_RADIO_VOICES.map((v) => [v.id, v]));
+  const standbyIds = pickStandbyRadioVoices(
+    active.map((v) => v.id),
+    RADIO_STANDBY_WARM_VOICES,
+    false,
+  );
+  const out = [...active];
+  for (const id of standbyIds) {
+    const v = byId.get(id);
+    if (v) out.push(v);
+  }
+  return out;
 }
 
 export function getRadioTuning(): RadioTuningConfig {
@@ -663,18 +960,26 @@ function notifyTuning(): void {
   }
 }
 
-export function setRadioTuning(patch: Partial<RadioTuningConfig>): RadioTuningConfig {
+export function setRadioTuning(patch: RadioTuningInput): RadioTuningConfig {
   const loweredMin =
     patch.rogerDelayMaxSec !== undefined &&
     patch.rogerDelayMinSec === undefined &&
     patch.rogerDelayMaxSec < radioTuning.rogerDelayMinSec
       ? Math.max(0, patch.rogerDelayMaxSec)
       : undefined;
-  radioTuning = sanitizeRadioTuning({
+  const useLegacyIntro =
+    patch.introToLocationPauseMs === undefined && patch.introPauseSec !== undefined;
+  const useLegacyLocFault =
+    patch.locationToFaultPauseMs === undefined &&
+    (patch.clausePauseSec !== undefined || patch.clausePauseMs !== undefined);
+  const merged: RadioTuningInput = {
     ...radioTuning,
     ...patch,
+    ...(useLegacyIntro ? { introToLocationPauseMs: undefined } : {}),
+    ...(useLegacyLocFault ? { locationToFaultPauseMs: undefined } : {}),
     ...(loweredMin !== undefined ? { rogerDelayMinSec: loweredMin } : {}),
-  });
+  };
+  radioTuning = sanitizeRadioTuning(merged);
   notifyTuning();
   return getRadioTuning();
 }
@@ -804,10 +1109,10 @@ function notifyStatus(status: NeuralVoiceStatus, error?: string, device?: 'webgp
 }
 
 function notifyCaption(caption: ActiveRadioCaption | null): void {
-  activeCaption = caption;
+  activeCaption = caption ? { ...caption, text: stripTtsMarkup(caption.text) } : null;
   for (const cb of captionListeners) {
     try {
-      cb(caption);
+      cb(activeCaption);
     } catch {
       // Ignore listener errors.
     }
@@ -950,7 +1255,7 @@ async function playBakedCall(
   if (token !== cancelToken || !canSpeakRadio(force)) return true;
   if (isStillRelevant && !isStillRelevant()) return true;
 
-  const combined = spliceAudioBuffers(ctx, locBuf, fltBuf, tuning.clausePauseSec);
+  const combined = spliceAudioBuffers(ctx, locBuf, fltBuf, tuning.locationToFaultPauseMs / 1000);
   const lowFreq = clampNum(voice.low + tuning.highpassHzOffset, 340, 80, 1200);
   const highFreq = clampNum(voice.high + tuning.lowpassHzOffset, 2900, Math.max(lowFreq + 300, 1000), 8000);
   const bus = createRadioBus(ctx, lowFreq, highFreq);
@@ -986,8 +1291,7 @@ async function playBakedCall(
   const closeDur = playRogerBeep(ctx, bus.input, cursor, getAudioPrefs().radioRogerBeep);
   const finishAt = cursor + closeDur;
 
-  const hiss = startHiss(ctx, bus.input, startAt, tuning.hissLevel);
-  hiss.stop(finishAt + 0.02);
+  const hiss = startHiss(ctx, bus.input, startAt, tuning.hissLevel, finishAt + 0.02);
   activeHissSource = hiss;
 
   const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
@@ -1019,34 +1323,47 @@ export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: 
     uniqueThemes.set('loc_the_floor', 'on the floor');
   }
 
-  const allClauses: { id: string; text: string }[] = [];
+  const allClauses: { id: string; text: string; kind: RadioClauseKind }[] = [];
   for (const intro of ALL_RADIO_INTRO_CLAUSES) {
-    allClauses.push({ id: intro.id, text: intro.text });
+    allClauses.push({ id: intro.id, text: intro.text, kind: 'intro' });
   }
   for (const [id, text] of uniqueThemes.entries()) {
-    allClauses.push({ id, text });
+    allClauses.push({ id, text, kind: 'location' });
   }
   for (const flt of ALL_RADIO_FAULT_CLAUSES) {
-    allClauses.push({ id: flt.id, text: flt.text });
+    allClauses.push({ id: flt.id, text: flt.text, kind: 'fault' });
   }
   for (const roger of ALL_RADIO_ROGER_CLAUSES) {
-    allClauses.push({ id: roger.id, text: roger.text });
+    allClauses.push({ id: roger.id, text: roger.text, kind: 'roger' });
   }
-  trackedFloorClauses = allClauses;
+  for (const opener of ALL_RADIO_ROGER_OPENERS) {
+    allClauses.push({ id: opener.id, text: opener.text, kind: 'roger_opener' });
+  }
+  trackedFloorClauses = allClauses.map(({ id, text }) => ({ id, text }));
   notifyReadiness();
 
   if (!worker || neuralStatus !== 'ready') return;
 
   // Warm active staff voices first, then +2 standby reserve voices, voice-by-voice.
   const warmPool = getWarmupNeuralVoices();
-  const items: { voice: string; speed: number; clause: string }[] = [];
+  const items: { voice: string; speed: number; clause: string; trailingThresholdDb?: number }[] = [];
   for (const voice of warmPool) {
     const bakedForVoice = bakedManifest?.clips[voice.id];
     const cachedForVoice = cachedClausesByVoice.get(voice.id);
     for (const c of allClauses) {
       if (bakedForVoice?.[c.id]) continue;
       if (cachedForVoice?.has(c.text)) continue;
-      items.push({ voice: voice.id, speed: voice.speed, clause: c.text });
+      const itemSpeed = computeClauseSynthesisSpeed(voice.speed, c.kind, DEFAULT_RADIO_TUNING);
+      const trailingThresholdDb =
+        c.kind === 'intro' || c.kind === 'roger_opener'
+          ? DEFAULT_RADIO_TUNING.introTrailingTrimDb
+          : undefined;
+      items.push({
+        voice: voice.id,
+        speed: itemSpeed,
+        clause: c.text,
+        ...(trailingThresholdDb !== undefined ? { trailingThresholdDb } : {}),
+      });
     }
   }
   if (items.length > 0) {
@@ -1240,17 +1557,32 @@ function playRogerBeep(
   }
 }
 
-function startHiss(ctx: AudioContext, dest: AudioNode, when: number, level = 0.025): AudioBufferSourceNode {
+function startHiss(
+  ctx: AudioContext,
+  dest: AudioNode,
+  when: number,
+  level = 0.025,
+  stopAt?: number,
+): AudioBufferSourceNode {
   const src = ctx.createBufferSource();
   src.buffer = getNoiseBuffer(ctx);
   src.loop = true;
 
+  const safeLevel = Math.max(0, level);
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(level, when);
-
+  gain.gain.setValueAtTime(0, when);
+  const fadeInEnd = when + 0.005;
+  gain.gain.linearRampToValueAtTime(safeLevel, fadeInEnd);
   src.connect(gain);
   gain.connect(dest);
   src.start(when);
+  if (stopAt !== undefined) {
+    const safeStop = Math.max(fadeInEnd + 0.005, stopAt);
+    const fadeOutStart = Math.max(fadeInEnd, safeStop - 0.01);
+    gain.gain.setValueAtTime(safeLevel, fadeOutStart);
+    gain.gain.linearRampToValueAtTime(0, safeStop);
+    src.stop(safeStop);
+  }
   return src;
 }
 
@@ -1317,8 +1649,11 @@ function synthesizeInWorker(
   voice: NeuralRadioVoice,
   timeoutMs: number,
   effectiveSpeed: number,
+  clauseSpeeds: readonly number[],
+  clauseTrailingTrimDbs: readonly (number | null)[],
   pauseSec: number,
   pauseSecs: readonly number[],
+  markReadyOnComplete: boolean,
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   return new Promise((resolve, reject) => {
     if (!worker || neuralStatus !== 'ready') {
@@ -1327,7 +1662,6 @@ function synthesizeInWorker(
     }
     const id = ++requestCounter;
     let settled = false;
-    const isDefaultSpeed = Math.abs(effectiveSpeed - voice.speed) < 0.001;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -1341,7 +1675,7 @@ function synthesizeInWorker(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (isDefaultSpeed) {
+        if (markReadyOnComplete) {
           for (const c of clauses) markClauseCached(voice.id, c);
         }
         resolve(data);
@@ -1358,6 +1692,8 @@ function synthesizeInWorker(
       id,
       text: clauses.join(' '),
       clauses: [...clauses],
+      clauseSpeeds: [...clauseSpeeds],
+      clauseTrailingTrimDbs: [...clauseTrailingTrimDbs],
       pauseSec,
       pauseSecs: [...pauseSecs],
       voice: voice.id,
@@ -1377,9 +1713,9 @@ async function playNeuralCall(
   isStillRelevant?: () => boolean,
   onStart?: () => void,
 ): Promise<void> {
-  const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
-  const clauses = expanded.clauses;
-  const pauseSecs = buildClausePauseArray(clauses.length, expanded.hasIntroSplit, tuning);
+  const analyzed = analyzeRadioClauses(splitRadioCallClauses(text));
+  const clauses = analyzed.clauses;
+  const pauseSecs = buildClausePauseArray(clauses.length, analyzed.hasIntroSplit, tuning);
   const candidatePool = bypassPoolCap && voiceId ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
   const readyVoiceIds = new Set<string>();
   for (const v of candidatePool) {
@@ -1394,10 +1730,18 @@ async function playNeuralCall(
   recordRecentVoice(recentNeuralVoiceIds, voice.id);
 
   const pitchRatio = Math.pow(2, tuning.pitchCents / 1200);
-  const effectiveSpeed =
-    tuning.pitchCents === 0 && tuning.speedScale === 1
-      ? voice.speed
-      : Math.max(0.5, Math.min(2.0, (voice.speed * tuning.speedScale) / pitchRatio));
+  const baseEffectiveSpeed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
+  const clauseSpeeds = analyzed.clauseKinds.map((kind) =>
+    computeClauseSynthesisSpeed(voice.speed, kind, tuning),
+  );
+  const clauseTrailingTrimDbs = analyzed.clauseKinds.map((kind) =>
+    kind === 'intro' || kind === 'roger_opener' ? tuning.introTrailingTrimDb : null,
+  );
+  const isDefaultTuning =
+    tuning.pitchCents === 0 &&
+    tuning.speedScale === 1 &&
+    Math.abs(tuning.introSpeedMultiplier - DEFAULT_RADIO_TUNING.introSpeedMultiplier) < 0.001 &&
+    Math.round(tuning.introTrailingTrimDb) === DEFAULT_RADIO_TUNING.introTrailingTrimDb;
 
   const timeoutMs =
     force || getAudioPrefs().radioEnhancedVoices
@@ -1407,9 +1751,12 @@ async function playNeuralCall(
     clauses,
     voice,
     timeoutMs,
-    effectiveSpeed,
-    tuning.clausePauseSec,
+    baseEffectiveSpeed,
+    clauseSpeeds,
+    clauseTrailingTrimDbs,
+    tuning.locationToFaultPauseMs / 1000,
     pauseSecs,
+    isDefaultTuning,
   );
   if (token !== cancelToken || !canSpeakRadio(force)) return;
   if (isStillRelevant && !isStillRelevant()) return;
@@ -1453,8 +1800,7 @@ async function playNeuralCall(
   const closeDur = playRogerBeep(ctx, bus.input, cursor, getAudioPrefs().radioRogerBeep);
   const finishAt = cursor + closeDur;
 
-  const hiss = startHiss(ctx, bus.input, startAt, tuning.hissLevel);
-  hiss.stop(finishAt + 0.02);
+  const hiss = startHiss(ctx, bus.input, startAt, tuning.hissLevel, finishAt + 0.02);
   activeHissSource = hiss;
 
   const waitMs = Math.max(0, (finishAt - ctx.currentTime) * 1000) + 150;
@@ -1489,10 +1835,10 @@ function playWebSpeechCall(
       return;
     }
 
-    const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
-    const clauses = expanded.clauses;
-    const pauseSecs = buildClausePauseArray(clauses.length, expanded.hasIntroSplit, tuning);
-    const clausePauseMs = Math.round(tuning.clausePauseSec * 1000);
+    const analyzed = analyzeRadioClauses(splitRadioCallClauses(text));
+    const clauses = analyzed.clauses;
+    const pauseSecs = buildClausePauseArray(clauses.length, analyzed.hasIntroSplit, tuning);
+    const clausePauseMs = tuning.locationToFaultPauseMs;
     void ensureUnlockedAudioContext(force).then((ctx) => {
       if (token !== cancelToken || !canSpeakRadio(force)) {
         resolve();
@@ -1509,7 +1855,7 @@ function playWebSpeechCall(
         activeBus = bus;
         const now = ctx.currentTime + 0.02;
         openDur = playSquelch(ctx, bus.input, now, false);
-        hiss = startHiss(ctx, bus.input, now + openDur, Math.min(0.08, tuning.hissLevel * 0.72));
+        hiss = startHiss(ctx, bus.input, now, Math.min(0.08, tuning.hissLevel * 0.72));
         activeHissSource = hiss;
       }
 
@@ -1585,7 +1931,7 @@ function playWebSpeechCall(
           finish();
           return;
         }
-        const utterance = new SpeechSynthesisUtterance(clauses[index]);
+        const utterance = new SpeechSynthesisUtterance(stripTtsMarkup(clauses[index]));
         if (chosenVoice) {
           utterance.voice = chosenVoice;
           utterance.lang = chosenVoice.lang;
@@ -1611,7 +1957,7 @@ function playWebSpeechCall(
           activeClauseTimer = setTimeout(() => {
             activeClauseTimer = null;
             speakClause(nextIdx);
-          }, Math.round((pauseSecs[index] ?? tuning.clausePauseSec) * 1000)) as unknown as number;
+          }, Math.round((pauseSecs[index] ?? tuning.locationToFaultPauseMs / 1000) * 1000)) as unknown as number;
         };
         utterance.onerror = finish;
         activeUtterance = utterance;
@@ -1831,7 +2177,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
           : [];
 
       // Unified speaker pool: instant baked clips + warm cached Kokoro voices (within active staff/debug pool).
-      const clauses = expandIntroLocationClauses(splitRadioCallClauses(trimmed)).clauses;
+      const clauses = analyzeRadioClauses(splitRadioCallClauses(trimmed)).clauses;
       const activePool = getActiveNeuralVoices();
       const warmNeuralVoices =
         neuralStatus === 'ready' && worker && !(bypassPoolCap && opts.voiceId)

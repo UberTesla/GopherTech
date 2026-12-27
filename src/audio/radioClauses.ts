@@ -4,26 +4,47 @@ import type { FaultId } from '../sim/types';
 
 export interface RadioClauseDef {
   readonly id: string;
-  readonly kind: 'intro' | 'location' | 'fault' | 'roger';
+  readonly kind: 'intro' | 'location' | 'fault' | 'roger' | 'roger_opener';
   readonly text: string;
   readonly label?: string;
 }
 
+export const ROGER_LOCATION_FREE_CHANCE = 0.55;
+
+/**
+ * Strips Kokoro misaki inline stress/phoneme markup (e.g. `[tech](+1)` or
+ * `[now](-1)`) into plain display text and collapses stray whitespace.
+ */
+export function stripTtsMarkup(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\((?:[+-]?\d+(?:\.\d+)?|\/[^/]*\/)\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export const ALL_RADIO_ROGER_CLAUSES: readonly RadioClauseDef[] = [
-  { id: 'roger_copy_omw', kind: 'roger', text: 'Copy that, on my way.', label: 'Copy that, on my way.' },
-  { id: 'roger_heading_over', kind: 'roger', text: 'Roger, heading over now.', label: 'Roger, heading over now.' },
-  { id: 'roger_ten_four', kind: 'roger', text: 'Ten-four, on my way.', label: 'Ten-four, on my way.' },
-  { id: 'roger_got_it', kind: 'roger', text: "Copy, I've got it.", label: "Copy, I've got it." },
-  { id: 'roger_heading_there', kind: 'roger', text: 'Got it, heading there now.', label: 'Got it, heading there now.' },
+  { id: 'roger_copy_omw', kind: 'roger', text: 'Copy, on my way.', label: 'Copy, on my way.' },
+  { id: 'roger_ten_four_over', kind: 'roger', text: 'Ten-four, heading over.', label: 'Ten-four, heading over.' },
+  { id: 'roger_got_it', kind: 'roger', text: "Roger, I've got it.", label: "Roger, I've got it." },
+  { id: 'roger_en_route', kind: 'roger', text: 'Copy that, en route.', label: 'Copy that, en route.' },
+  { id: 'roger_omw_now', kind: 'roger', text: 'On my way now.', label: 'On my way now.' },
+  { id: 'roger_heading_out', kind: 'roger', text: 'Got it, heading out.', label: 'Got it, heading out.' },
+];
+
+export const ALL_RADIO_ROGER_OPENERS: readonly RadioClauseDef[] = [
+  { id: 'roger_open_copy_that', kind: 'roger_opener', text: 'Copy that.', label: 'Copy that.' },
+  { id: 'roger_open_roger', kind: 'roger_opener', text: 'Roger.', label: 'Roger.' },
+  { id: 'roger_open_ten_four', kind: 'roger_opener', text: 'Ten-four.', label: 'Ten-four.' },
+  { id: 'roger_open_got_it', kind: 'roger_opener', text: 'Got it.', label: 'Got it.' },
 ];
 
 export const ALL_RADIO_INTRO_CLAUSES: readonly RadioClauseDef[] = [
-  { id: 'intro_slot_tech_needed', kind: 'intro', text: 'Slot tech needed', label: 'Slot tech needed' },
-  { id: 'intro_service_call', kind: 'intro', text: 'Service call', label: 'Service call' },
-  { id: 'intro_need_a_tech', kind: 'intro', text: 'Need a tech', label: 'Need a tech' },
-  { id: 'intro_can_i_get_a_tech', kind: 'intro', text: 'Can I get a tech', label: 'Can I get a tech' },
-  { id: 'intro_tech_requested', kind: 'intro', text: 'Tech requested', label: 'Tech requested' },
-  { id: 'intro_need_a_slot_tech', kind: 'intro', text: 'Need a slot tech', label: 'Need a slot tech' },
+  { id: 'intro_hey_slot_tech', kind: 'intro', text: 'Hey, slot [tech](+1)?', label: 'Hey, slot tech?' },
+  { id: 'intro_floor_to_tech', kind: 'intro', text: 'Floor to tech.', label: 'Floor to tech.' },
+  { id: 'intro_hey_need_tech', kind: 'intro', text: 'Hey, need a [tech](+1).', label: 'Hey, need a tech.' },
+  { id: 'intro_tech_needed_floor', kind: 'intro', text: 'Tech needed on floor.', label: 'Tech needed on floor.' },
+  { id: 'intro_dispatch_slot_tech', kind: 'intro', text: 'Dispatch to slot tech.', label: 'Dispatch to slot tech.' },
+  { id: 'intro_heads_up_slot_tech', kind: 'intro', text: 'Heads up, slot tech.', label: 'Heads up, slot tech.' },
 ];
 
 const FAULT_CLAUSE_LIST: readonly { readonly faultId: FaultId; readonly text: string }[] = [
@@ -108,6 +129,7 @@ export const ALL_RADIO_CLAUSES: readonly RadioClauseDef[] = [
   ...ALL_RADIO_LOCATION_CLAUSES,
   ...ALL_RADIO_FAULT_CLAUSES,
   ...ALL_RADIO_ROGER_CLAUSES,
+  ...ALL_RADIO_ROGER_OPENERS,
 ];
 
 const LOCATION_IDS = new Set(ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id));
