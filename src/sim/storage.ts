@@ -114,6 +114,7 @@ export function saveWorld(
       ...state,
       variant: resolvedVariant,
       events: [],
+      radioEvents: [],
       paState: undefined,
     };
     const envelope: SavedWorldEnvelope = {
@@ -220,6 +221,7 @@ export function loadWorld(
       techs: parsed.state.techs.map(ensureTechHierarchyFields),
       patrons: parsed.state.patrons.map(ensurePatronTask31Fields),
       events: [],
+      radioEvents: [],
     });
   } catch {
     return null;

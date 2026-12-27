@@ -10,6 +10,7 @@ import {
   ALL_RADIO_FAULT_CLAUSES,
   ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
+  ALL_RADIO_ROGER_CLAUSES,
   resolveFaultClauseId,
   resolveLocationClauseId,
 } from './radioClauses';
@@ -138,10 +139,12 @@ export interface ActiveRadioCaption {
   readonly engine: 'neural' | 'webspeech';
   readonly voiceLabel?: string;
   readonly voiceRole?: string;
+  readonly speakerName?: string;
 }
 
 export interface RadioCallOptions {
   readonly voiceId?: string | null;
+  readonly speakerName?: string;
   readonly themeName?: string;
   readonly spokenName?: string;
   readonly faultId?: FaultId | null;
@@ -312,6 +315,38 @@ export function buildRadioServiceCallText(opts: {
   rng?: () => number;
 }): string {
   return buildRadioServiceCall(opts).text;
+}
+
+export function buildRadioRogerCallText(rng: () => number = Math.random): string {
+  const idx = Math.max(
+    0,
+    Math.min(ALL_RADIO_ROGER_CLAUSES.length - 1, Math.floor(rng() * ALL_RADIO_ROGER_CLAUSES.length)),
+  );
+  return ALL_RADIO_ROGER_CLAUSES[idx].text;
+}
+
+export function resolveStaffVoiceId(
+  staffId: string,
+  activePool: readonly NeuralRadioVoice[],
+  bindings: Map<string, string>,
+  avoidVoiceId?: string | null,
+): string | null {
+  if (activePool.length === 0) return null;
+  const poolIds = new Set(activePool.map((v) => v.id));
+  const existing = bindings.get(staffId);
+  if (existing && poolIds.has(existing) && (existing !== avoidVoiceId || activePool.length === 1)) {
+    return existing;
+  }
+
+  const used = new Set<string>();
+  for (const [id, vId] of bindings.entries()) {
+    if (id !== staffId && poolIds.has(vId)) used.add(vId);
+  }
+  const candidateUnused = activePool.find((v) => !used.has(v.id) && v.id !== avoidVoiceId);
+  const candidateAvoid = activePool.find((v) => v.id !== avoidVoiceId);
+  const chosen = candidateUnused ?? candidateAvoid ?? activePool[0];
+  bindings.set(staffId, chosen.id);
+  return chosen.id;
 }
 
 const RECENCY_WEIGHTS: readonly number[] = [0, 0.12, 0.3, 0.55, 0.8];
@@ -568,6 +603,17 @@ let radioUseAllVoices = false;
 let radioTuning: RadioTuningConfig = { ...DEFAULT_RADIO_TUNING };
 let lastFloorThemes: string[] = [];
 let trackedFloorClauses: { id: string; text: string }[] = [];
+const staffVoiceBindings = new Map<string, string>();
+
+export function resolveVoiceForStaff(staffId?: string, avoidStaffId?: string): string | null {
+  if (!staffId || radioUseAllVoices) return null;
+  const avoidVoiceId = avoidStaffId ? staffVoiceBindings.get(avoidStaffId) ?? null : null;
+  return resolveStaffVoiceId(staffId, getActiveNeuralVoices(), staffVoiceBindings, avoidVoiceId);
+}
+
+export function clearStaffVoiceBindings(): void {
+  staffVoiceBindings.clear();
+}
 
 function getActiveNeuralVoices(): readonly NeuralRadioVoice[] {
   return getEffectiveNeuralVoicePool(NEURAL_RADIO_VOICES, radioStaffCount, radioUseAllVoices);
@@ -849,6 +895,7 @@ async function playBakedCall(
   token: number,
   force: boolean,
   tuning: RadioTuningConfig,
+  speakerName?: string,
   isStillRelevant?: () => boolean,
 ): Promise<boolean> {
   const locFile = bakedManifest?.clips[voice.id]?.[locId];
@@ -874,7 +921,13 @@ async function playBakedCall(
   activeBus = bus;
 
   const bakedRole = NEURAL_RADIO_VOICES.find((v) => v.id === voice.id)?.role;
-  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id, ...(bakedRole ? { voiceRole: bakedRole } : {}) });
+  notifyCaption({
+    text,
+    engine: 'neural',
+    voiceLabel: voice.id,
+    ...(bakedRole ? { voiceRole: bakedRole } : {}),
+    ...(speakerName ? { speakerName } : {}),
+  });
 
   let cursor = ctx.currentTime + 0.03;
   const startAt = cursor;
@@ -938,6 +991,9 @@ export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: 
   }
   for (const flt of ALL_RADIO_FAULT_CLAUSES) {
     allClauses.push({ id: flt.id, text: flt.text });
+  }
+  for (const roger of ALL_RADIO_ROGER_CLAUSES) {
+    allClauses.push({ id: roger.id, text: roger.text });
   }
   trackedFloorClauses = allClauses;
   notifyReadiness();
@@ -1271,6 +1327,7 @@ async function playNeuralCall(
   force: boolean,
   tuning: RadioTuningConfig,
   bypassPoolCap: boolean,
+  speakerName?: string,
   isStillRelevant?: () => boolean,
 ): Promise<void> {
   const expanded = expandIntroLocationClauses(splitRadioCallClauses(text));
@@ -1323,7 +1380,13 @@ async function playNeuralCall(
   copy.set(samples);
   buffer.copyToChannel(copy, 0);
 
-  notifyCaption({ text, engine: 'neural', voiceLabel: voice.id, voiceRole: voice.role });
+  notifyCaption({
+    text,
+    engine: 'neural',
+    voiceLabel: voice.id,
+    voiceRole: voice.role,
+    ...(speakerName ? { speakerName } : {}),
+  });
 
   let cursor = ctx.currentTime + 0.03;
   const startAt = cursor;
@@ -1359,7 +1422,13 @@ async function playNeuralCall(
   });
 }
 
-function playWebSpeechCall(text: string, token: number, force: boolean, tuning: RadioTuningConfig): Promise<void> {
+function playWebSpeechCall(
+  text: string,
+  token: number,
+  force: boolean,
+  tuning: RadioTuningConfig,
+  speakerName?: string,
+): Promise<void> {
   return new Promise((resolve) => {
     if (
       token !== cancelToken ||
@@ -1411,7 +1480,12 @@ function playWebSpeechCall(text: string, token: number, force: boolean, tuning: 
         recordRecentVoice(recentOsVoiceURIs, chosenVoice.voiceURI);
       }
 
-      notifyCaption({ text, engine: 'webspeech', ...(chosenVoice ? { voiceLabel: chosenVoice.name } : {}) });
+      notifyCaption({
+        text,
+        engine: 'webspeech',
+        ...(chosenVoice ? { voiceLabel: chosenVoice.name } : {}),
+        ...(speakerName ? { speakerName } : {}),
+      });
 
       let finished = false;
       const finish = (): void => {
@@ -1734,12 +1808,13 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
               token,
               force,
               tuning,
+              opts.speakerName,
               () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
             );
             if (ok) return;
           } else {
             try {
-              await playNeuralCall(trimmed, chosen.id, token, force, tuning, false, () =>
+              await playNeuralCall(trimmed, chosen.id, token, force, tuning, false, opts.speakerName, () =>
                 !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
               );
               return;
@@ -1762,6 +1837,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
             force,
             tuning,
             bypassPoolCap,
+            opts.speakerName,
             () => !signal.cancelled && (!opts.isStillRelevant || opts.isStillRelevant()),
           );
           return;
@@ -1782,7 +1858,7 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         return;
       }
       if (signal.cancelled || token !== cancelToken || !canSpeakRadio(force)) return;
-      await playWebSpeechCall(trimmed, token, force, tuning);
+      await playWebSpeechCall(trimmed, token, force, tuning, opts.speakerName);
     },
   }).then(() => undefined);
 }

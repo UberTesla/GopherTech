@@ -1,5 +1,6 @@
 import type { ActiveFloorEvent, FaultId, FloorEventId, SimState } from './types';
 import { appendFloorLog } from './activityLog';
+import { createTicketDispatchFields } from './dispatchConfig';
 import { FAULTS_BY_ID } from './faults';
 import { emitPaLine } from './flavor';
 import { emitFloorEvent } from './floorActions';
@@ -75,7 +76,7 @@ function applyPowerFlicker(state: SimState, rng: () => number): number {
         status: 'OPEN',
         assignedTechId: null,
         createdAtSec: state.elapsedSec,
-        assignedRole: def.initialRole,
+        ...createTicketDispatchFields(state, faultId),
         escalated: false,
       });
     }

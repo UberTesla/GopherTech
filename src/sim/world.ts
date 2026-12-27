@@ -21,7 +21,27 @@ import {
   kickGuestFromMachine,
 } from './guests';
 import { COMPLIANCE_TUNING, tickInspector } from './compliance';
+import { createTicketDispatchFields } from './dispatchConfig';
 import { tickRepeatCalls } from './deepDiagnostics';
+export {
+  ATTENDANT_TOGGLEABLE_FAULTS,
+  DEFAULT_ATTENDANT_RESPONSIBILITIES,
+  DISPATCH_TUNING,
+  FAULT_DISPATCH_META,
+  canAttendantHandleFault,
+  createTicketDispatchFields,
+  emitSimRadioEvent,
+  getEffectiveAttendantResponsibilities,
+  getTechRoleForFault,
+  hasOnDutyAttendantForTriage,
+  isAttendantFirstDispatchEnabled,
+  isFaultToggleableForAttendant,
+  resetDispatchResponsibilities,
+  setAttendantFirstDispatch,
+  setAttendantResponsibility,
+  shouldStartAttendantTriage,
+} from './dispatchConfig';
+export type { FaultDispatchMeta } from './dispatchConfig';
 import { DEBUG_CONFIG } from './debug';
 import { DISCIPLINE_LABELS, fireStaff, getTerminationDisputeRisk } from './hrCompliance';
 import { FAULTS_BY_ID } from './faults';
@@ -860,7 +880,7 @@ export function tickWorld(
           status: 'OPEN',
           assignedTechId: null,
           createdAtSec: state.elapsedSec,
-          assignedRole: FAULTS_BY_ID[result.machine.activeFaultId].initialRole,
+          ...createTicketDispatchFields(state, result.machine.activeFaultId),
           escalated: false,
         });
         emitPaLine(state, 'chaos', { priority: 'low', rng });

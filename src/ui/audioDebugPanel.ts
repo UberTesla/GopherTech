@@ -2,6 +2,7 @@ import './audioDebugPanel.css';
 import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
+  buildRadioRogerCallText,
   buildRadioServiceCallText,
   getActiveRadioCaption,
   getRadioReadinessSnapshot,
@@ -312,6 +313,18 @@ export function createAudioDebugPanel(callbacks: AudioDebugPanelCallbacks): Audi
   phraseBtns.append(
     makeBtn('Speak Theme + Tilt', () => speakThemeForVoice(selectedVoiceId), 'accent'),
     makeBtn('Speak Custom', () => speakCustomForVoice(selectedVoiceId), 'ok'),
+    makeBtn(
+      'Speak Tech Roger',
+      () => {
+        void speakRadioCall(buildRadioRogerCallText(), {
+          voiceId: selectedVoiceId,
+          speakerName: 'Tech',
+          bypassPoolCap: true,
+          force: true,
+          onError: (reason) => callbacks.onAnnounce?.(`[AUDIO LAB] ${reason}`),
+        });
+      },
+    ),
   );
   phraseSec.append(voiceSelect, introSelect, tfRow, customInput, presetRow, phraseBtns);
 

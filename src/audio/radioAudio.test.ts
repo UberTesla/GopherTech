@@ -4,6 +4,7 @@ import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
   RADIO_STANDBY_WARM_VOICES,
+  buildRadioRogerCallText,
   buildRadioServiceCall,
   buildRadioServiceCallText,
   computeRadioVoiceReadiness,
@@ -25,6 +26,7 @@ import {
   previewRogerBeep,
   prewarmRadioFloor,
   resetRadioTuning,
+  resolveStaffVoiceId,
   sanitizeRadioTuning,
   selectBestNeuralVoice,
   setRadioStaffCount,
@@ -38,6 +40,7 @@ import {
   ALL_RADIO_FAULT_CLAUSES,
   ALL_RADIO_INTRO_CLAUSES,
   ALL_RADIO_LOCATION_CLAUSES,
+  ALL_RADIO_ROGER_CLAUSES,
   resolveFaultClauseId,
   resolveLocationClauseId,
 } from './radioClauses';
@@ -253,8 +256,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
     expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
-    expect(snap.clausesPerVoice).toBe(19); // 6 intros + Dragon Link + the floor (2) + 11 faults
-    expect(snap.targetClauses).toBe(6 * 19);
+    expect(snap.clausesPerVoice).toBe(24); // 6 intros + Dragon Link + the floor (2) + 11 faults + 5 rogers
+    expect(snap.targetClauses).toBe(6 * 24);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
@@ -262,7 +265,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.activePoolSize).toBe(27);
     expect(snap.warmPoolSize).toBe(27);
     expect(snap.standbyTargetVoices).toBe(0);
-    expect(snap.targetClauses).toBe(27 * 19);
+    expect(snap.targetClauses).toBe(27 * 24);
 
     // Reset module flags cleanly for any subsequent test
     setRadioUseAllVoices(false);
@@ -375,16 +378,19 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(getNeuralVoiceStatus().status).toBe('off');
   });
 
-  it('derives exhaustive unique radio intro, location, and fault clauses for pre-baking', () => {
+  it('derives exhaustive unique radio intro, location, fault, and roger clauses for pre-baking', () => {
     expect(ALL_RADIO_INTRO_CLAUSES.length).toBe(6);
     expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
     expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
+    expect(ALL_RADIO_ROGER_CLAUSES.length).toBe(5);
     const allIds = [
       ...ALL_RADIO_INTRO_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id),
       ...ALL_RADIO_FAULT_CLAUSES.map((c) => c.id),
+      ...ALL_RADIO_ROGER_CLAUSES.map((c) => c.id),
     ];
     expect(new Set(allIds).size).toBe(allIds.length);
+    expect(ALL_RADIO_ROGER_CLAUSES.map((c) => c.text)).toContain(buildRadioRogerCallText(() => 0));
     expect(ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === 'loc_the_floor')?.text).toBe('on the floor');
     expect(ALL_RADIO_LOCATION_CLAUSES.find((c) => c.id === 'loc_dragons_pearl')?.text).toBe("at Dragon's Pearl");
 
@@ -396,6 +402,22 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(resolveFaultClauseId('BILL_VAL_JAM')).toBe('flt_bill_val_jam');
     expect(resolveFaultClauseId('PSU_FAULT')).toBe('flt_psu_fault');
     expect(resolveFaultClauseId(null)).toBe('flt_service_tilt');
+  });
+
+  it('binds staff members to stable distinct voices and avoids matching the caller voice', () => {
+    const pool = NEURAL_RADIO_VOICES.slice(0, 4);
+    const bindings = new Map<string, string>();
+    const vAtt = resolveStaffVoiceId('att-1', pool, bindings);
+    const vTech = resolveStaffVoiceId('tech-1', pool, bindings, vAtt);
+    expect(vAtt).toBe(pool[0].id);
+    expect(vTech).toBe(pool[1].id);
+    expect(vTech).not.toBe(vAtt);
+    // Stable on repeat calls
+    expect(resolveStaffVoiceId('att-1', pool, bindings)).toBe(vAtt);
+    expect(resolveStaffVoiceId('tech-1', pool, bindings, vAtt)).toBe(vTech);
+    // Reassigns cleanly if avoiding the current voice
+    expect(resolveStaffVoiceId('tech-2', pool, bindings, pool[0].id)).toBe(pool[2].id);
+    expect(resolveStaffVoiceId('x', [], bindings)).toBeNull();
   });
 
   it('refuses low-quality Web Speech fallback when radioEnhancedVoices is enabled', async () => {

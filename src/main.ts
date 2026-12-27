@@ -3,6 +3,7 @@ import Phaser from 'phaser';
 import './ui/styles.css';
 import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import {
+  buildRadioRogerCallText,
   buildRadioServiceCallText,
   disableNeuralVoices,
   enableNeuralVoices,
@@ -11,6 +12,7 @@ import {
   onRadioStatusChange,
   previewRogerBeep,
   prewarmRadioFloor,
+  resolveVoiceForStaff,
   setRadioStaffCount,
   setRadioUseAllVoices,
   speakRadioCall,
@@ -151,6 +153,7 @@ import {
   resizeRoom,
   resolveVariantFromUrl,
   requestMachineAudit,
+  resetDispatchResponsibilities,
   restoreDonorMachine,
   returnRoomToBlueprint,
   rotateCabinet,
@@ -160,6 +163,8 @@ import {
   runDiagnosticAction,
   runInternalAudit,
   scheduleInspector,
+  setAttendantFirstDispatch,
+  setAttendantResponsibility,
   setAutoRestockEnabled,
   setCabinetParHold,
   setFloorPolicy,
@@ -763,6 +768,18 @@ export const hud = initHud({
     if (res.ok) gameScene.notifyHud();
     return res;
   },
+  onSetAttendantFirstDispatch: (enabled) => {
+    setAttendantFirstDispatch(gameScene.getSimState(), enabled);
+    gameScene.notifyHud();
+  },
+  onSetAttendantResponsibility: (faultId, attendantHandles) => {
+    setAttendantResponsibility(gameScene.getSimState(), faultId, attendantHandles);
+    gameScene.notifyHud();
+  },
+  onResetDispatchResponsibilities: () => {
+    resetDispatchResponsibilities(gameScene.getSimState());
+    gameScene.notifyHud();
+  },
   onStartPlaceRoom: (roomId) => {
     const def = CASINO_ROOM_DEFS[roomId];
     activeRoomId = roomId;
@@ -1299,19 +1316,31 @@ export const hud = initHud({
   },
 });
 
-gameScene.setMachineFaultHandler((machine) => {
-  const line = buildRadioServiceCallText({
-    themeName: machine.themeName,
-    spokenName: machine.spokenName,
-    faultId: machine.activeFaultId,
-  });
-  void speakRadioCall(line, {
-    themeName: machine.themeName,
-    spokenName: machine.spokenName,
-    faultId: machine.activeFaultId,
-    isStillRelevant: () =>
-      gameScene.getSimState().machines.some((m) => m.id === machine.id && m.state === 'FAULTED'),
-  });
+gameScene.setRadioEventHandler((ev) => {
+  if (ev.kind === 'call_tech') {
+    const line = buildRadioServiceCallText({
+      themeName: ev.themeName,
+      spokenName: ev.spokenName,
+      faultId: ev.faultId,
+    });
+    void speakRadioCall(line, {
+      voiceId: resolveVoiceForStaff(ev.speakerStaffId),
+      speakerName: ev.speakerName,
+      themeName: ev.themeName,
+      spokenName: ev.spokenName,
+      faultId: ev.faultId,
+      isStillRelevant: () =>
+        gameScene.getSimState().machines.some((m) => m.id === ev.machineId && m.state === 'FAULTED'),
+    });
+  } else {
+    const line = buildRadioRogerCallText();
+    void speakRadioCall(line, {
+      voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),
+      speakerName: ev.speakerName,
+      isStillRelevant: () =>
+        gameScene.getSimState().tickets.some((t) => t.machineId === ev.machineId && t.status !== 'RESOLVED'),
+    });
+  }
 });
 
 gameScene.setProjectionChangeHandler((mode) => {

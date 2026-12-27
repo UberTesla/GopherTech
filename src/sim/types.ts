@@ -183,6 +183,27 @@ export interface FaultDef {
 
 export type TicketStatus = 'OPEN' | 'ASSIGNED' | 'RESOLVED';
 
+export type TicketTriageStatus =
+  | 'PENDING_ATTENDANT'
+  | 'ATTENDANT_ASSESSING'
+  | 'HANDLED_BY_ATTENDANT'
+  | 'CALLED_TECH';
+
+export type SimRadioEventKind = 'call_tech' | 'tech_roger';
+
+export interface SimRadioEvent {
+  readonly id: string;
+  readonly kind: SimRadioEventKind;
+  readonly machineId: string;
+  readonly themeName?: string;
+  readonly spokenName?: string;
+  readonly faultId: FaultId;
+  readonly speakerStaffId: string;
+  readonly speakerName: string;
+  readonly speakerRole: StaffRole;
+  readonly callerStaffId?: string;
+}
+
 export interface Ticket {
   id: string;
   machineId: string;
@@ -196,6 +217,9 @@ export interface Ticket {
   escalated?: boolean;
   needsEscalation?: boolean;
   escalatedByTechId?: string;
+  triageStatus?: TicketTriageStatus;
+  calledByStaffId?: string;
+  rogerSent?: boolean;
 }
 
 export type MealRole = StaffRole | 'inspector' | 'player';
@@ -829,6 +853,9 @@ export interface SimState {
   patrons: Patron[];
   tickets: Ticket[];
   events: SimEvent[];
+  radioEvents?: SimRadioEvent[];
+  attendantFirstDispatch?: boolean;
+  attendantResponsibilities?: Partial<Record<FaultId, boolean>>;
   partsInventory: Record<PartType, PartStock>;
   partOrders: PartOrder[];
   partParLevels?: Partial<Record<PartType, number>>;

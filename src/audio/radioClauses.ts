@@ -4,10 +4,18 @@ import type { FaultId } from '../sim/types';
 
 export interface RadioClauseDef {
   readonly id: string;
-  readonly kind: 'intro' | 'location' | 'fault';
+  readonly kind: 'intro' | 'location' | 'fault' | 'roger';
   readonly text: string;
   readonly label?: string;
 }
+
+export const ALL_RADIO_ROGER_CLAUSES: readonly RadioClauseDef[] = [
+  { id: 'roger_copy_omw', kind: 'roger', text: 'Copy that, on my way.', label: 'Copy that, on my way.' },
+  { id: 'roger_heading_over', kind: 'roger', text: 'Roger, heading over now.', label: 'Roger, heading over now.' },
+  { id: 'roger_ten_four', kind: 'roger', text: 'Ten-four, on my way.', label: 'Ten-four, on my way.' },
+  { id: 'roger_got_it', kind: 'roger', text: "Copy, I've got it.", label: "Copy, I've got it." },
+  { id: 'roger_heading_there', kind: 'roger', text: 'Got it, heading there now.', label: 'Got it, heading there now.' },
+];
 
 export const ALL_RADIO_INTRO_CLAUSES: readonly RadioClauseDef[] = [
   { id: 'intro_slot_tech_needed', kind: 'intro', text: 'Slot tech needed', label: 'Slot tech needed' },
@@ -99,6 +107,7 @@ export const ALL_RADIO_CLAUSES: readonly RadioClauseDef[] = [
   ...ALL_RADIO_INTRO_CLAUSES,
   ...ALL_RADIO_LOCATION_CLAUSES,
   ...ALL_RADIO_FAULT_CLAUSES,
+  ...ALL_RADIO_ROGER_CLAUSES,
 ];
 
 const LOCATION_IDS = new Set(ALL_RADIO_LOCATION_CLAUSES.map((c) => c.id));

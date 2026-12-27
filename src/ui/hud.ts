@@ -21,7 +21,7 @@ import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
 import { SAVE_KEY } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FaultId, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
 import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
@@ -34,6 +34,7 @@ import { createDebugPanel } from './debugPanel';
 import type { DebugPanelCallbacks } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
 import { createDisciplineLogView } from './disciplineLogView';
+import { createDispatchPanel } from './dispatchPanel';
 import { createEntityCard } from './entityCard';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
@@ -164,6 +165,9 @@ export interface HudCallbacks {
   onSetRadioEnhancedVoices?: (enabled: boolean) => void;
   onSetRadioRogerBeep?: (style: RadioRogerBeep) => void;
   onTestRadio?: () => void;
+  onSetAttendantFirstDispatch?: (enabled: boolean) => void;
+  onSetAttendantResponsibility?: (faultId: FaultId, attendantHandles: boolean) => void;
+  onResetDispatchResponsibilities?: () => void;
   variant?: GameVariant;
   debugCallbacks?: DebugPanelCallbacks;
   initialSpeed?: SimSpeed;
@@ -212,7 +216,7 @@ const HUD_CONFIG = {
   statusClearDelayMs: 3500,
 } as const;
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.47.9';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.48.0';
 const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
 
 const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -435,10 +439,13 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       return;
     }
     radioTextEl.textContent = cap.text;
-    if (cap.voiceLabel) {
-      radioVoiceBadge.textContent = cap.voiceLabel;
+    const badgeParts: string[] = [];
+    if (cap.speakerName) badgeParts.push(cap.speakerName);
+    if (cap.voiceLabel) badgeParts.push(cap.voiceLabel);
+    if (badgeParts.length > 0) {
+      radioVoiceBadge.textContent = badgeParts.join(' · ');
       radioVoiceBadge.hidden = false;
-      radioTickerEl.dataset.tooltipTitle = cap.voiceLabel;
+      radioTickerEl.dataset.tooltipTitle = badgeParts.join(' · ');
       radioTickerEl.dataset.tooltip = cap.voiceRole
         ? `${cap.voiceRole} · Click to silence radio`
         : `${cap.engine === 'neural' ? 'Enhanced voice' : 'Browser voice'} · Click to silence radio`;
@@ -917,14 +924,30 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   opsDrawer.body.append(opsTabs, ticketQueue.element, partsPanel.element, analyticsPanel.element, floorLogView.element);
   selectOpsTab('tickets');
 
-  // Drawer 4: Policies & Compliance (Policies | Audits)
+  // Drawer 4: Policies & Compliance (Policies | Dispatch | Audits)
   const policiesDrawer = drawers.createDrawer('hud-drawer-policies', 'Policies');
-  const policiesTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-2');
+  const policiesTabs = createEl('div', 'hud-drawer-tabs hud-drawer-tabs-3');
   const policiesMainTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Policies');
+  const dispatchTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Dispatch');
   const auditsTabBtn = createEl('button', 'hud-btn hud-drawer-tab', 'Audits (0)');
-  policiesMainTabBtn.type = auditsTabBtn.type = 'button';
+  policiesMainTabBtn.type = dispatchTabBtn.type = auditsTabBtn.type = 'button';
   policiesMainTabBtn.dataset.tooltip = 'Toggle floor automation & compliance policies using Management Bandwidth';
+  dispatchTabBtn.dataset.tooltip = 'Assign which tilts attendants handle silently vs. radio a slot tech';
   auditsTabBtn.dataset.tooltip = 'Review past internal and Gaming audit reports';
+  const dispatchPanel = createDispatchPanel({
+    onSetAttendantFirstDispatch: (enabled) => {
+      callbacks.onSetAttendantFirstDispatch?.(enabled);
+      announce(enabled ? 'Attendant-first triage enabled' : 'Attendant-first triage disabled');
+    },
+    onSetAttendantResponsibility: (faultId, att) => {
+      callbacks.onSetAttendantResponsibility?.(faultId, att);
+      announce(`Updated ${faultId.replaceAll('_', ' ')} -> ${att ? 'Attendant' : 'Tech'}`);
+    },
+    onResetDefaults: () => {
+      callbacks.onResetDispatchResponsibilities?.();
+      announce('Reset dispatch responsibilities to defaults');
+    },
+  });
   const auditLogView = createAuditLogView({
     onOpenReport: (report) => auditReportModal.open(report, latestSweepContext),
   });
@@ -961,16 +984,19 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     },
     onFocusMachine: focusMachineFromDrawer,
   });
-  const selectPoliciesTab = (tab: 'policies' | 'audits'): void => {
+  const selectPoliciesTab = (tab: 'policies' | 'dispatch' | 'audits'): void => {
     policiesMainTabBtn.setAttribute('aria-pressed', String(tab === 'policies'));
+    dispatchTabBtn.setAttribute('aria-pressed', String(tab === 'dispatch'));
     auditsTabBtn.setAttribute('aria-pressed', String(tab === 'audits'));
     policiesPanel.element.hidden = tab !== 'policies';
+    dispatchPanel.element.hidden = tab !== 'dispatch';
     auditLogView.element.hidden = tab !== 'audits';
   };
   policiesMainTabBtn.addEventListener('click', () => selectPoliciesTab('policies'));
+  dispatchTabBtn.addEventListener('click', () => selectPoliciesTab('dispatch'));
   auditsTabBtn.addEventListener('click', () => selectPoliciesTab('audits'));
-  policiesTabs.append(policiesMainTabBtn, auditsTabBtn);
-  policiesDrawer.body.append(policiesTabs, policiesPanel.element, auditLogView.element);
+  policiesTabs.append(policiesMainTabBtn, dispatchTabBtn, auditsTabBtn);
+  policiesDrawer.body.append(policiesTabs, policiesPanel.element, dispatchPanel.element, auditLogView.element);
   selectPoliciesTab('policies');
 
   // Cabinet Inspector & live status banner
@@ -1375,6 +1401,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
       const unlockedCount = rooms.filter((r) => r.unlocked).length;
       buildRoomsTabBtn.textContent = `Rooms (${unlockedCount}/${rooms.length})`;
     }
+    if (simState) dispatchPanel.update(simState);
     if (policies) {
       policiesPanel.update(
         policies,

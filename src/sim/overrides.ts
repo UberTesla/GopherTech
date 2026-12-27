@@ -1,6 +1,7 @@
 import type { Machine, OosReason, PartType, SimState, SlotTech, Ticket } from './types';
 import { appendFloorLog } from './activityLog';
 import { findCabinetInteractionTile } from './cabinets';
+import { createTicketDispatchFields, getTechRoleForFault } from './dispatchConfig';
 import { FAULTS_BY_ID } from './faults';
 import { emitFloorEvent } from './floorActions';
 import { appendMealEntry, getStaffInitials } from './meal';
@@ -37,6 +38,9 @@ export function releaseTechAssignments(state: SimState, tech: SlotTech): void {
       ticket.status = 'OPEN';
       ticket.assignedTechId = null;
       ticket.needsEscalation = false;
+      if (ticket.triageStatus === 'ATTENDANT_ASSESSING') {
+        ticket.triageStatus = 'PENDING_ATTENDANT';
+      }
       const mIdx = state.machines.findIndex((m) => m.id === ticket.machineId);
       if (mIdx !== -1) {
         const m = state.machines[mIdx];
@@ -125,6 +129,9 @@ export function setMachineOos(
       ticket.status = 'OPEN';
       ticket.assignedTechId = null;
       ticket.needsEscalation = false;
+      if (ticket.triageStatus === 'ATTENDANT_ASSESSING') {
+        ticket.triageStatus = 'PENDING_ATTENDANT';
+      }
     }
   }
 
@@ -245,7 +252,7 @@ export function clearMachineOos(state: SimState, machineId: string, auto = false
         status: 'OPEN',
         assignedTechId: null,
         createdAtSec: state.elapsedSec,
-        assignedRole: def.initialRole,
+        ...createTicketDispatchFields(state, updated.activeFaultId),
         escalated: false,
       });
     }
@@ -363,6 +370,15 @@ export function assignTechToMachine(state: SimState, techId: string, machineId: 
   ticket.status = 'ASSIGNED';
   ticket.assignedTechId = tech.id;
   ticket.needsEscalation = false;
+  if (
+    tech.role !== 'attendant' &&
+    (ticket.triageStatus === 'PENDING_ATTENDANT' || ticket.triageStatus === 'ATTENDANT_ASSESSING')
+  ) {
+    ticket.triageStatus = 'CALLED_TECH';
+    ticket.assignedRole = getTechRoleForFault(ticket.faultId);
+  } else if (tech.role === 'attendant' && !ticket.triageStatus) {
+    ticket.triageStatus = 'PENDING_ATTENDANT';
+  }
   ticket.escalated = tech.role === 'lead_tech' || Boolean(ticket.escalated);
   tech.assignedTicketId = ticket.id;
   tech.floorJob = null;

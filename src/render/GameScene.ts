@@ -61,6 +61,7 @@ import type {
   PartType,
   PatronState,
   PatronTier,
+  SimRadioEvent,
   SimState,
   StaffRole,
   StaffRoleBadge,
@@ -310,6 +311,7 @@ export class GameScene extends Phaser.Scene {
   private onTileClick?: TileClickHandler;
   private onStaffContextCommand?: StaffContextCommandHandler;
   private onMachineFaulted?: (machine: Machine) => void;
+  private onRadioEvent?: (event: SimRadioEvent) => void;
   private onSelectMachine?: SelectMachineHandler;
   private onSelectEntity?: SelectEntityHandler;
   private onHoverChange?: HoverChangeHandler;
@@ -385,6 +387,7 @@ export class GameScene extends Phaser.Scene {
   public setTileClickHandler(handler?: TileClickHandler): void { this.onTileClick = handler; }
   public setStaffContextCommandHandler(handler?: StaffContextCommandHandler): void { this.onStaffContextCommand = handler; }
   public setMachineFaultHandler(handler?: (machine: Machine) => void): void { this.onMachineFaulted = handler; }
+  public setRadioEventHandler(handler?: (event: SimRadioEvent) => void): void { this.onRadioEvent = handler; }
   public notifyHud(): void { this.emitStatsSnapshot(); }
 
   public getVariant(): GameVariant { return this.variant; }
@@ -1391,6 +1394,14 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.prevFaultedIds = curFaulted;
+
+    // Drain structured attendant/tech radio events (only fires on escalation & tech acknowledgment)
+    if (this.simState.radioEvents && this.simState.radioEvents.length > 0) {
+      const radioBatch = this.simState.radioEvents.splice(0);
+      for (const ev of radioBatch) {
+        this.onRadioEvent?.(ev);
+      }
+    }
 
     // Trigger particle bursts & occasional barks from newly emitted events
     for (const ev of this.simState.events) {

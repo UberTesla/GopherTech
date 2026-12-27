@@ -248,8 +248,18 @@ export function toggleTechTaskPriority(
 }
 
 export function getTicketTaskCategory(
-  ticket: Pick<Ticket, 'faultId' | 'escalated' | 'assignedRole'>,
+  ticket: Pick<Ticket, 'faultId' | 'escalated' | 'assignedRole' | 'triageStatus'>,
 ): 'CUSTOMER_SERVICE' | 'MALFUNCTIONS' {
+  if (
+    ticket.triageStatus === 'PENDING_ATTENDANT' ||
+    ticket.triageStatus === 'ATTENDANT_ASSESSING' ||
+    ticket.triageStatus === 'HANDLED_BY_ATTENDANT'
+  ) {
+    return 'CUSTOMER_SERVICE';
+  }
+  if (ticket.triageStatus === 'CALLED_TECH') {
+    return 'MALFUNCTIONS';
+  }
   const targetRole = ticket.assignedRole ?? FAULTS_BY_ID[ticket.faultId].initialRole;
   return !ticket.escalated && targetRole === 'attendant' ? 'CUSTOMER_SERVICE' : 'MALFUNCTIONS';
 }

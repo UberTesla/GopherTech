@@ -2,6 +2,13 @@ import type { Grid, Machine, SimState, SlotTech, StaffRole, Ticket } from './typ
 import { appendFloorLog, appendTechLog } from './activityLog';
 import { isHighLimitMachine } from './cabinetConfig';
 import { PAR_HOLD_TUNING, completeHandPay, findCabinetInteractionTile } from './cabinets';
+import {
+  DISPATCH_TUNING,
+  canAttendantHandleFault,
+  emitSimRadioEvent,
+  getTechRoleForFault,
+  hasOnDutyAttendantForTriage,
+} from './dispatchConfig';
 import { FAULTS_BY_ID, getEffectiveDiagTime, getEffectiveRepairTime, isFaultMastered } from './faults';
 import { kickGuestFromMachine } from './guests';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from './machine';
@@ -202,15 +209,35 @@ export function claimNextTicket(
   categoryFilter?: 'MALFUNCTIONS' | 'CUSTOMER_SERVICE',
   highLimitPriority = false,
   options?: { deferUnpairedTrainee?: boolean; allowDiagFirst?: boolean },
+  dispatchCtx?: { state: SimState },
 ): Ticket | null {
   if (tech.suspended || tech.clockedOut || isSupportRole(tech.role)) return null;
   const isLeadCapable = tech.role === 'lead_tech' || tech.role === 'bench_tech';
   const machineById = new Map(machines.map((m) => [m.id, m]));
-  const getTargetRole = (t: Ticket): StaffRole => t.assignedRole ?? FAULTS_BY_ID[t.faultId].initialRole;
+  const attendantOnDutyForTriage = dispatchCtx ? hasOnDutyAttendantForTriage(dispatchCtx.state) : false;
+  const getTargetRole = (t: Ticket): StaffRole =>
+    t.assignedRole ?? (t.triageStatus === 'CALLED_TECH' ? getTechRoleForFault(t.faultId) : FAULTS_BY_ID[t.faultId].initialRole);
   const isRoleEligible = (t: Ticket): boolean => {
     const cat = getTicketTaskCategory(t);
     if (categoryFilter !== undefined && cat !== categoryFilter) return false;
     if (getTaskPriority(tech, cat) <= 0) return false;
+    if (t.triageStatus === 'PENDING_ATTENDANT') {
+      if (tech.role === 'attendant') return true;
+      // Fallback: if no attendant is on duty, techs pick up unassessed tickets so nothing stalls.
+      if (attendantOnDutyForTriage) return false;
+      if (options?.deferUnpairedTrainee) {
+        const fDef = FAULTS_BY_ID[t.faultId];
+        if (fDef.requiresGamingBoard) return false;
+        if (t.severity <= 2 && !options.allowDiagFirst) return false;
+      }
+      if (isLeadCapable) return true;
+      const fallbackTechRole = getTechRoleForFault(t.faultId);
+      const tier = getTechTier(tech) ?? '0';
+      if (tier === 'II') return true;
+      if (tier === 'I') return !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
+      return fallbackTechRole === 'green_tech' || !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
+    }
+    if (t.triageStatus === 'CALLED_TECH' && tech.role === 'attendant') return false;
     if (options?.deferUnpairedTrainee) {
       const fDef = FAULTS_BY_ID[t.faultId];
       if (fDef.requiresGamingBoard) return false;
@@ -290,6 +317,33 @@ export function claimNextTicket(
     tech.path = path;
     setTechActionTimer(tech, 0);
     tech.state = 'WALKING_TO_CABINET';
+    if (
+      dispatchCtx?.state &&
+      tech.role !== 'attendant' &&
+      ticket.triageStatus === 'CALLED_TECH' &&
+      !ticket.rogerSent
+    ) {
+      ticket.rogerSent = true;
+      emitSimRadioEvent(dispatchCtx.state, {
+        kind: 'tech_roger',
+        machineId: machine.id,
+        themeName: machine.themeName,
+        spokenName: machine.spokenName,
+        faultId: ticket.faultId,
+        speakerStaffId: tech.id,
+        speakerName: tech.name,
+        speakerRole: tech.role,
+        ...(ticket.calledByStaffId ? { callerStaffId: ticket.calledByStaffId } : {}),
+      });
+      emitFloorEvent(dispatchCtx.state, tech.pos.x, tech.pos.y, 'ROGER', 'repair');
+      appendStaffLog(dispatchCtx.state, {
+        tech,
+        kind: 'action',
+        summary: `Acknowledged dispatch to ${machine.id.toUpperCase()}`,
+        machineId: machine.id,
+        tags: ['action', 'dispatch'],
+      });
+    }
     return ticket;
   }
   return null;
@@ -371,7 +425,7 @@ export function tickTech(
         isTaskCategoryActiveWithinCap(state, tech, 'MALFUNCTIONS') &&
         countUrgentMalfunctions(state) >= AUTO_RESTOCK_TUNING.urgentBackupThreshold
       ) {
-        claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, undefined, hlPrio) !== null;
+        claimed = claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, undefined, hlPrio, undefined, { state }) !== null;
       }
       if (!claimed) {
         for (const category of getActiveTaskOrder(tech, getMaxPrioritySlots(state))) {
@@ -385,7 +439,7 @@ export function tickTech(
               claimed = true;
               break;
             }
-            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category, hlPrio, ticketOpts) !== null) {
+            if (claimNextTicket(tech, state.tickets, state.machines, state.grid, inspectorOnSite, category, hlPrio, ticketOpts, { state }) !== null) {
               claimed = true;
               break;
             }
@@ -475,6 +529,20 @@ export function tickTech(
       const fault = FAULTS_BY_ID[ticket.faultId];
 
       if (machine.state === 'FAULTED') {
+        if (
+          tech.role === 'attendant' &&
+          (ticket.triageStatus === 'PENDING_ATTENDANT' || !canAttendantHandleFault(state, fault.id))
+        ) {
+          // Attendant inspects the cabinet silently before deciding whether to fix or radio a tech.
+          ticket.triageStatus = 'ATTENDANT_ASSESSING';
+          tech.state = 'DIAGNOSING';
+          const assessSec = Math.max(
+            DISPATCH_TUNING.attendantAssessMinSec,
+            DISPATCH_TUNING.attendantAssessBaseSec * (1 - clampStat(tech.speed) / 200),
+          );
+          setTechActionTimer(tech, assessSec);
+          return tech;
+        }
         const knowsTilt = isFaultMastered(tech, fault.id);
         const nextM = {
           ...startDiagnosis(machine, tech.id),
@@ -580,6 +648,90 @@ export function tickTech(
 
     case 'DIAGNOSING': {
       const ctx = findTicketAndMachine(tech, state);
+      if (ctx && tech.role === 'attendant' && ctx.ticket.triageStatus === 'ATTENDANT_ASSESSING') {
+        if (ctx.machine.state !== 'FAULTED' || ctx.ticket.assignedTechId !== tech.id) {
+          resetTechToIdle(tech);
+          return tech;
+        }
+        drainStamina(tech, TECH_TUNING.workStaminaDrainPerSec, dtSec);
+        tech.actionRemainingSec = Math.max(0, tech.actionRemainingSec - dtSec);
+        if (tech.actionRemainingSec > TECH_TUNING.timerEpsilonSec) return tech;
+        setTechActionTimer(tech, 0);
+
+        const { ticket, machine, machineIndex } = ctx;
+        const fault = FAULTS_BY_ID[ticket.faultId];
+        if (canAttendantHandleFault(state, fault.id)) {
+          ticket.triageStatus = 'HANDLED_BY_ATTENDANT';
+          ticket.assignedRole = 'attendant';
+          const knowsTilt = isFaultMastered(tech, fault.id);
+          const nextM = {
+            ...startDiagnosis(machine, tech.id),
+            ...(knowsTilt ? { faultIdentified: true } : {}),
+          };
+          state.machines[machineIndex] = nextM;
+          appendMealEntry(nextM, {
+            timestampSec: state.elapsedSec,
+            initials: getMealInitialsForTech(state, tech),
+            role: tech.role,
+            reason: 'DIAG',
+            faultId: fault.id,
+          });
+          if (fault.requiredPart !== null && tech.carriedPart !== fault.requiredPart) {
+            if (state.partsInventory[fault.requiredPart].good <= 0) {
+              kickGuestFromMachine(state, machine.id, 'hard_tilt');
+              setMachineOos(state, machine.id, 'NO_PARTS', tech, `Missing ${fault.requiredPart.replaceAll('_', ' ')}`);
+              resetTechToIdle(tech);
+            } else {
+              state.machines[machineIndex] = setAwaitingPart(nextM);
+              kickGuestFromMachine(state, machine.id, 'hard_tilt');
+              tech.path = findNearestTilePath(state.grid, tech.pos, 'parts_cage', true) ?? [];
+              tech.state = 'WALKING_TO_PARTS';
+            }
+          } else {
+            const ready = fault.requiredPart !== null ? setAwaitingPart(nextM) : nextM;
+            state.machines[machineIndex] = startRepair(ready, tech.id);
+            tech.state = 'REPAIRING';
+            setTechActionTimer(tech, getEffectiveRepairTime(fault, tech.speed));
+          }
+        } else {
+          // Beyond attendant scope — radio a slot tech now that we assessed the cabinet.
+          ticket.triageStatus = 'CALLED_TECH';
+          ticket.escalated = true;
+          ticket.assignedRole = getTechRoleForFault(fault.id);
+          ticket.status = 'OPEN';
+          ticket.assignedTechId = null;
+          ticket.calledByStaffId = tech.id;
+          ticket.rogerSent = false;
+          emitSimRadioEvent(state, {
+            kind: 'call_tech',
+            machineId: machine.id,
+            themeName: machine.themeName,
+            spokenName: machine.spokenName,
+            faultId: fault.id,
+            speakerStaffId: tech.id,
+            speakerName: tech.name,
+            speakerRole: tech.role,
+          });
+          emitFloorEvent(state, machine.pos.x, machine.pos.y, 'CALLING TECH', 'warn');
+          appendTechLog(
+            state,
+            tech,
+            'CALLING TECH',
+            `Called slot tech to ${machine.id.toUpperCase()} (${fault.id})`,
+            'warn',
+            machine.id,
+          );
+          appendStaffLog(state, {
+            tech,
+            kind: 'action',
+            summary: `Called slot tech to ${machine.id.toUpperCase()}`,
+            machineId: machine.id,
+            tags: ['action', 'dispatch'],
+          });
+          resetTechToIdle(tech);
+        }
+        return tech;
+      }
       if (!ctx || ctx.machine.state !== 'DIAGNOSING' || ctx.ticket.assignedTechId !== tech.id) {
         resetTechToIdle(tech);
         return tech;
