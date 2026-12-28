@@ -206,10 +206,11 @@ export function createAudioDebugPanel(
       return;
     }
     const peak = Number.isFinite(probe.health.peakAbs) ? probe.health.peakAbs.toFixed(2) : 'NaN';
+    const hf = Number.isFinite(probe.health.hfRatio) ? probe.health.hfRatio.toFixed(2) : 'NaN';
     if (probe.health.ok) {
-      probeLine.textContent = `WebGPU probe: OK (peak ${peak}, rms ${probe.health.rms.toFixed(3)})`;
+      probeLine.textContent = `WebGPU probe: OK (pk ${peak} · hf ${hf} · rms ${probe.health.rms.toFixed(3)})`;
     } else {
-      probeLine.textContent = `WebGPU probe: CORRUPT ${probe.health.reason ?? 'bad_pcm'} (peak ${peak})${probe.fellBackToWasm ? ' → Auto WASM' : ''}`;
+      probeLine.textContent = `WebGPU probe: CORRUPT ${probe.health.reason ?? 'bad_pcm'} (pk ${peak} · hf ${hf})${probe.fellBackToWasm ? ' → Auto WASM' : ''}`;
     }
   };
   const syncBackend = (pref: NeuralBackendPreference): void => {
@@ -242,11 +243,13 @@ export function createAudioDebugPanel(
 
   const formatCompareResult = (res: VoiceCompareResult): string => {
     if (!res.ok) {
-      const peak = res.health && Number.isFinite(res.health.peakAbs) ? ` pk ${res.health.peakAbs.toFixed(1)}` : '';
-      return `${res.error ?? 'Error'}${peak}`;
+      const stats = res.health && Number.isFinite(res.health.peakAbs)
+        ? ` · pk ${res.health.peakAbs.toFixed(2)} · hf ${res.health.hfRatio.toFixed(2)}`
+        : '';
+      return `${res.error ?? 'Error'}${stats}`;
     }
     if (res.health) {
-      return `OK · ${res.latencyMs}ms · pk ${res.health.peakAbs.toFixed(2)}`;
+      return `OK · ${res.latencyMs}ms · pk ${res.health.peakAbs.toFixed(2)} · hf ${res.health.hfRatio.toFixed(2)}`;
     }
     return `OK · ${res.latencyMs}ms`;
   };

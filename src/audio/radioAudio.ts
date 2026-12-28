@@ -337,7 +337,9 @@ export interface RadioCallOptions {
 
 const NEURAL_LIVE_TIMEOUT_MS = 2500;
 const NEURAL_FORCE_TIMEOUT_MS = 20000;
+const NEURAL_WASM_TIMEOUT_MS = 60000;
 const NEURAL_EXCHANGE_WAIT_TIMEOUT_MS = 12000;
+const RADIO_BACKEND_STORAGE_KEY = 'slot_sim_radio_backend_v1';
 const WEB_SPEECH_WATCHDOG_MIN_MS = 4500;
 const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
 const BAKED_RADIO_MANIFEST_URL = './assets/radio/manifest.json';
@@ -934,7 +936,26 @@ export interface VoiceCompareResult {
   readonly error?: string;
 }
 
-let neuralBackendPref: NeuralBackendPreference = 'auto';
+function loadSavedBackendPreference(): NeuralBackendPreference {
+  try {
+    const raw = globalThis.localStorage?.getItem(RADIO_BACKEND_STORAGE_KEY);
+    if (raw === 'auto' || raw === 'wasm' || raw === 'webgpu') return raw;
+  } catch {
+    // Ignore storage read errors in restricted/headless contexts.
+  }
+  return 'auto';
+}
+
+function persistBackendPreference(pref: NeuralBackendPreference): void {
+  try {
+    globalThis.localStorage?.setItem(RADIO_BACKEND_STORAGE_KEY, pref);
+  } catch {
+    // Ignore storage write errors in restricted/headless contexts.
+  }
+}
+
+let neuralBackendPref: NeuralBackendPreference = loadSavedBackendPreference();
+let auditionInProgress = false;
 let lastWebGpuProbe: WebGpuProbeSnapshot | null = null;
 
 export function getNeuralBackendPreference(): NeuralBackendPreference {
@@ -975,6 +996,7 @@ export function setNeuralBackendPreference(pref: NeuralBackendPreference): void 
   if (pref !== 'auto' && pref !== 'wasm' && pref !== 'webgpu') return;
   const changed = neuralBackendPref !== pref;
   neuralBackendPref = pref;
+  persistBackendPreference(pref);
   for (const cb of backendListeners) {
     try {
       cb(neuralBackendPref);
@@ -1481,7 +1503,7 @@ export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: 
   trackedFloorClauses = allClauses;
   notifyReadiness();
 
-  if (!worker || neuralStatus !== 'ready') return;
+  if (!worker || neuralStatus !== 'ready' || auditionInProgress) return;
 
   // Warm active staff voices first, then +2 standby reserve voices, voice-by-voice.
   const warmPool = getWarmupNeuralVoices();
@@ -2107,9 +2129,11 @@ async function playNeuralCall(
   const normalSpeed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
   const isDefaultTuning = tuning.pitchCents === 0 && tuning.speedScale === 1;
   const timeoutMs =
-    force || getAudioPrefs().radioEnhancedVoices
-      ? NEURAL_FORCE_TIMEOUT_MS
-      : NEURAL_LIVE_TIMEOUT_MS;
+    neuralDevice === 'wasm'
+      ? NEURAL_WASM_TIMEOUT_MS
+      : force || getAudioPrefs().radioEnhancedVoices
+        ? NEURAL_FORCE_TIMEOUT_MS
+        : NEURAL_LIVE_TIMEOUT_MS;
 
   const chunks: Float32Array[] = [];
   let sampleRate = 24000;
@@ -2555,12 +2579,16 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
               const isDefaultTuning = tuning.pitchCents === 0 && tuning.speedScale === 1;
               const chunks: Float32Array[] = [];
               let sampleRate = 24000;
+              const exchangeTimeoutMs =
+                neuralDevice === 'wasm'
+                  ? Math.max(NEURAL_EXCHANGE_WAIT_TIMEOUT_MS, NEURAL_WASM_TIMEOUT_MS)
+                  : NEURAL_EXCHANGE_WAIT_TIMEOUT_MS;
               for (const clause of spec.clauses) {
                 const clip = await getOrSynthesizeRadioClip(
                   voice,
                   clause,
                   turnSpeed,
-                  NEURAL_EXCHANGE_WAIT_TIMEOUT_MS,
+                  exchangeTimeoutMs,
                   isDefaultTuning,
                 );
                 sampleRate = clip.sampleRate;
@@ -3255,11 +3283,117 @@ export async function auditionVoiceVersion(
     return { version, ok: true, latencyMs: Date.now() - startMs };
   }
 
-  // Ensure worker is loaded on the requested backend ('wasm' or 'webgpu').
+  // Temporarily load the requested backend ('wasm' or 'webgpu') without overwriting
+  // the player's persisted backend preference unless they explicitly click a backend button.
+  auditionInProgress = true;
+  const prevBackendPref = neuralBackendPref;
   const needsSwitch = !worker || neuralStatus !== 'ready' || neuralDevice !== version;
-  if (needsSwitch) {
-    opts.onPhase?.('loading');
-    neuralBackendPref = version;
+  try {
+    if (needsSwitch) {
+      opts.onPhase?.('loading');
+      neuralBackendPref = version;
+      for (const cb of backendListeners) {
+        try {
+          cb(neuralBackendPref);
+        } catch {
+          // Ignore listener errors.
+        }
+      }
+      disableNeuralVoices();
+      enableNeuralVoices();
+      const statusSnap = await waitForNeuralBackendReady(60000);
+      if (statusSnap.status !== 'ready') {
+        return {
+          version,
+          ok: false,
+          latencyMs: 0,
+          error: statusSnap.error ?? `Failed to load ${version}`,
+        };
+      }
+      if (statusSnap.device !== version) {
+        return {
+          version,
+          ok: false,
+          latencyMs: 0,
+          device: statusSnap.device,
+          error: `${version.toUpperCase()} unavailable (active: ${(statusSnap.device ?? 'unknown').toUpperCase()})`,
+        };
+      }
+    }
+
+    worker?.postMessage({ type: 'clearPrewarm' });
+
+    const voice =
+      (opts.voiceId ? NEURAL_RADIO_VOICES.find((v) => v.id === opts.voiceId) : undefined) ??
+      NEURAL_RADIO_VOICES[0];
+    const speed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
+    const clauses = analyzeRadioClauses(splitRadioCallClauses(trimmed)).clauses;
+    const pauseSecs = buildClausePauseArray(clauses.length, false, tuning);
+    const timeoutMs = version === 'wasm' ? NEURAL_WASM_TIMEOUT_MS : NEURAL_FORCE_TIMEOUT_MS;
+
+    opts.onPhase?.('synth');
+    const synthStart = Date.now();
+    try {
+      const chunks: Float32Array[] = [];
+      let sampleRate = 24000;
+      for (const clause of clauses) {
+        const clip = await getOrSynthesizeRadioClip(
+          voice,
+          clause,
+          speed,
+          timeoutMs,
+          false,
+        );
+        sampleRate = clip.sampleRate;
+        chunks.push(clip.samples);
+      }
+      const combined = splicePcmChunks(
+        chunks,
+        sampleRate,
+        pauseSecs,
+        tuning.locationToFaultPauseMs / 1000,
+      );
+      const latencyMs = Date.now() - synthStart;
+      const health = validateSynthesisWaveform(combined);
+
+      opts.onPhase?.('playing');
+      await enqueueVoiceTurn({
+        channel: 'radio',
+        priority: 'low',
+        force: true,
+        run: async () => {
+          await playNeuralPcmTransmission(
+            combined,
+            sampleRate,
+            trimmed,
+            voice,
+            cancelToken,
+            true,
+            tuning,
+            opts.speakerName ?? version.toUpperCase(),
+          );
+        },
+      });
+      return {
+        version,
+        ok: health.ok,
+        latencyMs,
+        device: neuralDevice,
+        health,
+        ...(!health.ok ? { error: health.reason } : {}),
+      };
+    } catch (err) {
+      return {
+        version,
+        ok: false,
+        latencyMs: Date.now() - synthStart,
+        device: neuralDevice,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  } finally {
+    auditionInProgress = false;
+    neuralBackendPref = prevBackendPref;
     for (const cb of backendListeners) {
       try {
         cb(neuralBackendPref);
@@ -3267,93 +3401,5 @@ export async function auditionVoiceVersion(
         // Ignore listener errors.
       }
     }
-    disableNeuralVoices();
-    enableNeuralVoices();
-    const statusSnap = await waitForNeuralBackendReady(60000);
-    if (statusSnap.status !== 'ready') {
-      return {
-        version,
-        ok: false,
-        latencyMs: 0,
-        error: statusSnap.error ?? `Failed to load ${version}`,
-      };
-    }
-    if (statusSnap.device !== version) {
-      return {
-        version,
-        ok: false,
-        latencyMs: 0,
-        device: statusSnap.device,
-        error: `${version.toUpperCase()} unavailable (active: ${(statusSnap.device ?? 'unknown').toUpperCase()})`,
-      };
-    }
-  }
-
-  const voice =
-    (opts.voiceId ? NEURAL_RADIO_VOICES.find((v) => v.id === opts.voiceId) : undefined) ??
-    NEURAL_RADIO_VOICES[0];
-  const speed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
-  const clauses = analyzeRadioClauses(splitRadioCallClauses(trimmed)).clauses;
-  const pauseSecs = buildClausePauseArray(clauses.length, false, tuning);
-
-  opts.onPhase?.('synth');
-  const synthStart = Date.now();
-  try {
-    const chunks: Float32Array[] = [];
-    let sampleRate = 24000;
-    for (const clause of clauses) {
-      const clip = await getOrSynthesizeRadioClip(
-        voice,
-        clause,
-        speed,
-        NEURAL_FORCE_TIMEOUT_MS,
-        false,
-      );
-      sampleRate = clip.sampleRate;
-      chunks.push(clip.samples);
-    }
-    const combined = splicePcmChunks(
-      chunks,
-      sampleRate,
-      pauseSecs,
-      tuning.locationToFaultPauseMs / 1000,
-    );
-    const latencyMs = Date.now() - synthStart;
-    const health = validateSynthesisWaveform(combined);
-
-    opts.onPhase?.('playing');
-    await enqueueVoiceTurn({
-      channel: 'radio',
-      priority: 'low',
-      force: true,
-      run: async () => {
-        await playNeuralPcmTransmission(
-          combined,
-          sampleRate,
-          trimmed,
-          voice,
-          cancelToken,
-          true,
-          tuning,
-          opts.speakerName ?? version.toUpperCase(),
-        );
-      },
-    });
-    return {
-      version,
-      ok: health.ok,
-      latencyMs,
-      device: neuralDevice,
-      health,
-      ...(!health.ok ? { error: health.reason } : {}),
-    };
-  } catch (err) {
-    return {
-      version,
-      ok: false,
-      latencyMs: Date.now() - synthStart,
-      device: neuralDevice,
-      error: err instanceof Error ? err.message : String(err),
-    };
   }
 }

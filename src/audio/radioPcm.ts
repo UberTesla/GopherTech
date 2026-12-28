@@ -5,8 +5,14 @@ export interface WaveformHealthResult {
   readonly peakAbs: number;
   readonly rms: number;
   readonly clippedRatio: number;
+  readonly hfRatio: number;
   readonly hasNonFinite: boolean;
   readonly reason?: string;
+}
+
+export interface ValidateWaveformOptions {
+  /** Optional minimum first-difference RMS / signal RMS ratio to catch muffled/low-passed corruption. */
+  readonly minHfRatio?: number;
 }
 
 export function getRadioBackendCacheTag(device?: 'webgpu' | 'wasm' | null): string {
@@ -16,9 +22,13 @@ export function getRadioBackendCacheTag(device?: 'webgpu' | 'wasm' | null): stri
 /**
  * Pure health probe for synthesized Kokoro PCM waveforms. Catches silent
  * `onnxruntime-web` WebGPU `ConvTranspose` corruption (NaN, extreme spikes
- * > 2.0, heavy clipping > 5% past 1.05, or dead-silent outputs).
+ * > 2.0, heavy clipping > 5% past 1.05, dead-silent outputs, or optional
+ * low high-frequency clarity when `minHfRatio` is provided).
  */
-export function validateSynthesisWaveform(samples: Float32Array): WaveformHealthResult {
+export function validateSynthesisWaveform(
+  samples: Float32Array,
+  opts: ValidateWaveformOptions = {},
+): WaveformHealthResult {
   const len = samples.length;
   if (len === 0) {
     return {
@@ -26,6 +36,7 @@ export function validateSynthesisWaveform(samples: Float32Array): WaveformHealth
       peakAbs: 0,
       rms: 0,
       clippedRatio: 0,
+      hfRatio: 0,
       hasNonFinite: false,
       reason: 'empty_output',
     };
@@ -34,35 +45,48 @@ export function validateSynthesisWaveform(samples: Float32Array): WaveformHealth
   let hasNonFinite = false;
   let peakAbs = 0;
   let sumSq = 0;
+  let diffSq = 0;
+  let prevFinite: number | null = null;
   let clippedCount = 0;
   for (let i = 0; i < len; i += 1) {
     const v = samples[i];
     if (!Number.isFinite(v)) {
       hasNonFinite = true;
+      prevFinite = null;
       continue;
     }
     const a = Math.abs(v);
     if (a > peakAbs) peakAbs = a;
     if (a > 1.05) clippedCount += 1;
     sumSq += v * v;
+    if (prevFinite !== null) {
+      const d = v - prevFinite;
+      diffSq += d * d;
+    }
+    prevFinite = v;
   }
 
   const rms = Math.sqrt(sumSq / len);
   const clippedRatio = clippedCount / len;
+  const diffRms = Math.sqrt(diffSq / Math.max(1, len - 1));
+  const hfRatio = rms > 0 ? diffRms / rms : 0;
 
   if (hasNonFinite) {
-    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: true, reason: 'non_finite_samples' };
+    return { ok: false, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: true, reason: 'non_finite_samples' };
   }
   if (peakAbs > 2.0) {
-    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'peak_overflow' };
+    return { ok: false, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: false, reason: 'peak_overflow' };
   }
   if (clippedRatio > 0.05) {
-    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'excessive_clipping' };
+    return { ok: false, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: false, reason: 'excessive_clipping' };
   }
   if (rms < 0.002) {
-    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'silent_output' };
+    return { ok: false, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: false, reason: 'silent_output' };
   }
-  return { ok: true, peakAbs, rms, clippedRatio, hasNonFinite: false };
+  if (typeof opts.minHfRatio === 'number' && opts.minHfRatio > 0 && hfRatio < opts.minHfRatio) {
+    return { ok: false, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: false, reason: 'muffled_low_hf' };
+  }
+  return { ok: true, peakAbs, rms, clippedRatio, hfRatio, hasNonFinite: false };
 }
 
 export interface TrimSilenceOptions {

@@ -50,6 +50,29 @@ describe('Task 52.2: WebGPU waveform health probe & backend-tagged cache keys', 
     });
   });
 
+  it('distinguishes crisp high-frequency speech-like PCM from muffled low-hf rumble when minHfRatio is set', () => {
+    const sr = 24000;
+    const muffled = new Float32Array(sr / 2);
+    const crisp = new Float32Array(sr / 2);
+    for (let i = 0; i < muffled.length; i += 1) {
+      // 180 Hz rumble only -> very low first-difference ratio
+      muffled[i] = Math.sin((2 * Math.PI * 180 * i) / sr) * 0.45;
+      // Mixed speech-like harmonic + consonant energy -> higher first-difference ratio
+      crisp[i] =
+        Math.sin((2 * Math.PI * 300 * i) / sr) * 0.25 +
+        Math.sin((2 * Math.PI * 2400 * i) / sr) * 0.25;
+    }
+
+    const muffledRes = validateSynthesisWaveform(muffled, { minHfRatio: 0.14 });
+    expect(muffledRes.ok).toBe(false);
+    expect(muffledRes.reason).toBe('muffled_low_hf');
+    expect(muffledRes.hfRatio).toBeLessThan(0.14);
+
+    const crispRes = validateSynthesisWaveform(crisp, { minHfRatio: 0.14 });
+    expect(crispRes.ok).toBe(true);
+    expect(crispRes.hfRatio).toBeGreaterThan(0.14);
+  });
+
   it('produces distinct backend cache tags and non-colliding clip cache keys', () => {
     expect(getRadioBackendCacheTag('webgpu')).toBe('webgpu-fp32');
     expect(getRadioBackendCacheTag('wasm')).toBe('wasm-q8');

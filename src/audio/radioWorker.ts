@@ -11,6 +11,9 @@ const MAX_CLAUSE_CACHE_ENTRIES = 64;
 const ESTIMATED_VOICE_EMBEDDING_BYTES = 510 * 1024;
 const PREWARM_YIELD_WEBGPU_MS = 45;
 const PREWARM_YIELD_WASM_MS = 160;
+const PREWARM_START_DELAY_MS = 350;
+const WEBGPU_PROBE_PHRASE = 'Slot tech check, testing six crisp tickets.';
+const WEBGPU_MIN_HF_RATIO = 0.14;
 
 type WorkerDevice = 'webgpu' | 'wasm';
 
@@ -149,14 +152,20 @@ async function ensureModel(): Promise<KokoroModelInstance> {
           // Self-test probe catches silent Windows WebGPU ConvTranspose vocoder corruption.
           let health: WaveformHealthResult;
           try {
-            const probeOut = await gpuModel.generate('Copy.', { voice: 'af_heart', speed: 1.0 });
-            health = validateSynthesisWaveform(probeOut.audio);
+            const probeOut = await gpuModel.generate(WEBGPU_PROBE_PHRASE, {
+              voice: 'af_heart',
+              speed: 1.0,
+            });
+            health = validateSynthesisWaveform(probeOut.audio, {
+              minHfRatio: WEBGPU_MIN_HF_RATIO,
+            });
           } catch {
             health = {
               ok: false,
               peakAbs: 0,
               rms: 0,
               clippedRatio: 0,
+              hfRatio: 0,
               hasNonFinite: false,
               reason: 'probe_failed',
             };
@@ -281,6 +290,10 @@ async function drainQueues(): Promise<void> {
         await task();
         continue;
       }
+      // Give just-became-ready callers a brief window to enqueue live speak/audition requests
+      // before tying up single-threaded WASM CPU with a background prewarm synthesis.
+      await sleepMs(PREWARM_START_DELAY_MS);
+      if (liveQueue.length > 0) continue;
       const item = prewarmQueue.shift();
       if (!item) continue;
       prewarmQueued.delete(
