@@ -1,3 +1,70 @@
+export type NeuralBackendPreference = 'auto' | 'wasm' | 'webgpu';
+
+export interface WaveformHealthResult {
+  readonly ok: boolean;
+  readonly peakAbs: number;
+  readonly rms: number;
+  readonly clippedRatio: number;
+  readonly hasNonFinite: boolean;
+  readonly reason?: string;
+}
+
+export function getRadioBackendCacheTag(device?: 'webgpu' | 'wasm' | null): string {
+  return device === 'webgpu' ? 'webgpu-fp32' : 'wasm-q8';
+}
+
+/**
+ * Pure health probe for synthesized Kokoro PCM waveforms. Catches silent
+ * `onnxruntime-web` WebGPU `ConvTranspose` corruption (NaN, extreme spikes
+ * > 2.0, heavy clipping > 5% past 1.05, or dead-silent outputs).
+ */
+export function validateSynthesisWaveform(samples: Float32Array): WaveformHealthResult {
+  const len = samples.length;
+  if (len === 0) {
+    return {
+      ok: false,
+      peakAbs: 0,
+      rms: 0,
+      clippedRatio: 0,
+      hasNonFinite: false,
+      reason: 'empty_output',
+    };
+  }
+
+  let hasNonFinite = false;
+  let peakAbs = 0;
+  let sumSq = 0;
+  let clippedCount = 0;
+  for (let i = 0; i < len; i += 1) {
+    const v = samples[i];
+    if (!Number.isFinite(v)) {
+      hasNonFinite = true;
+      continue;
+    }
+    const a = Math.abs(v);
+    if (a > peakAbs) peakAbs = a;
+    if (a > 1.05) clippedCount += 1;
+    sumSq += v * v;
+  }
+
+  const rms = Math.sqrt(sumSq / len);
+  const clippedRatio = clippedCount / len;
+
+  if (hasNonFinite) {
+    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: true, reason: 'non_finite_samples' };
+  }
+  if (peakAbs > 2.0) {
+    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'peak_overflow' };
+  }
+  if (clippedRatio > 0.05) {
+    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'excessive_clipping' };
+  }
+  if (rms < 0.002) {
+    return { ok: false, peakAbs, rms, clippedRatio, hasNonFinite: false, reason: 'silent_output' };
+  }
+  return { ok: true, peakAbs, rms, clippedRatio, hasNonFinite: false };
+}
+
 export interface TrimSilenceOptions {
   /** Absolute sample amplitude threshold for leading silence (and trailing unless trailingThresholdDb is set). Defaults to 0.008 (~-42 dB). */
   readonly threshold?: number;

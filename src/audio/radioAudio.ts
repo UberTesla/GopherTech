@@ -41,7 +41,13 @@ import type {
   RadioExchangeTurnNumber,
   RadioExchangeTurnSpec,
 } from './radioExchange';
-import { makeRadioClauseCacheKey, trimPcmSilence } from './radioPcm';
+import {
+  getRadioBackendCacheTag,
+  makeRadioClauseCacheKey,
+  trimPcmSilence,
+  validateSynthesisWaveform,
+} from './radioPcm';
+import type { NeuralBackendPreference, WaveformHealthResult } from './radioPcm';
 import type { KokoroVoiceMemorySnapshot } from './storageStats';
 import { cancelVoiceChannel, cancelVoiceExchange, enqueueVoiceTurn } from './voiceQueue';
 import {
@@ -64,6 +70,7 @@ export {
   encodeFloat32ToInt16,
   extractFirstName,
   formatRadioFaultLabel,
+  getRadioBackendCacheTag,
   isValidRadioVoiceId,
   makeRadioClauseCacheKey,
   makeRadioClipCacheKey,
@@ -75,9 +82,12 @@ export {
   resetExchangeVariationHistory,
   stripTtsMarkup,
   syncStaffRadioVoices,
+  validateSynthesisWaveform,
 };
 export type {
   BuildFourPartExchangeOptions,
+  NeuralBackendPreference,
+  WaveformHealthResult,
   ExchangeVariationHistory,
   FourPartRadioExchange,
   KokoroVoiceMemorySnapshot,
@@ -847,7 +857,12 @@ export function computeRadioVoiceReadiness(params: {
 }
 
 interface PendingSynthesis {
-  readonly resolve: (data: { samples: Float32Array; sampleRate: number }) => void;
+  readonly resolve: (data: {
+    samples: Float32Array;
+    sampleRate: number;
+    device?: 'webgpu' | 'wasm';
+    waveformHealth?: WaveformHealthResult;
+  }) => void;
   readonly reject: (err: Error) => void;
 }
 
@@ -900,6 +915,78 @@ const statusListeners = new Set<(snapshot: RadioStatusSnapshot) => void>();
 const captionListeners = new Set<(caption: ActiveRadioCaption | null) => void>();
 const readinessListeners = new Set<(snapshot: RadioReadinessSnapshot) => void>();
 const tuningListeners = new Set<(tuning: RadioTuningConfig) => void>();
+const backendListeners = new Set<(pref: NeuralBackendPreference) => void>();
+const probeListeners = new Set<(probe: WebGpuProbeSnapshot | null) => void>();
+
+export interface WebGpuProbeSnapshot {
+  readonly health: WaveformHealthResult;
+  readonly fellBackToWasm: boolean;
+}
+
+export type VoiceCompareVersion = 'webspeech' | 'wasm' | 'webgpu';
+
+export interface VoiceCompareResult {
+  readonly version: VoiceCompareVersion;
+  readonly ok: boolean;
+  readonly latencyMs: number;
+  readonly device?: 'webgpu' | 'wasm';
+  readonly health?: WaveformHealthResult;
+  readonly error?: string;
+}
+
+let neuralBackendPref: NeuralBackendPreference = 'auto';
+let lastWebGpuProbe: WebGpuProbeSnapshot | null = null;
+
+export function getNeuralBackendPreference(): NeuralBackendPreference {
+  return neuralBackendPref;
+}
+
+export function onNeuralBackendChange(cb: (pref: NeuralBackendPreference) => void): () => void {
+  backendListeners.add(cb);
+  return () => {
+    backendListeners.delete(cb);
+  };
+}
+
+export function getWebGpuProbeSnapshot(): WebGpuProbeSnapshot | null {
+  return lastWebGpuProbe ? { ...lastWebGpuProbe } : null;
+}
+
+export function onWebGpuProbeChange(cb: (probe: WebGpuProbeSnapshot | null) => void): () => void {
+  probeListeners.add(cb);
+  return () => {
+    probeListeners.delete(cb);
+  };
+}
+
+function notifyProbe(probe: WebGpuProbeSnapshot | null): void {
+  lastWebGpuProbe = probe;
+  const snap = probe ? { ...probe } : null;
+  for (const cb of probeListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function setNeuralBackendPreference(pref: NeuralBackendPreference): void {
+  if (pref !== 'auto' && pref !== 'wasm' && pref !== 'webgpu') return;
+  const changed = neuralBackendPref !== pref;
+  neuralBackendPref = pref;
+  for (const cb of backendListeners) {
+    try {
+      cb(neuralBackendPref);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+  if (changed && worker) {
+    disableNeuralVoices();
+    enableNeuralVoices();
+  }
+}
 
 let radioStaffCount = 1;
 let radioUseAllVoices = false;
@@ -1405,7 +1492,9 @@ export function prewarmRadioFloor(themes: readonly string[], opts?: { replace?: 
     for (const c of allClauses) {
       if (bakedForVoice?.[c.id]) continue;
       if (cachedForVoice?.has(c.text)) continue;
-      const cacheKey = makeRadioClipCacheKey(voice.id, voice.speed, c.text);
+      const cacheKey = makeRadioClipCacheKey(voice.id, voice.speed, c.text, {
+        modelId: getRadioBackendCacheTag(neuralDevice),
+      });
       if (radioClipCache.hasCached(cacheKey)) {
         markClauseCached(voice.id, c.text);
         continue;
@@ -1862,7 +1951,9 @@ async function getOrSynthesizeRadioClip(
   markReadyOnComplete = false,
 ): Promise<{ samples: Float32Array; sampleRate: number }> {
   const normalizedClause = clauseText.trim();
-  const key = makeRadioClipCacheKey(voice.id, speed, normalizedClause);
+  const key = makeRadioClipCacheKey(voice.id, speed, normalizedClause, {
+    modelId: getRadioBackendCacheTag(neuralDevice),
+  });
   const cached = await radioClipCache.get(key);
   if (cached) {
     if (markReadyOnComplete) markClauseCached(voice.id, normalizedClause);
@@ -2778,6 +2869,10 @@ export function enableNeuralVoices(
       sampleRate?: number;
       status?: NeuralVoiceStatus;
       device?: 'webgpu' | 'wasm';
+      webgpuProbe?: WaveformHealthResult | null;
+      health?: WaveformHealthResult;
+      fellBackToWasm?: boolean;
+      waveformHealth?: WaveformHealthResult;
       voice?: string;
       speed?: number;
       clause?: string;
@@ -2787,6 +2882,14 @@ export function enableNeuralVoices(
       estimated?: boolean;
       error?: string;
     };
+
+    if (data.type === 'webgpuProbe' && data.health) {
+      notifyProbe({
+        health: data.health,
+        fellBackToWasm: Boolean(data.fellBackToWasm),
+      });
+      return;
+    }
 
     if (data.type === 'voiceMemory' && typeof data.loadedCount === 'number' && typeof data.loadedBytes === 'number') {
       notifyVoiceMemory({
@@ -2804,9 +2907,12 @@ export function enableNeuralVoices(
           data.voice,
           typeof data.speed === 'number' ? data.speed : 1.0,
           data.clause,
-          data.trailingThresholdDb !== undefined
-            ? { trailingThresholdDb: data.trailingThresholdDb }
-            : undefined,
+          {
+            modelId: getRadioBackendCacheTag(data.device ?? neuralDevice),
+            ...(data.trailingThresholdDb !== undefined
+              ? { trailingThresholdDb: data.trailingThresholdDb }
+              : {}),
+          },
         );
         void radioClipCache.set(key, {
           samples: data.samples,
@@ -2817,6 +2923,12 @@ export function enableNeuralVoices(
     }
 
     if (data.type === 'status' && data.status) {
+      if (data.status === 'ready' && data.webgpuProbe) {
+        notifyProbe({
+          health: data.webgpuProbe,
+          fellBackToWasm: data.device === 'wasm' && !data.webgpuProbe.ok,
+        });
+      }
       notifyStatus(data.status, data.error, data.device);
       onStatus?.(data.status, data.error);
       return;
@@ -2828,7 +2940,12 @@ export function enableNeuralVoices(
     pending.delete(data.id);
 
     if (data.type === 'audio' && data.samples && typeof data.sampleRate === 'number') {
-      job.resolve({ samples: data.samples, sampleRate: data.sampleRate });
+      job.resolve({
+        samples: data.samples,
+        sampleRate: data.sampleRate,
+        ...(data.device ? { device: data.device } : {}),
+        ...(data.waveformHealth ? { waveformHealth: data.waveformHealth } : {}),
+      });
     } else if (data.type === 'error') {
       job.reject(new Error(data.error ?? 'Synthesis error'));
     }
@@ -2846,7 +2963,7 @@ export function enableNeuralVoices(
 
   notifyStatus('loading');
   onStatus?.('loading');
-  worker.postMessage({ type: 'init' });
+  worker.postMessage({ type: 'init', backend: neuralBackendPref });
 }
 
 export function disableNeuralVoices(): void {
@@ -3079,4 +3196,164 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
       await playWebSpeechCall(trimmed, token, force, tuning, opts.speakerName, opts.onStart);
     },
   }).then(() => undefined);
+}
+
+function waitForNeuralBackendReady(timeoutMs = 60000): Promise<RadioStatusSnapshot> {
+  if (neuralStatus === 'ready' || neuralStatus === 'error') {
+    return Promise.resolve(getNeuralVoiceStatus());
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (snap: RadioStatusSnapshot): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unsub();
+      resolve(snap);
+    };
+    const unsub = onRadioStatusChange((snap) => {
+      if (snap.status === 'ready' || snap.status === 'error') {
+        finish(snap);
+      }
+    });
+    const timer = setTimeout(() => {
+      finish({ status: 'error', error: 'Timed out loading neural voice backend' });
+    }, timeoutMs) as unknown as number;
+  });
+}
+
+/**
+ * Debug A/B audition helper to compare all 3 voice pipelines side-by-side:
+ * Browser Web Speech, Kokoro WASM (q8), and Kokoro WebGPU (fp32).
+ */
+export async function auditionVoiceVersion(
+  version: VoiceCompareVersion,
+  opts: {
+    readonly text: string;
+    readonly voiceId?: string | null;
+    readonly speakerName?: string;
+    readonly onPhase?: (phase: 'loading' | 'synth' | 'playing') => void;
+  },
+): Promise<VoiceCompareResult> {
+  const trimmed = opts.text.trim();
+  if (!trimmed) {
+    return { version, ok: false, latencyMs: 0, error: 'Empty phrase' };
+  }
+  const tuning = getRadioTuning();
+
+  if (version === 'webspeech') {
+    const startMs = Date.now();
+    opts.onPhase?.('playing');
+    await enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      force: true,
+      run: async () => {
+        await playWebSpeechCall(trimmed, cancelToken, true, tuning, opts.speakerName ?? 'Browser');
+      },
+    });
+    return { version, ok: true, latencyMs: Date.now() - startMs };
+  }
+
+  // Ensure worker is loaded on the requested backend ('wasm' or 'webgpu').
+  const needsSwitch = !worker || neuralStatus !== 'ready' || neuralDevice !== version;
+  if (needsSwitch) {
+    opts.onPhase?.('loading');
+    neuralBackendPref = version;
+    for (const cb of backendListeners) {
+      try {
+        cb(neuralBackendPref);
+      } catch {
+        // Ignore listener errors.
+      }
+    }
+    disableNeuralVoices();
+    enableNeuralVoices();
+    const statusSnap = await waitForNeuralBackendReady(60000);
+    if (statusSnap.status !== 'ready') {
+      return {
+        version,
+        ok: false,
+        latencyMs: 0,
+        error: statusSnap.error ?? `Failed to load ${version}`,
+      };
+    }
+    if (statusSnap.device !== version) {
+      return {
+        version,
+        ok: false,
+        latencyMs: 0,
+        device: statusSnap.device,
+        error: `${version.toUpperCase()} unavailable (active: ${(statusSnap.device ?? 'unknown').toUpperCase()})`,
+      };
+    }
+  }
+
+  const voice =
+    (opts.voiceId ? NEURAL_RADIO_VOICES.find((v) => v.id === opts.voiceId) : undefined) ??
+    NEURAL_RADIO_VOICES[0];
+  const speed = computeClauseSynthesisSpeed(voice.speed, 'other', tuning);
+  const clauses = analyzeRadioClauses(splitRadioCallClauses(trimmed)).clauses;
+  const pauseSecs = buildClausePauseArray(clauses.length, false, tuning);
+
+  opts.onPhase?.('synth');
+  const synthStart = Date.now();
+  try {
+    const chunks: Float32Array[] = [];
+    let sampleRate = 24000;
+    for (const clause of clauses) {
+      const clip = await getOrSynthesizeRadioClip(
+        voice,
+        clause,
+        speed,
+        NEURAL_FORCE_TIMEOUT_MS,
+        false,
+      );
+      sampleRate = clip.sampleRate;
+      chunks.push(clip.samples);
+    }
+    const combined = splicePcmChunks(
+      chunks,
+      sampleRate,
+      pauseSecs,
+      tuning.locationToFaultPauseMs / 1000,
+    );
+    const latencyMs = Date.now() - synthStart;
+    const health = validateSynthesisWaveform(combined);
+
+    opts.onPhase?.('playing');
+    await enqueueVoiceTurn({
+      channel: 'radio',
+      priority: 'low',
+      force: true,
+      run: async () => {
+        await playNeuralPcmTransmission(
+          combined,
+          sampleRate,
+          trimmed,
+          voice,
+          cancelToken,
+          true,
+          tuning,
+          opts.speakerName ?? version.toUpperCase(),
+        );
+      },
+    });
+    return {
+      version,
+      ok: health.ok,
+      latencyMs,
+      device: neuralDevice,
+      health,
+      ...(!health.ok ? { error: health.reason } : {}),
+    };
+  } catch (err) {
+    return {
+      version,
+      ok: false,
+      latencyMs: Date.now() - synthStart,
+      device: neuralDevice,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

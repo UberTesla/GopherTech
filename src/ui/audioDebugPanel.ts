@@ -2,29 +2,43 @@ import './audioDebugPanel.css';
 import {
   DEFAULT_RADIO_TUNING,
   NEURAL_RADIO_VOICES,
+  auditionVoiceVersion,
   buildFourPartRadioExchange,
   clearRadioClipCache,
   getActiveRadioCaption,
   getKokoroVoiceMemorySnapshot,
+  getNeuralBackendPreference,
   getNeuralVoiceStatus,
   getRadioReadinessSnapshot,
   getRadioTuning,
   getRadioUseAllVoices,
   getRadioVoiceStatuses,
+  getWebGpuProbeSnapshot,
+  onNeuralBackendChange,
   onRadioCaptionChange,
   onRadioReadinessChange,
   onRadioTuningChange,
   onRadioVoiceMemoryChange,
+  onWebGpuProbeChange,
   previewRogerBeep,
   radioClipCache,
   resetRadioTuning,
+  setNeuralBackendPreference,
   setRadioTuning,
   setRadioUseAllVoices,
   speakRadioCall,
   speakRadioExchange,
   stopRadioCalls,
 } from '../audio/radioAudio';
-import type { PauseRangeMs, RadioReadinessSnapshot, RadioTuningConfig } from '../audio/radioAudio';
+import type {
+  NeuralBackendPreference,
+  PauseRangeMs,
+  RadioReadinessSnapshot,
+  RadioTuningConfig,
+  VoiceCompareResult,
+  VoiceCompareVersion,
+  WebGpuProbeSnapshot,
+} from '../audio/radioAudio';
 import { ALL_RADIO_FAULT_CLAUSES, ALL_RADIO_LOCATION_CLAUSES } from '../audio/radioClauses';
 import { RADIO_ROGER_BEEP_OPTIONS, getAudioPrefs } from '../audio/sfx';
 import type { RadioRogerBeep } from '../audio/sfx';
@@ -161,6 +175,140 @@ export function createAudioDebugPanel(
   const stopBtn = makeBtn('Stop', () => stopRadioCalls(), 'warn');
   statusBtns.append(enableEnhBtn, allVoicesBtn, stopBtn);
   statusSec.append(statusGrid, statusBtns);
+
+  // 1b. 3-Version Voice Engine Compare (Web Speech / WASM q8 / WebGPU fp32)
+  const compareSec = createEl('section', 'audio-lab-section');
+  compareSec.append(createEl('span', 'audio-lab-heading', 'Voice Engine Compare (3 Versions)'));
+  const backendRow = createEl('div', 'audio-lab-row');
+  const backendBtns = new Map<NeuralBackendPreference, HTMLButtonElement>();
+  for (const [pref, label] of [
+    ['auto', 'Auto (Safe)'],
+    ['wasm', 'Force WASM'],
+    ['webgpu', 'Force WebGPU'],
+  ] as const) {
+    const btn = makeBtn(
+      label,
+      () => {
+        setNeuralBackendPreference(pref);
+        callbacks.onAnnounce?.(`[AUDIO LAB] Neural backend: ${label}`);
+      },
+      pref === 'auto' ? 'ok' : pref === 'wasm' ? 'accent' : 'warn',
+    );
+    btn.setAttribute('aria-pressed', String(getNeuralBackendPreference() === pref));
+    backendBtns.set(pref, btn);
+    backendRow.append(btn);
+  }
+
+  const probeLine = createEl('p', 'audio-lab-note', 'WebGPU probe: Not run');
+  const syncProbe = (probe: WebGpuProbeSnapshot | null): void => {
+    if (!probe) {
+      probeLine.textContent = 'WebGPU probe: Not run';
+      return;
+    }
+    const peak = Number.isFinite(probe.health.peakAbs) ? probe.health.peakAbs.toFixed(2) : 'NaN';
+    if (probe.health.ok) {
+      probeLine.textContent = `WebGPU probe: OK (peak ${peak}, rms ${probe.health.rms.toFixed(3)})`;
+    } else {
+      probeLine.textContent = `WebGPU probe: CORRUPT ${probe.health.reason ?? 'bad_pcm'} (peak ${peak})${probe.fellBackToWasm ? ' → Auto WASM' : ''}`;
+    }
+  };
+  const syncBackend = (pref: NeuralBackendPreference): void => {
+    for (const [p, el] of backendBtns.entries()) {
+      el.setAttribute('aria-pressed', String(p === pref));
+    }
+  };
+
+  const compareGrid = createEl('div', 'audio-lab-status-grid');
+  const compareCells: Record<VoiceCompareVersion, HTMLSpanElement> = {
+    webspeech: mkStat(compareGrid, '1. Browser TTS'),
+    wasm: mkStat(compareGrid, '2. WASM (q8)'),
+    webgpu: mkStat(compareGrid, '3. WebGPU (fp32)'),
+  };
+  compareCells.webspeech.textContent = 'Idle';
+  compareCells.wasm.textContent = 'Idle';
+  compareCells.webgpu.textContent = 'Idle';
+
+  const getComparePhrase = (): string => {
+    const custom = customInput.value.trim();
+    if (custom) return custom;
+    const { themeName, faultId } = getSelectedLocationAndFault();
+    return buildFourPartRadioExchange({
+      callerName: 'Sarah',
+      techName: 'Mike',
+      themeName,
+      faultId,
+    }).turns[2].text;
+  };
+
+  const formatCompareResult = (res: VoiceCompareResult): string => {
+    if (!res.ok) {
+      const peak = res.health && Number.isFinite(res.health.peakAbs) ? ` pk ${res.health.peakAbs.toFixed(1)}` : '';
+      return `${res.error ?? 'Error'}${peak}`;
+    }
+    if (res.health) {
+      return `OK · ${res.latencyMs}ms · pk ${res.health.peakAbs.toFixed(2)}`;
+    }
+    return `OK · ${res.latencyMs}ms`;
+  };
+
+  let compareBusy = false;
+  const runCompareOne = async (version: VoiceCompareVersion): Promise<void> => {
+    const text = getComparePhrase();
+    compareCells[version].textContent = '…';
+    const res = await auditionVoiceVersion(version, {
+      text,
+      voiceId: selectedVoiceId,
+      speakerName: version === 'webspeech' ? 'Browser' : version.toUpperCase(),
+      onPhase: (phase) => {
+        compareCells[version].textContent =
+          phase === 'loading' ? 'Loading…' : phase === 'synth' ? 'Synth…' : 'Playing…';
+      },
+    });
+    compareCells[version].textContent = formatCompareResult(res);
+  };
+
+  const compareBtns = createEl('div', 'audio-lab-row');
+  compareBtns.append(
+    makeBtn('1. Browser', () => {
+      if (!compareBusy) void runCompareOne('webspeech');
+    }),
+    makeBtn(
+      '2. WASM q8',
+      () => {
+        if (!compareBusy) void runCompareOne('wasm');
+      },
+      'accent',
+    ),
+    makeBtn(
+      '3. WebGPU',
+      () => {
+        if (!compareBusy) void runCompareOne('webgpu');
+      },
+      'warn',
+    ),
+    makeBtn(
+      'Compare 1→2→3',
+      () => {
+        if (compareBusy) return;
+        compareBusy = true;
+        const prevPref = getNeuralBackendPreference();
+        void (async () => {
+          try {
+            callbacks.onAnnounce?.('[AUDIO LAB] Running 1→2→3 voice comparison…');
+            await runCompareOne('webspeech');
+            await runCompareOne('wasm');
+            await runCompareOne('webgpu');
+            callbacks.onAnnounce?.('[AUDIO LAB] 1→2→3 comparison complete');
+          } finally {
+            setNeuralBackendPreference(prevPref);
+            compareBusy = false;
+          }
+        })();
+      },
+      'ok',
+    ),
+  );
+  compareSec.append(backendRow, probeLine, compareGrid, compareBtns);
 
   // 2. Storage & Voices telemetry block
   const storageSec = createEl('section', 'audio-lab-section');
@@ -564,7 +712,7 @@ export function createAudioDebugPanel(
     voiceGrid.append(card);
   }
   gridSec.append(filterRow, auditionBtn, voiceGrid);
-  root.append(statusSec, storageSec, tuneSec, phraseSec, gridSec);
+  root.append(statusSec, compareSec, storageSec, tuneSec, phraseSec, gridSec);
 
   function syncTuning(t: RadioTuningConfig): void {
     for (const fn of sliderSyncers) {
@@ -635,9 +783,13 @@ export function createAudioDebugPanel(
 
   syncTuning(getRadioTuning());
   syncReadiness(getRadioReadinessSnapshot());
+  syncBackend(getNeuralBackendPreference());
+  syncProbe(getWebGpuProbeSnapshot());
 
   const unsubReadiness = onRadioReadinessChange(syncReadiness);
   const unsubTuning = onRadioTuningChange(syncTuning);
+  const unsubBackend = onNeuralBackendChange(syncBackend);
+  const unsubProbe = onWebGpuProbeChange(syncProbe);
   const unsubCaption = onRadioCaptionChange((cap) => {
     activeSpeakingVoice = cap?.voiceLabel ?? '';
     syncVoiceCards();
@@ -657,6 +809,8 @@ export function createAudioDebugPanel(
       stopStorageTimer();
       unsubReadiness();
       unsubTuning();
+      unsubBackend();
+      unsubProbe();
       unsubCaption();
       unsubCache();
       unsubVoiceMem();

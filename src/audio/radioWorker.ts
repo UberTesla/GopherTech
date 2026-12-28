@@ -1,5 +1,6 @@
 /// <reference lib="es2022" />
-import { makeRadioClauseCacheKey, trimPcmSilence } from './radioPcm';
+import { makeRadioClauseCacheKey, trimPcmSilence, validateSynthesisWaveform } from './radioPcm';
+import type { NeuralBackendPreference, WaveformHealthResult } from './radioPcm';
 
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const KOKORO_ESM_URLS = [
@@ -40,6 +41,7 @@ interface PrewarmItem {
 
 interface WorkerRequestMessage {
   readonly type: 'init' | 'speak' | 'prewarm' | 'clearPrewarm' | 'clearCache';
+  readonly backend?: NeuralBackendPreference;
   readonly id?: number;
   readonly text?: string;
   readonly clauses?: string[];
@@ -70,6 +72,8 @@ const workerScope = self as unknown as WorkerGlobalLike;
 
 let tts: KokoroModelInstance | null = null;
 let activeDevice: WorkerDevice = 'wasm';
+let preferredBackend: NeuralBackendPreference = 'auto';
+let lastWebGpuProbe: WaveformHealthResult | null = null;
 let loadingPromise: Promise<KokoroModelInstance> | null = null;
 let liveQueue: Array<() => Promise<void>> = [];
 let prewarmQueue: PrewarmItem[] = [];
@@ -135,15 +139,39 @@ async function ensureModel(): Promise<KokoroModelInstance> {
     workerScope.postMessage({ type: 'status', status: 'loading' });
     loadingPromise = (async () => {
       const { KokoroTTS } = await importKokoro();
-      const canWebGpu = await hasWebGpuAdapter();
+      const canWebGpu = preferredBackend !== 'wasm' && (await hasWebGpuAdapter());
       if (canWebGpu) {
         try {
           const gpuModel = await KokoroTTS.from_pretrained(MODEL_ID, {
             dtype: 'fp32',
             device: 'webgpu',
           });
-          activeDevice = 'webgpu';
-          return gpuModel;
+          // Self-test probe catches silent Windows WebGPU ConvTranspose vocoder corruption.
+          let health: WaveformHealthResult;
+          try {
+            const probeOut = await gpuModel.generate('Copy.', { voice: 'af_heart', speed: 1.0 });
+            health = validateSynthesisWaveform(probeOut.audio);
+          } catch {
+            health = {
+              ok: false,
+              peakAbs: 0,
+              rms: 0,
+              clippedRatio: 0,
+              hasNonFinite: false,
+              reason: 'probe_failed',
+            };
+          }
+          lastWebGpuProbe = health;
+          const fellBackToWasm = !health.ok && preferredBackend === 'auto';
+          workerScope.postMessage({
+            type: 'webgpuProbe',
+            health,
+            fellBackToWasm,
+          });
+          if (health.ok || preferredBackend === 'webgpu') {
+            activeDevice = 'webgpu';
+            return gpuModel;
+          }
         } catch {
           // Fall back cleanly to quantized WASM if WebGPU fails on this driver/browser.
         }
@@ -157,7 +185,12 @@ async function ensureModel(): Promise<KokoroModelInstance> {
     })()
       .then((instance) => {
         tts = instance;
-        workerScope.postMessage({ type: 'status', status: 'ready', device: activeDevice });
+        workerScope.postMessage({
+          type: 'status',
+          status: 'ready',
+          device: activeDevice,
+          webgpuProbe: lastWebGpuProbe,
+        });
         return instance;
       })
       .catch((err: unknown) => {
@@ -181,7 +214,7 @@ async function synthesizeClause(
   trailingThresholdDb?: number,
   transferCachedPcm = false,
 ): Promise<CachedClauseAudio> {
-  const key = makeRadioClauseCacheKey(voice, speed, clause, trailingThresholdDb);
+  const key = `${activeDevice}|${makeRadioClauseCacheKey(voice, speed, clause, trailingThresholdDb)}`;
   const cached = getCachedClause(key);
   if (cached) return cached;
 
@@ -214,6 +247,7 @@ async function synthesizeClause(
     workerScope.postMessage(
       {
         type: 'cached',
+        device: activeDevice,
         voice,
         speed,
         clause: clause.trim(),
@@ -226,6 +260,7 @@ async function synthesizeClause(
   } else {
     workerScope.postMessage({
       type: 'cached',
+      device: activeDevice,
       voice,
       speed,
       clause: clause.trim(),
@@ -289,6 +324,9 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
   } = event.data ?? {};
 
   if (type === 'init') {
+    if (event.data?.backend === 'auto' || event.data?.backend === 'wasm' || event.data?.backend === 'webgpu') {
+      preferredBackend = event.data.backend;
+    }
     liveQueue.push(async () => {
       try {
         await ensureModel();
@@ -325,7 +363,7 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
         typeof item.trailingThresholdDb === 'number' && Number.isFinite(item.trailingThresholdDb)
           ? item.trailingThresholdDb
           : undefined;
-      const key = makeRadioClauseCacheKey(item.voice, itemSpeed, item.clause, itemTrimDb);
+      const key = `${activeDevice}|${makeRadioClauseCacheKey(item.voice, itemSpeed, item.clause, itemTrimDb)}`;
       if (clauseCache.has(key) || prewarmQueued.has(key)) continue;
       prewarmQueued.add(key);
       prewarmQueue.push({
@@ -395,12 +433,15 @@ workerScope.addEventListener('message', (event: MessageEvent<WorkerRequestMessag
           offset += chunks[i].length + (gapLens[i] ?? 0);
         }
 
+        const waveformHealth = validateSynthesisWaveform(output);
         workerScope.postMessage(
           {
             type: 'audio',
             id,
             samples: output,
             sampleRate,
+            device: activeDevice,
+            waveformHealth,
           },
           [output.buffer],
         );
