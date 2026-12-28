@@ -49,7 +49,6 @@ import {
   updateGraphicsSetting,
 } from './render/graphicsSettings';
 import type { GraphicsConfig } from './render/graphicsSettings';
-import { isSupportRole } from './sim/roomConfig';
 import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomValue, GridPos } from './sim/types';
 import {
   CABINET_TYPE_DEFS,
