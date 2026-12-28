@@ -1,9 +1,12 @@
 import './debugPanel.css';
 import {
   clearRadioClipCache,
+  formatLastRadioAbort,
   getKokoroVoiceMemorySnapshot,
+  getLastRadioAbort,
   getNeuralVoiceStatus,
   getRadioReadinessSnapshot,
+  onRadioAbortChange,
   radioClipCache,
 } from '../audio/radioAudio';
 import type { RadioReadinessSnapshot } from '../audio/radioAudio';
@@ -739,7 +742,19 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
     }
   };
 
+  const radioAbortLine = createEl(
+    'p',
+    'hud-debug-hint',
+    `Last radio abort: ${formatLastRadioAbort(getLastRadioAbort())}`,
+  );
+  radioAbortLine.style.cssText =
+    'margin:4px 0 0;font-size:0.64rem;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-word;';
+  const unsubscribeRadioAbort = onRadioAbortChange((rec) => {
+    radioAbortLine.textContent = `Last radio abort: ${formatLastRadioAbort(rec)}`;
+  });
+
   storageSection.root.insertBefore(storageGrid, storageSection.body);
+  storageSection.root.insertBefore(radioAbortLine, storageSection.body);
   storageSection.body.classList.add('hud-debug-grid');
   storageSection.body.append(
     makeDebugBtn('Refresh', () => {
@@ -780,6 +795,7 @@ export function createDebugPanel(callbacks: DebugPanelCallbacks): DebugPanelCont
   const destroy = (): void => {
     storageVisible = false;
     stopStorageTimer();
+    unsubscribeRadioAbort();
   };
 
   panel.append(

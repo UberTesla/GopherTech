@@ -2055,6 +2055,22 @@ async function playNeuralCall(
   );
 }
 
+export interface RadioAbortRecord {
+  readonly exchangeId: string;
+  readonly ticketId?: string | null;
+  readonly machineId?: string | null;
+  readonly turnIndex: number;
+  readonly reason: string;
+  readonly caller: string;
+  readonly timestampMs: number;
+}
+
+export interface CancelRadioExchangeOptions {
+  readonly mode?: 'soft' | 'hard';
+  readonly reason?: string;
+  readonly caller?: string;
+}
+
 export interface RadioExchangeTechInfo {
   readonly staffId?: string;
   readonly name?: string;
@@ -2063,6 +2079,8 @@ export interface RadioExchangeTechInfo {
 
 export interface RadioExchangeOptions {
   readonly exchangeId: string;
+  readonly ticketId?: string | null;
+  readonly machineId?: string | null;
   readonly callerStaffId?: string;
   readonly callerName?: string | null;
   readonly callerVoiceId?: string | null;
@@ -2081,18 +2099,96 @@ export interface RadioExchangeOptions {
   readonly isStillRelevant?: () => boolean;
   readonly onTurnStart?: (turn: RadioExchangeTurnNumber) => void;
   readonly onConfirmed?: () => void;
+  readonly onComplete?: () => void;
   readonly onError?: (reason: string) => void;
 }
 
 interface ActiveExchangeHandle {
+  readonly ticketId: string | null;
+  readonly machineId: string | null;
   readonly attachTech: (tech: RadioExchangeTechInfo) => void;
+  readonly recordAbort: (reason: string, caller: string) => void;
   techAssigned: boolean;
   confirmed: boolean;
   passedTurn2: boolean;
   completed: boolean;
+  currentTurnIndex: number;
+  softCancelled: boolean;
+  hardCancelled: boolean;
+  abortRecorded: boolean;
+  wakePause: (() => void) | null;
+}
+
+let lastRadioAbort: RadioAbortRecord | null = null;
+const abortListeners = new Set<(record: RadioAbortRecord | null) => void>();
+
+function notifyAbortListeners(): void {
+  const snap = lastRadioAbort ? { ...lastRadioAbort } : null;
+  for (const cb of abortListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+export function formatLastRadioAbort(record: RadioAbortRecord | null): string {
+  if (!record) return 'none';
+  return `${record.reason} via ${record.caller} @ T${record.turnIndex}`;
+}
+
+export function getLastRadioAbort(): RadioAbortRecord | null {
+  return lastRadioAbort ? { ...lastRadioAbort } : null;
+}
+
+export function clearLastRadioAbort(): void {
+  lastRadioAbort = null;
+  notifyAbortListeners();
+}
+
+export function onRadioAbortChange(
+  cb: (record: RadioAbortRecord | null) => void,
+): () => void {
+  abortListeners.add(cb);
+  return () => {
+    abortListeners.delete(cb);
+  };
+}
+
+export function recordRadioAbort(
+  record: Omit<RadioAbortRecord, 'timestampMs'>,
+): RadioAbortRecord {
+  const full: RadioAbortRecord = {
+    exchangeId: record.exchangeId,
+    ...(record.ticketId !== undefined ? { ticketId: record.ticketId } : {}),
+    ...(record.machineId !== undefined ? { machineId: record.machineId } : {}),
+    turnIndex: record.turnIndex,
+    reason: record.reason,
+    caller: record.caller,
+    timestampMs: Date.now(),
+  };
+  lastRadioAbort = full;
+  if (typeof console !== 'undefined' && typeof console.debug === 'function') {
+    console.debug('[radio-abort]', {
+      exchangeId: full.exchangeId,
+      ticketId: full.ticketId ?? null,
+      machineId: full.machineId ?? null,
+      turnIndex: full.turnIndex,
+      reason: full.reason,
+      caller: full.caller,
+    });
+  }
+  notifyAbortListeners();
+  return full;
 }
 
 const activeExchanges = new Map<string, ActiveExchangeHandle>();
+
+export function isRadioExchangeActive(exchangeId: string): boolean {
+  const handle = activeExchanges.get(exchangeId);
+  return Boolean(handle && !handle.completed && !handle.hardCancelled);
+}
 
 export function attachTechToRadioExchange(
   exchangeId: string,
@@ -2109,9 +2205,33 @@ export function attachTechToRadioExchange(
   return true;
 }
 
-export function cancelRadioExchange(exchangeId: string): void {
-  activeExchanges.delete(exchangeId);
-  cancelVoiceExchange(exchangeId);
+export function cancelRadioExchange(
+  exchangeId: string,
+  opts: CancelRadioExchangeOptions = {},
+): void {
+  const mode = opts.mode ?? 'soft';
+  const reason = opts.reason ?? 'cancelled';
+  const caller = opts.caller ?? 'cancelRadioExchange';
+  const handle = activeExchanges.get(exchangeId);
+
+  if (mode === 'hard') {
+    if (handle) {
+      handle.hardCancelled = true;
+      handle.recordAbort(reason, caller);
+      handle.wakePause?.();
+    } else {
+      recordRadioAbort({ exchangeId, turnIndex: 0, reason, caller });
+    }
+    activeExchanges.delete(exchangeId);
+    cancelVoiceExchange(exchangeId);
+    return;
+  }
+
+  // Soft cancellation: never stop an actively speaking turn; only drop unplayed future turns.
+  if (!handle) return;
+  handle.softCancelled = true;
+  handle.recordAbort(reason, caller);
+  handle.wakePause?.();
 }
 
 function resolveExchangeVoice(
@@ -2141,6 +2261,7 @@ function sleepCancelable(
   ms: number,
   token: number,
   isCancelled: () => boolean,
+  onRegisterWake?: (wake: (() => void) | null) => void,
 ): Promise<void> {
   const safeMs = Math.max(0, Math.round(ms));
   if (safeMs <= 0 || token !== cancelToken || isCancelled()) {
@@ -2148,6 +2269,7 @@ function sleepCancelable(
   }
   return new Promise<void>((resolve) => {
     const done = (): void => {
+      onRegisterWake?.(null);
       if (activeDelayResolve === done) activeDelayResolve = null;
       if (activeDelayTimer !== null) {
         clearTimeout(activeDelayTimer);
@@ -2155,6 +2277,7 @@ function sleepCancelable(
       }
       resolve();
     };
+    onRegisterWake?.(done);
     activeDelayResolve = done;
     activeDelayTimer = setTimeout(done, safeMs) as unknown as number;
   });
@@ -2214,10 +2337,29 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
   }
 
   const handle: ActiveExchangeHandle = {
+    ticketId: opts.ticketId ?? null,
+    machineId: opts.machineId ?? null,
     techAssigned: Boolean(currentTech),
     confirmed: false,
     passedTurn2: false,
     completed: false,
+    currentTurnIndex: 0,
+    softCancelled: false,
+    hardCancelled: false,
+    abortRecorded: false,
+    wakePause: null,
+    recordAbort: (reason: string, caller: string) => {
+      if (handle.abortRecorded) return;
+      handle.abortRecorded = true;
+      recordRadioAbort({
+        exchangeId: opts.exchangeId,
+        ticketId: handle.ticketId,
+        machineId: handle.machineId,
+        turnIndex: handle.currentTurnIndex,
+        reason,
+        caller,
+      });
+    },
     attachTech: (tech: RadioExchangeTechInfo) => {
       currentTech = tech;
       handle.techAssigned = true;
@@ -2230,27 +2372,75 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
   };
   activeExchanges.set(opts.exchangeId, handle);
 
-  const isStillRelevant = (): boolean =>
-    canSpeakRadio(force) && (!opts.isStillRelevant || opts.isStillRelevant());
+  const finishHandle = (): void => {
+    if (handle.completed) return;
+    handle.completed = true;
+    handle.wakePause = null;
+    if (activeExchanges.get(opts.exchangeId) === handle) {
+      activeExchanges.delete(opts.exchangeId);
+    }
+    opts.onComplete?.();
+  };
+
+  const isStillRelevantBeforeStart = (): boolean => {
+    if (handle.hardCancelled || handle.softCancelled) {
+      finishHandle();
+      return false;
+    }
+    if (!canSpeakRadio(force)) {
+      handle.recordAbort('muted_or_disabled', 'speakRadioExchange.beforeStart');
+      finishHandle();
+      return false;
+    }
+    if (opts.isStillRelevant && !opts.isStillRelevant()) {
+      handle.recordAbort('sim_terminal_state', 'speakRadioExchange.beforeStart');
+      finishHandle();
+      return false;
+    }
+    return true;
+  };
 
   return enqueueVoiceTurn({
     channel: 'radio',
     priority: 'low',
     exchangeId: opts.exchangeId,
     force,
-    isStillRelevant,
+    isStillRelevant: isStillRelevantBeforeStart,
     onCancel: () => {
-      activeExchanges.delete(opts.exchangeId);
+      handle.hardCancelled = true;
+      handle.recordAbort('hard_cancelled', 'voiceQueue.onCancel');
+      handle.wakePause?.();
+      finishHandle();
       stopActiveRadioPlayback();
     },
     run: async (signal) => {
       const token = cancelToken;
-      const isCancelled = (): boolean =>
-        signal.cancelled || token !== cancelToken || !isStillRelevant();
+      const isHardCancelled = (): boolean =>
+        signal.cancelled || token !== cancelToken || handle.hardCancelled || !canSpeakRadio(force);
+      const isTurnLoopCancelled = (): boolean => {
+        if (isHardCancelled()) {
+          if (!canSpeakRadio(force)) {
+            handle.recordAbort('muted_or_disabled', 'speakRadioExchange.betweenTurns');
+          } else {
+            handle.recordAbort('hard_cancelled', 'speakRadioExchange.betweenTurns');
+          }
+          return true;
+        }
+        if (handle.softCancelled) {
+          return true;
+        }
+        if (opts.isStillRelevant && !opts.isStillRelevant()) {
+          handle.softCancelled = true;
+          handle.recordAbort('sim_terminal_state', 'speakRadioExchange.betweenTurns');
+          return true;
+        }
+        return false;
+      };
 
       try {
         const playTurn = async (turnNum: RadioExchangeTurnNumber): Promise<void> => {
-          if (isCancelled()) return;
+          if (isTurnLoopCancelled()) return;
+          handle.currentTurnIndex = turnNum;
           if (turnNum === 2) {
             handle.passedTurn2 = true;
             prefetchTechTurns();
@@ -2284,7 +2474,7 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
                 );
                 sampleRate = clip.sampleRate;
                 chunks.push(clip.samples);
-                if (isCancelled()) return;
+                if (isHardCancelled()) return;
               }
               const pauseSecs =
                 spec.clauses.length > 1
@@ -2306,7 +2496,7 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
                 tuning,
                 spec.speakerLabel,
                 undefined,
-                () => !isCancelled(),
+                () => !isHardCancelled(),
               );
               return;
             } catch (err) {
@@ -2323,14 +2513,17 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
             return;
           }
 
-          if (isCancelled()) return;
+          if (isHardCancelled()) return;
           await playWebSpeechCall(spec.text, token, force, tuning, spec.speakerLabel);
         };
 
         await runRadioExchangeScript({
           startAtTurn,
-          isCancelled,
+          isCancelled: isTurnLoopCancelled,
           hasTech: () => {
+            if (handle.passedTurn2 && handle.techAssigned) {
+              return true;
+            }
             if (!currentTech) {
               const resolved = opts.resolveTech?.() ?? null;
               if (resolved) {
@@ -2338,9 +2531,16 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
               }
             }
             const available = opts.hasAvailableTech ? opts.hasAvailableTech() : true;
-            return Boolean(currentTech) && available;
+            if (!currentTech || !available) {
+              handle.recordAbort('no_tech_on_shift', 'speakRadioExchange.hasTech');
+              return false;
+            }
+            return true;
           },
-          sleep: (ms) => sleepCancelable(ms, token, isCancelled),
+          sleep: (ms) =>
+            sleepCancelable(ms, token, isTurnLoopCancelled, (wake) => {
+              handle.wakePause = wake;
+            }),
           getTurn1To2PauseMs: () => samplePauseRangeMs(tuning.turn1To2PauseMs, rng),
           getTurn2To3PauseMs: () => samplePauseRangeMs(tuning.turn2To3PauseMs, rng),
           getTurn3To4PauseMs: () => samplePauseRangeMs(tuning.turn3To4PauseMs, rng),
@@ -2351,10 +2551,7 @@ export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
           },
         });
       } finally {
-        handle.completed = true;
-        if (activeExchanges.get(opts.exchangeId) === handle) {
-          activeExchanges.delete(opts.exchangeId);
-        }
+        finishHandle();
       }
     },
   }).then(() => undefined);
@@ -2685,7 +2882,15 @@ function stopActiveRadioPlayback(): void {
   }
 }
 
-export function stopRadioCalls(): void {
+export function stopRadioCalls(
+  reason = 'manual_stop',
+  caller = 'stopRadioCalls',
+): void {
+  for (const [, handle] of activeExchanges) {
+    handle.hardCancelled = true;
+    handle.recordAbort(reason, caller);
+    handle.wakePause?.();
+  }
   cancelVoiceChannel('radio');
   stopActiveRadioPlayback();
 }
@@ -2694,7 +2899,7 @@ export function initRadioAudio(): void {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
   onAudioInterrupt(() => {
-    stopRadioCalls();
+    stopRadioCalls('audio_muted_or_interrupted', 'sfx.onAudioInterrupt');
   });
   const handleExit = (): void => {
     stopRadioCalls();

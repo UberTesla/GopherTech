@@ -2,6 +2,7 @@
 import Phaser from 'phaser';
 import './ui/styles.css';
 import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
+import { createLiveRadioCoordinator } from './audio/liveRadioCoordinator';
 import {
   attachTechToRadioExchange,
   buildFourPartRadioExchange,
@@ -12,6 +13,7 @@ import {
   enableNeuralVoices,
   getRadioUseAllVoices,
   initRadioAudio,
+  isRadioExchangeActive,
   onRadioStatusChange,
   previewRogerBeep,
   prewarmRadioFloor,
@@ -22,7 +24,6 @@ import {
   stopRadioCalls,
   syncRadioStaffRoster,
 } from './audio/radioAudio';
-import type { RadioExchangeTechInfo } from './audio/radioAudio';
 import {
   getAudioPrefs,
   initAudioUnlock,
@@ -142,7 +143,6 @@ import {
   getRoomsSnapshot,
   getTaskPriority,
   hireTech,
-  isAttendantFirstDispatchEnabled,
   issueComp,
   kickGuestFromMachine,
   moveMachine,
@@ -660,39 +660,10 @@ export const hud = initHud({
     const openTicketBefore = state.tickets.find(
       (t) => t.machineId === machineId && t.status !== 'RESOLVED',
     );
-    const existingExchangeId = activeMachineExchangeIds.get(machineId);
-    const isFieldRepairTech = Boolean(
-      techBefore &&
-        techBefore.role !== 'attendant' &&
-        techBefore.role !== 'bench_tech' &&
-        !isSupportRole(techBefore.role),
-    );
     const ok = assignTechToMachine(state, techId, machineId);
     if (ok) {
       gameScene.notifyHud();
-      if (isFieldRepairTech && techBefore && machineBefore && machineBefore.state === 'FAULTED') {
-        const techInfo: RadioExchangeTechInfo = {
-          staffId: techBefore.id,
-          name: techBefore.name,
-          voiceId: resolveVoiceForStaff(techBefore.id),
-        };
-        if (existingExchangeId) {
-          attachTechToRadioExchange(existingExchangeId, techInfo);
-        } else if (openTicketBefore && !openTicketBefore.radioCallId) {
-          const exchangeId = `manual-dispatch-${++directFaultExchangeSeq}`;
-          activeMachineExchangeIds.set(machineId, exchangeId);
-          void speakRadioExchange({
-            exchangeId,
-            startAtTurn: 3,
-            callerName: null,
-            tech: techInfo,
-            themeName: machineBefore.themeName,
-            spokenName: machineBefore.spokenName,
-            faultId: machineBefore.activeFaultId,
-            isStillRelevant: () => isMachineStillWaitingForRadio(machineId),
-          });
-        }
-      }
+      liveRadio.handleManualDispatch(techId, machineId, machineBefore, techBefore, openTicketBefore);
     }
     return ok;
   },
@@ -820,12 +791,7 @@ export const hud = initHud({
   },
   onSave: () => gameScene.manualSave(),
   onReset: () => {
-    handledRadioConfirmCallIds.clear();
-    for (const exId of activeMachineExchangeIds.values()) {
-      cancelRadioExchange(exId);
-    }
-    activeMachineExchangeIds.clear();
-    stopRadioCalls();
+    liveRadio.hardStopAll('game_reset', 'main.onReset');
     clearStaffVoiceBindings();
     clearActivePlacement();
     gameScene.resetFloor();
@@ -1374,11 +1340,7 @@ export const hud = initHud({
       hud.announce('[DEBUG] Queued 3 sequential radio calls');
     },
     onStopRadio: () => {
-      for (const exId of activeMachineExchangeIds.values()) {
-        cancelRadioExchange(exId);
-      }
-      activeMachineExchangeIds.clear();
-      stopRadioCalls();
+      liveRadio.hardStopAll('debug_stop_button', 'main.debugCallbacks.onStopRadio');
       hud.announce('[DEBUG] Radio queue stopped');
     },
     onToggleRadioAllVoices: () => {
@@ -1419,133 +1381,23 @@ export const hud = initHud({
   },
 });
 
-const handledRadioConfirmCallIds = new Set<string>();
-const MAX_HANDLED_RADIO_CONFIRM_IDS = 100;
-const activeMachineExchangeIds = new Map<string, string>();
-let directFaultExchangeSeq = 0;
-
-function recordHandledRadioConfirm(callId: string): void {
-  if (!callId || handledRadioConfirmCallIds.has(callId)) return;
-  handledRadioConfirmCallIds.add(callId);
-  if (handledRadioConfirmCallIds.size > MAX_HANDLED_RADIO_CONFIRM_IDS) {
-    const oldest = handledRadioConfirmCallIds.values().next().value;
-    if (oldest !== undefined) handledRadioConfirmCallIds.delete(oldest);
-  }
-}
-
-function isMachineStillWaitingForRadio(machineId: string): boolean {
-  const state = gameScene.getSimState();
-  return (
-    state.machines.some((m) => m.id === machineId && m.state === 'FAULTED') &&
-    state.tickets.some((t) => t.machineId === machineId && t.status !== 'RESOLVED')
-  );
-}
-
-function isFieldRepairTechOnShift(tech: ReturnType<typeof gameScene.getSimState>['techs'][number]): boolean {
-  return (
-    tech.role !== 'attendant' &&
-    tech.role !== 'bench_tech' &&
-    !isSupportRole(tech.role) &&
-    !tech.suspended &&
-    !tech.clockedOut
-  );
-}
-
-function hasAvailableTechOnShift(state: ReturnType<typeof gameScene.getSimState>): boolean {
-  return state.techs.some((t) => isFieldRepairTechOnShift(t) && t.state !== 'RESTING');
-}
-
-function resolveTechInfoForMachine(
-  state: ReturnType<typeof gameScene.getSimState>,
-  machineId: string,
-  avoidStaffId?: string,
-): RadioExchangeTechInfo | null {
-  const openTicket = state.tickets.find((t) => t.machineId === machineId && t.status !== 'RESOLVED');
-  let chosen = openTicket?.assignedTechId
-    ? state.techs.find((t) => t.id === openTicket.assignedTechId && isFieldRepairTechOnShift(t))
-    : undefined;
-  if (!chosen) {
-    chosen = state.techs.find((t) => isFieldRepairTechOnShift(t) && t.state === 'IDLE');
-  }
-  if (!chosen) {
-    chosen = state.techs.find((t) => isFieldRepairTechOnShift(t) && t.state !== 'RESTING');
-  }
-  if (!chosen) return null;
-  return {
-    staffId: chosen.id,
-    name: chosen.name,
-    voiceId: resolveVoiceForStaff(chosen.id, avoidStaffId),
-  };
-}
+const liveRadio = createLiveRadioCoordinator({
+  getState: () => gameScene.getSimState(),
+  resolveVoice: resolveVoiceForStaff,
+  speakExchange: speakRadioExchange,
+  speakCall: speakRadioCall,
+  cancelExchange: cancelRadioExchange,
+  attachTech: attachTechToRadioExchange,
+  isExchangeActive: isRadioExchangeActive,
+  stopRadioCalls,
+});
 
 gameScene.setMachineFaultHandler((machine) => {
-  const state = gameScene.getSimState();
-  const ticket = state.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED');
-  if (!ticket || ticket.radioCallId) return;
-  if (ticket.triageStatus === 'PENDING_ATTENDANT' || ticket.triageStatus === 'CALLED_TECH') return;
-  const directExpected =
-    !isAttendantFirstDispatchEnabled(state) ||
-    (!ticket.triageStatus && ticket.assignedRole !== 'attendant');
-  if (!directExpected || activeMachineExchangeIds.has(machine.id)) return;
-
-  const exchangeId = `direct-fault-${++directFaultExchangeSeq}`;
-  activeMachineExchangeIds.set(machine.id, exchangeId);
-  void speakRadioExchange({
-    exchangeId,
-    callerName: null,
-    resolveTech: () => resolveTechInfoForMachine(gameScene.getSimState(), machine.id),
-    hasAvailableTech: () => hasAvailableTechOnShift(gameScene.getSimState()),
-    themeName: machine.themeName,
-    spokenName: machine.spokenName,
-    faultId: machine.activeFaultId,
-    isStillRelevant: () => isMachineStillWaitingForRadio(machine.id),
-  });
+  liveRadio.handleMachineFaulted(machine);
 });
 
 gameScene.setRadioEventHandler((ev) => {
-  if (ev.kind === 'call_tech') {
-    const prev = activeMachineExchangeIds.get(ev.machineId);
-    if (prev && prev !== ev.id) {
-      cancelRadioExchange(prev);
-    }
-    activeMachineExchangeIds.set(ev.machineId, ev.id);
-    void speakRadioExchange({
-      exchangeId: ev.id,
-      callerStaffId: ev.speakerStaffId,
-      callerName: ev.speakerName,
-      callerVoiceId: resolveVoiceForStaff(ev.speakerStaffId),
-      resolveTech: () =>
-        resolveTechInfoForMachine(gameScene.getSimState(), ev.machineId, ev.speakerStaffId),
-      hasAvailableTech: () => hasAvailableTechOnShift(gameScene.getSimState()),
-      themeName: ev.themeName,
-      spokenName: ev.spokenName,
-      faultId: ev.faultId,
-      isStillRelevant: () => isMachineStillWaitingForRadio(ev.machineId),
-      onConfirmed: () => recordHandledRadioConfirm(ev.id),
-    });
-  } else {
-    if (ev.callId && handledRadioConfirmCallIds.has(ev.callId)) return;
-    const techInfo: RadioExchangeTechInfo = {
-      staffId: ev.speakerStaffId,
-      name: ev.speakerName,
-      voiceId: resolveVoiceForStaff(ev.speakerStaffId, ev.callerStaffId),
-    };
-    if (ev.callId && attachTechToRadioExchange(ev.callId, techInfo)) return;
-    if (ev.callId) {
-      recordHandledRadioConfirm(ev.callId);
-    }
-    const ex = buildFourPartRadioExchange({
-      techName: ev.speakerName,
-      themeName: ev.themeName,
-      spokenName: ev.spokenName,
-      faultId: ev.faultId,
-    });
-    void speakRadioCall(ex.turns[3].text, {
-      voiceId: techInfo.voiceId,
-      speakerName: ex.techLabel,
-      isStillRelevant: () => isMachineStillWaitingForRadio(ev.machineId),
-    });
-  }
+  liveRadio.handleRadioEvent(ev);
 });
 
 gameScene.setProjectionChangeHandler((mode) => {
@@ -1559,12 +1411,7 @@ gameScene.setGraphicsConfigChangeHandler((cfg) => {
 gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
   syncRadioFloorContext(state);
-  for (const [machineId, exchangeId] of activeMachineExchangeIds.entries()) {
-    if (!isMachineStillWaitingForRadio(machineId)) {
-      cancelRadioExchange(exchangeId);
-      activeMachineExchangeIds.delete(machineId);
-    }
-  }
+  liveRadio.syncFloorState();
   const pa = state.paState?.current;
   if (pa) {
     const paKey = `${pa.id}@${pa.expiresAt}`;
