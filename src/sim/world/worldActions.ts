@@ -28,9 +28,8 @@ import {
   getCabinetPlacementCost,
   mapLegacyModelToCabinetType,
   mapLegacyModelToDenom,
-  pickThemeNameByType,
 } from '../cabinetConfig';
-import { CABINET_MODELS, pickThemeName } from '../cabinets';
+import { CABINET_MODELS } from '../cabinets';
 import { appendFloorLog, appendTechLog } from '../activityLog';
 import { BUILD_COSTS, HIRE_COSTS, findWalkableSpawnTile, getCounters, pushEvent } from '../worldSetup';
 import type { PlaceableTileType } from '../worldSetup';
@@ -46,6 +45,7 @@ import { getStaffAssignedShift } from '../shiftConfig';
 import { getEffectiveTaskPriorities } from '../priorities';
 import { WORLD_TUNING } from '../worldSetup';
 import { allocateAssetId, computeFloorLocation } from './assetLocations';
+import { createThemeLicense, pickRandomCompatibleTheme } from './themeLicenses';
 
 export function setSpeed(state: SimState, multiplier: SimSpeed): void {
   state.speed = multiplier;
@@ -79,6 +79,7 @@ export function placeTile(
     cabinetType?: CabinetType;
     denom?: DenomValue;
     maxBet?: number;
+    rng?: () => number;
   },
 ): boolean {
   if (!Number.isInteger(x) || !Number.isInteger(y) || !isInBounds(state.grid, { x, y })) {
@@ -113,9 +114,12 @@ export function placeTile(
   if (type === 'cabinet') {
     const counters = getCounters(state);
     counters.machine += 1;
-    const themeName = hasExplicitSplit && options?.cabinetType !== undefined
-      ? pickThemeNameByType(cabinetType, counters.machine - 1)
-      : pickThemeName(modelId, counters.machine - 1);
+    const allowedLegacyNames =
+      !hasExplicitSplit && options?.modelId !== undefined
+        ? CABINET_MODELS[legacyModelId].themes
+        : undefined;
+    const pickedTheme = pickRandomCompatibleTheme(cabinetType, options?.rng, allowedLegacyNames);
+    const license = createThemeLicense(state, pickedTheme.id);
     const machine = {
       ...createMachine(`cab-${counters.machine}`, x, y, {
         facing: options?.facing ?? 'S',
@@ -123,8 +127,10 @@ export function placeTile(
         cabinetType,
         denom,
         ...(options?.maxBet !== undefined ? { maxBet: options.maxBet } : {}),
-        themeName,
+        themeName: pickedTheme.name,
       }),
+      themeId: pickedTheme.id,
+      licenseId: license.licenseId,
       state: 'POWERED_OFF' as const,
       pendingInstall: true,
       coinTestReason: 'INSTALL' as const,

@@ -23,6 +23,7 @@ import type {
   TaskCategory,
   TechOverride,
   TechState,
+  ThemeLicense,
   Ticket,
 } from '../../sim/types';
 import type { MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../../sim/world';
@@ -76,6 +77,8 @@ export interface MachineInspectionSnapshot {
   readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
   readonly preferGracefulOos?: boolean;
+  readonly licenseInventory?: readonly ThemeLicense[];
+  readonly cash?: number;
 }
 
 export interface CanvasHoverSnapshot {

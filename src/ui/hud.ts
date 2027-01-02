@@ -1039,6 +1039,17 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
         announce(`Updated denom on ${id.toUpperCase()} to ${formatDenom(denom)} — Coin Test required`);
       }
     },
+    onConvertTheme: (id, targetThemeId) => {
+      const res = callbacks.onConvertTheme?.(id, targetThemeId);
+      if (!res) return;
+      if (!res.ok) {
+        announce(res.reason ?? `Cannot convert ${id.toUpperCase()}`);
+      } else if (res.usedOwnedLicense) {
+        announce(`Converted ${id.toUpperCase()} using owned license (Free)`);
+      } else {
+        announce(`Purchased license & converted ${id.toUpperCase()} (-$${res.costPaid ?? 0})`);
+      }
+    },
     onKickGuest: (id) => {
       if (callbacks.onKickGuest?.(id)) announce(`Cleared seat on ${id.toUpperCase()}`);
     },

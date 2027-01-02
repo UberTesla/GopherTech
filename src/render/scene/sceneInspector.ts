@@ -84,6 +84,8 @@ export function buildMachineInspectionSnapshot(
       hasEligibleAuditorOnShift: hasEligibleAuditorOnShift(simState),
       debugRevealHiddenCause: Boolean(simState.debugRevealHiddenCause),
       preferGracefulOos: isPolicyEffective(simState, 'preferGracefulOos'),
+      licenseInventory: simState.licenseInventory ?? [],
+      cash: simState.cash,
   };
 }
 

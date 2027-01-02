@@ -6,6 +6,7 @@ import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
 import { ensureStarterBreakRoom, syncRoomWalkability } from './roomLayout';
 import { ensureMachineAssetIds } from './world/assetLocations';
+import { ensureMachineLicenses } from './world/themeLicenses';
 import { DEFAULT_VARIANT, getVariantSaveKey } from './variant';
 import type { GameVariant } from './variant';
 
@@ -190,6 +191,7 @@ function reconcileLoadedWorld(state: SimState): SimState {
     syncRoomWalkability(reconciled);
   }
   ensureMachineAssetIds(reconciled);
+  ensureMachineLicenses(reconciled);
   return reconciled;
 }
 

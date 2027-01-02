@@ -69,6 +69,10 @@ export interface HudCallbacks {
   onRotateSelectedCabinet?: () => void;
   onSetParHold?: (machineId: string, pct: number) => boolean;
   onSetDenom?: (machineId: string, denom: DenomValue) => boolean;
+  onConvertTheme?: (
+    machineId: string,
+    targetThemeId: string,
+  ) => { ok: boolean; reason?: string; costPaid?: number; usedOwnedLicense?: boolean };
   onHireTech: (name: string, role: StaffRole) => boolean;
   onFireTech?: (techId: string) => boolean | FireStaffResult;
   onSendToRest?: (techId: string) => boolean;

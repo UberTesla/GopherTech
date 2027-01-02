@@ -103,6 +103,7 @@ import {
   getEffectiveCabinetType,
   getEffectiveDenom,
   setMachineDenom,
+  convertMachineTheme,
   debugSetEconomyBalance,
   debugSetGamingInspector,
   debugSetGamingMood,
@@ -445,6 +446,11 @@ export const hud = initHud({
     const ok = setMachineDenom(gameScene.getSimState(), machineId, denom);
     if (ok) gameScene.notifyHud();
     return ok;
+  },
+  onConvertTheme: (machineId, targetThemeId) => {
+    const res = convertMachineTheme(gameScene.getSimState(), machineId, targetThemeId);
+    if (res.ok) gameScene.notifyHud();
+    return res;
   },
   onHireTech: (name, role) => {
     const hired = hireTech(gameScene.getSimState(), name, role);

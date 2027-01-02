@@ -108,6 +108,14 @@ export type FaultId =
 
 export type CoordinationRole = 'security' | 'surveillance' | 'cage' | 'tech';
 
+export interface ThemeLicense {
+  readonly licenseId: string;
+  readonly themeId: string;
+  readonly themeName: string;
+  readonly compatibleCabinetTypes: readonly CabinetType[];
+  readonly purchasedAtSec: number;
+}
+
 export interface CashboxDropLogEntry {
   readonly id: string;
   readonly assetId: string;
@@ -434,7 +442,9 @@ export interface Machine {
   denom?: DenomValue;
   maxBet?: number;
   denomGamingSealRequired?: boolean;
+  themeId?: string;
   themeName?: string;
+  licenseId?: string;
   spokenName?: string;
   parHoldPct?: number;
   totalCoinIn?: number;
@@ -906,6 +916,8 @@ export interface SimState {
   nextAssetNumber?: number;
   cabinetMoveLog?: CabinetMoveLogEntry[];
   cashboxDropLog?: CashboxDropLogEntry[];
+  licenseInventory?: ThemeLicense[];
+  nextLicenseNumber?: number;
   multiDeptDropCoordinationEnabled?: boolean;
   radioDispatchGatingEnabled?: boolean;
   techs: SlotTech[];

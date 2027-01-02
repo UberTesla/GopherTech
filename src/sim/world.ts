@@ -619,6 +619,28 @@ export {
 } from './world/slotThemes';
 export type { SlotThemeCategory, SlotThemeEntry } from './world/slotThemes';
 export {
+  LICENSABLE_THEMES,
+  THEME_LICENSE_CONFIG,
+  allocateLicenseId,
+  convertMachineTheme,
+  createThemeLicense,
+  ensureMachineLicenses,
+  getCompatibleThemesForCabinet,
+  getLicensableThemeById,
+  getLicensableThemeByName,
+  getLicenseInventorySummary,
+  getThemeConversionQuote,
+  getThemeLicensePrice,
+  isThemeCompatibleWithCabinet,
+  pickRandomCompatibleTheme,
+} from './world/themeLicenses';
+export type {
+  LicensableThemeDef,
+  LicenseStorageGroup,
+  ThemeConversionQuote,
+  ThemeConversionResult,
+} from './world/themeLicenses';
+export {
   RADIO_CALL_WEIGHTING_CONFIG,
   completeRadioDispatchCall,
   computeTwoPartRadioChance,

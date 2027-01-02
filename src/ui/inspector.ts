@@ -20,7 +20,8 @@ import { getRebootTime } from '../sim/faults';
 import { HR_COMPLIANCE_TUNING } from '../sim/hrCompliance';
 import { MACHINE_TUNING } from '../sim/machine';
 import { isHardOosBlocker } from '../sim/machineOos';
-import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineAuditMode, MachineState, OosReason, PartStock, PartType, Ticket } from '../sim/types';
+import type { CoinTestOrigin, CoinTestReason, DenomValue, FaultDef, FaultId, InspectorState, InspectorVisitType, Machine, MachineAuditMode, MachineState, OosReason, PartStock, PartType, ThemeLicense, Ticket } from '../sim/types';
+import { createInspectorLicenseSection } from './inspectorLicenseSection';
 import { createInspectorOos } from './inspectorOos';
 import type { DispatchableStaffItem } from './inspectorOos';
 import { createMealLogView } from './mealLogView';
@@ -46,6 +47,8 @@ export interface CabinetInspectorData {
   readonly hasEligibleAuditorOnShift?: boolean;
   readonly debugRevealHiddenCause?: boolean;
   readonly preferGracefulOos?: boolean;
+  readonly licenseInventory?: readonly ThemeLicense[];
+  readonly cash?: number;
 }
 
 export interface InspectorCallbacks {
@@ -75,6 +78,7 @@ export interface InspectorCallbacks {
   onRotate?: (machineId: string) => void;
   onSetParHold?: (machineId: string, pct: number) => void;
   onSetDenom?: (machineId: string, denom: DenomValue) => void;
+  onConvertTheme?: (machineId: string, targetThemeId: string) => void;
   onKickGuest?: (machineId: string) => void;
   onClose: () => void;
 }
@@ -580,6 +584,8 @@ export function createCabinetInspector(
     callbacks.onStore(currentMachineId);
   });
 
+  const licenseSection = createInspectorLicenseSection(callbacks.onConvertTheme);
+
   const inspectorOos = createInspectorOos({
     onTagOos: callbacks.onTagOos,
     onClearOos: callbacks.onClearOos,
@@ -592,6 +598,7 @@ export function createCabinetInspector(
   overviewPane.append(
     metricsStrip,
     holdBox,
+    licenseSection.element,
     repeatBadge,
     inspectorOos.oosElement,
     inspectorOos.pendingOosElement,
@@ -629,12 +636,14 @@ export function createCabinetInspector(
       rebootBox.hidden = true;
       jackpotBox.hidden = true;
       coinTestBox.hidden = true;
+      licenseSection.update(null, [], 0);
       inspectorOos.update(null, []);
       panel.hidden = true;
       return;
     }
 
     const { machine, fault, ticket, inspector, partsInventory, eligibleDonorIds, dispatchableStaff } = data;
+    licenseSection.update(machine, data.licenseInventory ?? [], data.cash ?? 0);
     inspectorOos.update(machine, dispatchableStaff, data.preferGracefulOos ?? true);
     lastData = data;
     currentMachineId = machine.id;

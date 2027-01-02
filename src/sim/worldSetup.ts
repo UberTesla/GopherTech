@@ -6,6 +6,7 @@ import { isWalkableTile } from './pathfinding';
 import { createDefaultShiftState } from './shiftConfig';
 import { createTech } from './tech';
 import { ensureMachineAssetIds } from './world/assetLocations';
+import { ensureMachineLicenses } from './world/themeLicenses';
 
 export type PlaceableTileType = 'cabinet' | 'parts_cage' | 'break_room';
 
@@ -205,5 +206,6 @@ export function createDefaultWorld(): SimState {
     patron: 0, ticket: 0, machine: machines.length, tech: techs.length, event: 0, cashAccByMachine: new Map(),
   });
   ensureMachineAssetIds(state);
+  ensureMachineLicenses(state);
   return state;
 }
