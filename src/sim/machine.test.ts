@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MACHINE_TUNING,
   assignPatron,
   createMachine,
   setAwaitingInspector,
@@ -11,7 +12,7 @@ import {
   togglePower,
   triggerFault,
 } from './machine';
-import { FAULTS_BY_ID } from './faults';
+import { FAULT_CATALOG, FAULTS_BY_ID } from './faults';
 import type { FaultId } from './types';
 
 describe('machine state machine', () => {
@@ -124,5 +125,50 @@ describe('machine state machine', () => {
 
     const faulted = triggerFault(inUse, 'DOOR_OPEN_TILT');
     expect(() => togglePower(faulted)).toThrow(/togglePower/);
+  });
+
+  it('enforces post-repair fault cooldown before automatic tilt rolls resume', () => {
+    let machine = createMachine('cab-cool', 1, 1);
+    machine = assignPatron(machine, 'patron-cool');
+    machine = triggerFault(machine, 'TITO_JAM');
+    machine = startDiagnosis(machine, 'tech-1');
+    machine = startRepair(machine, 'tech-1');
+    machine = startReboot(machine);
+
+    const afterReboot = tickMachine(machine, 4);
+    expect(afterReboot.rebootCompleted).toBe(true);
+    expect(afterReboot.machine.faultCooldownRemainingSec).toBe(MACHINE_TUNING.postRepairCooldownSec);
+
+    // Use rng = 0.02 (> jackpot chance per spin, < baseFaultChancePerRoll = 0.025)
+    // so spins do not trigger a jackpot lockup while fault rolls would always tilt once active.
+    const inUse = assignPatron(afterReboot.machine, 'patron-cool-2');
+    const tiltRng = () => 0.02;
+    const midCooldown = tickMachine(inUse, MACHINE_TUNING.postRepairCooldownSec - 0.5, tiltRng);
+    expect(midCooldown.faultTriggered).toBeNull();
+    expect(midCooldown.machine.state).toBe('IN_USE');
+    expect(midCooldown.machine.faultCooldownRemainingSec).toBeCloseTo(0.5, 5);
+    expect(midCooldown.machine.faultRollElapsedSec).toBe(0);
+
+    const afterCooldown = tickMachine(
+      midCooldown.machine,
+      0.5 + MACHINE_TUNING.faultRollIntervalSec,
+      tiltRng,
+    );
+    expect(afterCooldown.machine.faultCooldownRemainingSec).toBe(0);
+    expect(afterCooldown.faultTriggered).not.toBeNull();
+    expect(afterCooldown.machine.state).toBe('FAULTED');
+  });
+
+  it('keeps repair durations differentiated by fault severity', () => {
+    const sev1 = FAULT_CATALOG.filter((f) => f.severity === 1);
+    const sev2 = FAULT_CATALOG.filter((f) => f.severity === 2);
+    const sev3 = FAULT_CATALOG.filter((f) => f.severity === 3);
+
+    const minSev1 = Math.min(...sev1.map((f) => f.baseRepairSec));
+    const maxSev2 = Math.max(...sev2.map((f) => f.baseRepairSec));
+    const maxSev3 = Math.max(...sev3.map((f) => f.baseRepairSec));
+
+    expect(minSev1).toBeGreaterThan(maxSev2);
+    expect(minSev1).toBeGreaterThan(maxSev3);
   });
 });

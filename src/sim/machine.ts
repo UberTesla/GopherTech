@@ -18,9 +18,11 @@ export const MACHINE_TUNING = {
   revenuePerSec: 2.5,
   wearPerSec: 0.2,
   maxWear: 100,
-  faultRollIntervalSec: 10,
-  baseFaultChancePerRoll: 0.04,
-  maxWearFaultBonus: 0.16,
+  // Balanced tilt cadence (v0.58.0): fewer, more spaced-out error tilts to keep radio traffic breathable.
+  faultRollIntervalSec: 18,
+  baseFaultChancePerRoll: 0.025,
+  maxWearFaultBonus: 0.115,
+  postRepairCooldownSec: 45,
   maxFrustrationSec: 45,
   wearRecoveryOnRepair: 25,
   timerEpsilonSec: 1e-9,
@@ -133,6 +135,7 @@ export function triggerFault(machine: Machine, fault: FaultDef | FaultId): Machi
     hiddenRootCauseId: mapping.rootCause.id,
     assignedTechId: null,
     faultRollElapsedSec: 0,
+    faultCooldownRemainingSec: 0,
     frustrationSec: 0,
     rebootRemainingSec: 0,
     faultIdentified: false,
@@ -361,7 +364,10 @@ export function tickMachine(
 
       const revenueEarned = coinInEarned - payoutDeducted;
       const wear = Math.min(MACHINE_TUNING.maxWear, machine.wear + MACHINE_TUNING.wearPerSec * dtSec);
-      let faultRollElapsedSec = machine.faultRollElapsedSec + dtSec;
+      const prevCooldown = machine.faultCooldownRemainingSec ?? 0;
+      const nextCooldown = Math.max(0, prevCooldown - dtSec);
+      const rollableDt = Math.max(0, dtSec - prevCooldown);
+      let faultRollElapsedSec = machine.faultRollElapsedSec + rollableDt;
       const nextTotalCoinIn = (machine.totalCoinIn ?? 0) + coinInEarned;
       const nextTotalPayouts = (machine.totalPayouts ?? 0) + payoutDeducted;
       const nextTotalRevenue = nextTotalCoinIn - nextTotalPayouts;
@@ -373,6 +379,7 @@ export function tickMachine(
         ...machine,
         wear,
         faultRollElapsedSec,
+        faultCooldownRemainingSec: nextCooldown,
         totalCoinIn: nextTotalCoinIn,
         totalPayouts: nextTotalPayouts,
         totalRevenue: nextTotalRevenue,
@@ -502,6 +509,7 @@ export function tickMachine(
             patronId: null,
             frustrationSec: 0,
             faultRollElapsedSec: 0,
+            faultCooldownRemainingSec: MACHINE_TUNING.postRepairCooldownSec,
             rebootRemainingSec: 0,
             inspectorCleared: false,
             missingPart: undefined,

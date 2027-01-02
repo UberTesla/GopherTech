@@ -11,16 +11,16 @@ export const FAULT_TIMING_CONFIG = {
 } as const;
 
 export const FAULT_CATALOG: readonly FaultDef[] = [
-  { id: 'TITO_PAPER_OUT', severity: 3, baseDiagSec: 2, baseRepairSec: 5, requiredPart: 'PRINTER_PAPER', weight: 25, initialRole: 'attendant', diagnosticSteps: ['Open printer bezel', 'Check paper sensor flag', 'Confirm stock empty'] },
-  { id: 'TITO_JAM', severity: 2, baseDiagSec: 4, baseRepairSec: 8, requiredPart: null, weight: 15, initialRole: 'attendant', diagnosticSteps: ['Open printer chute', 'Clear jammed ticket path', 'Run feed test'] },
-  { id: 'BILL_VAL_JAM', severity: 2, baseDiagSec: 5, baseRepairSec: 10, requiredPart: null, weight: 20, initialRole: 'attendant', diagnosticSteps: ['Pull cash box', 'Inspect transport rollers', 'Clear wedged bill'] },
-  { id: 'BILL_VAL_FAIL', severity: 1, baseDiagSec: 8, baseRepairSec: 12, requiredPart: 'BILL_VALIDATOR', weight: 5, initialRole: 'lead_tech', diagnosticSteps: ['Check acceptor status LED', 'Reseat validator harness', 'Confirm head fault'] },
-  { id: 'DOOR_OPEN_TILT', severity: 2, baseDiagSec: 3, baseRepairSec: 6, requiredPart: null, weight: 12, initialRole: 'green_tech', diagnosticSteps: ['Inspect main door optics', 'Check belly latch switch', 'Verify tilt clears'] },
-  { id: 'BUTTON_STUCK', severity: 2, baseDiagSec: 4, baseRepairSec: 9, requiredPart: 'BUTTON_PACK', weight: 8, initialRole: 'green_tech', diagnosticSteps: ['Test play deck inputs', 'Check microswitch return', 'Isolate stuck deck switch'] },
-  { id: 'TOUCH_DRIFT', severity: 3, baseDiagSec: 5, baseRepairSec: 7, requiredPart: null, weight: 7, initialRole: 'green_tech', diagnosticSteps: ['Run 4-point touch test', 'Check bezel pinch points', 'Confirm calibration offset'] },
-  { id: 'TOUCH_DEAD', severity: 1, baseDiagSec: 7, baseRepairSec: 14, requiredPart: 'TOUCHSCREEN', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Check touch controller LED', 'Reseat USB/serial cable', 'Confirm dead digitizer'] },
-  { id: 'PSU_FAULT', severity: 1, baseDiagSec: 10, baseRepairSec: 18, requiredPart: 'POWER_SUPPLY', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Measure +12V / +24V rails', 'Check breaker & AC inlet', 'Confirm PSU rail drop'] },
-  { id: 'RAM_CLEAR_TILT', severity: 1, baseDiagSec: 12, baseRepairSec: 20, requiredPart: null, weight: 2, initialRole: 'lead_tech', requiresGamingBoard: true, diagnosticSteps: ['Read NVRAM CRC error code', 'Verify battery voltage', 'Log Gaming Board seal request'] },
+  { id: 'TITO_PAPER_OUT', severity: 3, baseDiagSec: 2, baseRepairSec: 7, requiredPart: 'PRINTER_PAPER', weight: 25, initialRole: 'attendant', diagnosticSteps: ['Open printer bezel', 'Check paper sensor flag', 'Confirm stock empty'] },
+  { id: 'TITO_JAM', severity: 2, baseDiagSec: 4, baseRepairSec: 11, requiredPart: null, weight: 15, initialRole: 'attendant', diagnosticSteps: ['Open printer chute', 'Clear jammed ticket path', 'Run feed test'] },
+  { id: 'BILL_VAL_JAM', severity: 2, baseDiagSec: 5, baseRepairSec: 14, requiredPart: null, weight: 20, initialRole: 'attendant', diagnosticSteps: ['Pull cash box', 'Inspect transport rollers', 'Clear wedged bill'] },
+  { id: 'BILL_VAL_FAIL', severity: 1, baseDiagSec: 8, baseRepairSec: 18, requiredPart: 'BILL_VALIDATOR', weight: 5, initialRole: 'lead_tech', diagnosticSteps: ['Check acceptor status LED', 'Reseat validator harness', 'Confirm head fault'] },
+  { id: 'DOOR_OPEN_TILT', severity: 2, baseDiagSec: 3, baseRepairSec: 9, requiredPart: null, weight: 12, initialRole: 'green_tech', diagnosticSteps: ['Inspect main door optics', 'Check belly latch switch', 'Verify tilt clears'] },
+  { id: 'BUTTON_STUCK', severity: 2, baseDiagSec: 4, baseRepairSec: 13, requiredPart: 'BUTTON_PACK', weight: 8, initialRole: 'green_tech', diagnosticSteps: ['Test play deck inputs', 'Check microswitch return', 'Isolate stuck deck switch'] },
+  { id: 'TOUCH_DRIFT', severity: 3, baseDiagSec: 5, baseRepairSec: 10, requiredPart: null, weight: 7, initialRole: 'green_tech', diagnosticSteps: ['Run 4-point touch test', 'Check bezel pinch points', 'Confirm calibration offset'] },
+  { id: 'TOUCH_DEAD', severity: 1, baseDiagSec: 7, baseRepairSec: 21, requiredPart: 'TOUCHSCREEN', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Check touch controller LED', 'Reseat USB/serial cable', 'Confirm dead digitizer'] },
+  { id: 'PSU_FAULT', severity: 1, baseDiagSec: 10, baseRepairSec: 26, requiredPart: 'POWER_SUPPLY', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Measure +12V / +24V rails', 'Check breaker & AC inlet', 'Confirm PSU rail drop'] },
+  { id: 'RAM_CLEAR_TILT', severity: 1, baseDiagSec: 12, baseRepairSec: 30, requiredPart: null, weight: 2, initialRole: 'lead_tech', requiresGamingBoard: true, diagnosticSteps: ['Read NVRAM CRC error code', 'Verify battery voltage', 'Log Gaming Board seal request'] },
 ];
 
 export const FAULTS_BY_ID: Readonly<Record<FaultId, FaultDef>> = FAULT_CATALOG.reduce(

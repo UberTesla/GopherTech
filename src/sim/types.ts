@@ -375,6 +375,7 @@ export interface Machine {
   assignedTechId: string | null;
   wear: number;
   faultRollElapsedSec: number;
+  faultCooldownRemainingSec?: number;
   frustrationSec: number;
   rebootRemainingSec: number;
   totalRevenue: number;
