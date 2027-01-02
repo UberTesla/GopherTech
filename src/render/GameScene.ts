@@ -1,90 +1,85 @@
+import { getStaffFullName, getStaffRoleBadge } from '../sim/progression';
+import { PART_TYPES } from '../sim/parts';
+import {
+  VIEW_MODES,
+  loadSavedProjection,
+  loadSavedViewMode,
+  persistProjection,
+  persistViewMode,
+} from './scene/sceneTypes';
+import type {
+  CanvasHoverSnapshot,
+  EntityInspectionSnapshot,
+  GameSceneOptions,
+  HoverChangeHandler,
+  MachineInspectionSnapshot,
+  SelectEntityHandler,
+  SelectMachineHandler,
+  SelectedEntityRef,
+  StaffContextCommandHandler,
+  StatsUpdateHandler,
+  TileClickHandler,
+} from './scene/sceneTypes';
+import {
+  buildEntityInspectionSnapshot,
+  buildMachineInspectionSnapshot,
+} from './scene/sceneInspector';
+export type {
+  CanvasHoverSnapshot,
+  EntityInspectionSnapshot,
+  GameSceneOptions,
+  HoverChangeHandler,
+  MachineInspectionSnapshot,
+  SelectEntityHandler,
+  SelectMachineHandler,
+  SelectedEntityRef,
+  StaffContextCommandHandler,
+  StatsUpdateHandler,
+  TileClickHandler,
+};
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
-import { COMPLIANCE_TUNING, canDismissInspectorEarly } from '../sim/compliance';
 import { pickMicroBark } from '../sim/flavor';
 import { getSymptomTextForMachine } from '../sim/symptomMatrix';
-import { FAULTS_BY_ID } from '../sim/faults';
 import {
-  COMP_CONFIG,
   PATRON_TIER_CONFIG,
-  canIssueComp,
   getPatronDisplayName,
   getPatronHappiness,
   getPatronTier,
 } from '../sim/guests';
-import type { StaffContextResult } from '../sim/guests';
-import { DISCIPLINE_LABELS, isMentorEligible } from '../sim/hrCompliance';
-import { hasEligibleAuditorOnShift } from '../sim/machineAudit';
-import { getStaffInitials } from '../sim/meal';
-import { PART_TYPES } from '../sim/parts';
-import { countWaitingForGaming, getGamingMood, getMaxPrioritySlots, isPolicyEffective } from '../sim/policyConfig';
-import { getEffectiveTaskPriorities } from '../sim/priorities';
 import {
   CASINO_ROOM_DEFS,
-  ROOM_BLUEPRINT_REFUND_RATIO,
   countRoomStaff,
   getRoom,
-  getRoomDoorTile,
-  getRoomExpansionCost,
   getRoomFacing,
-  getRoomTileCost,
   isRoomStaffed,
   isSupportRole,
 } from '../sim/roomConfig';
 import { findRoomAtTile } from '../sim/roomLayout';
-import { getStaffAssignedShift } from '../sim/shiftConfig';
-import {
-  getPromotionEligibility,
-  getStaffFullName,
-  getStaffRoleBadge,
-  getStaffRoleLabel,
-} from '../sim/progression';
-import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import { DEFAULT_VARIANT } from '../sim/variant';
 import { getBrowserStorage } from '../storage/storageAdapter';
 import type {
-  ActivityLogEntry,
-  CabinetFacing,
   CasinoRoomId,
-  CompKind,
-  DisciplineLevel,
-  FaultDef,
-  FaultId,
   GameVariant,
   GridPos,
-  InspectorState,
-  InspectorVisitType,
   Machine,
-  PartStock,
-  PartType,
-  PatronState,
-  PatronTier,
   SimRadioEvent,
   SimState,
-  StaffRole,
-  StaffRoleBadge,
-  StaffShiftAssignment,
-  TaskCategory,
-  TechOverride,
-  TechState,
-  Ticket,
 } from '../sim/types';
 import {
   cancelPartOrder,
-  countPartsCages,
   createDefaultWorld,
   fireStaff as simFireStaff,
-  getEligibleDonorMachines,
   getMachineAnalyticsSnapshot,
   getStaffSnapshot,
   getStatsSnapshot,
   sendTechToRest,
   tickWorld,
 } from '../sim/world';
-import type { FireStaffResult, MachineAnalyticsSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import type { FireStaffResult } from '../sim/world';
 import { ATLAS_DATA_PATH, ATLAS_IMAGE_PATH, ATLAS_KEY } from './assetManifest';
 import { IsoCameraInput } from './cameraInput';
 import { pickMovingEntityAtWorld } from './entityPicking';
@@ -113,7 +108,7 @@ import {
   isoToGrid,
 } from './iso';
 import type { IsoLayout, IsoRotation, IsoWorldBounds, ProjectionMode } from './iso';
-import { PROJECTION_STORAGE_KEY, RENDER_CONFIG, VIEW_MODE_STORAGE_KEY } from './isoDraw';
+import { RENDER_CONFIG } from './isoDraw';
 import type { PlacementPreview, ViewMode } from './isoDraw';
 import { WorldRenderer } from './worldRenderer';
 
@@ -121,189 +116,6 @@ export { RENDER_CONFIG } from './isoDraw';
 export type { ViewMode } from './isoDraw';
 export type { ProjectionMode } from './iso';
 
-const VIEW_MODES: readonly ViewMode[] = ['solid', 'xray', 'outline'];
-
-function loadSavedViewMode(): ViewMode {
-  try {
-    const raw = globalThis.localStorage?.getItem(VIEW_MODE_STORAGE_KEY);
-    if (raw === 'solid' || raw === 'xray' || raw === 'outline') return raw;
-  } catch { /* ignore */ }
-  return 'solid';
-}
-
-function persistViewMode(mode: ViewMode): void {
-  try { globalThis.localStorage?.setItem(VIEW_MODE_STORAGE_KEY, mode); } catch { /* ignore */ }
-}
-
-function loadSavedProjection(): ProjectionMode {
-  try {
-    const raw = globalThis.localStorage?.getItem(PROJECTION_STORAGE_KEY);
-    if (raw === 'iso' || raw === 'topdown') return raw;
-  } catch { /* ignore */ }
-  return 'iso';
-}
-
-function persistProjection(mode: ProjectionMode): void {
-  try { globalThis.localStorage?.setItem(PROJECTION_STORAGE_KEY, mode); } catch { /* ignore */ }
-}
-
-export interface MachineInspectionSnapshot {
-  readonly machine: Machine;
-  readonly fault: FaultDef | null;
-  readonly ticket: Ticket | null;
-  readonly inspector: InspectorState;
-  readonly assignedTechId: string | null;
-  readonly assignedTechName: string | null;
-  readonly assignedTechMasteryPct: number;
-  readonly partsInventory: Readonly<Record<PartType, PartStock>>;
-  readonly eligibleDonorIds: readonly string[];
-  readonly dispatchableStaff: readonly { id: string; name: string; role: StaffRole; state: TechState }[];
-  readonly strictCoinTestActive?: boolean;
-  readonly gamingMood?: number;
-  readonly waitingForGaming?: number;
-  readonly canDismissGaming?: boolean;
-  readonly dismissGamingReason?: string;
-  readonly hasEligibleAuditorOnShift?: boolean;
-  readonly debugRevealHiddenCause?: boolean;
-  readonly preferGracefulOos?: boolean;
-}
-
-export interface CanvasHoverSnapshot {
-  readonly title: string;
-  readonly detail: string;
-  readonly clientX: number;
-  readonly clientY: number;
-}
-
-export type StatsUpdateHandler = (
-  snapshot: WorldStatsSnapshot,
-  staff: readonly StaffSnapshot[],
-  analytics: MachineAnalyticsSnapshot,
-) => void;
-export type TileClickHandler = (pos: GridPos) => void;
-export type StaffContextCommandHandler = (techId: string, pos: GridPos) => StaffContextResult;
-export type SelectMachineHandler = (inspection: MachineInspectionSnapshot | null) => void;
-export type HoverChangeHandler = (hover: CanvasHoverSnapshot | null) => void;
-
-export type SelectedEntityRef =
-  | { readonly kind: 'tech'; readonly id: string }
-  | { readonly kind: 'patron'; readonly id: string }
-  | { readonly kind: 'inspector' }
-  | { readonly kind: 'cage'; readonly x: number; readonly y: number }
-  | { readonly kind: 'room'; readonly id: CasinoRoomId };
-
-export type EntityInspectionSnapshot =
-  | {
-      readonly kind: 'tech';
-      readonly id: string;
-      readonly name: string;
-      readonly fullName: string;
-      readonly initials: string;
-      readonly role: StaffRole;
-      readonly roleBadge: StaffRoleBadge;
-      readonly roleLabel: string;
-      readonly promotedFromWithin: boolean;
-      readonly promotion: PromotionEligibility;
-      readonly pairedWithTechId?: string;
-      readonly pairedWithName?: string;
-      readonly shadowRequiredRemaining: number;
-      readonly disciplineLevel: DisciplineLevel;
-      readonly disciplineLabel: string;
-      readonly disciplineCount: number;
-      readonly suspended: boolean;
-      readonly suspendedReason?: string;
-      readonly assignedShift: StaffShiftAssignment;
-      readonly clockedOut: boolean;
-      readonly eligibleMentors: readonly { id: string; fullName: string; roleBadge: StaffRoleBadge }[];
-      readonly taskPriorities: Readonly<Record<TaskCategory, number>>;
-      readonly maxPrioritySlots: number;
-      readonly state: TechState;
-      readonly stamina: number;
-      readonly carriedPart: PartType | null;
-      readonly override?: TechOverride;
-      readonly currentMachineId: string | null;
-      readonly floorJobKind?: string | null;
-      readonly actionRemainingSec: number;
-      readonly actionTotalSec: number;
-      readonly tipBoostTimer: number;
-      readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
-      readonly activityLog: readonly ActivityLogEntry[];
-    }
-  | {
-      readonly kind: 'patron';
-      readonly id: string;
-      readonly state: PatronState;
-      readonly tier: PatronTier;
-      readonly tierLabel: string;
-      readonly tierShort: string;
-      readonly happiness: number;
-      readonly isTracked: boolean;
-      readonly displayName: string;
-      readonly trackedCoinIn: number;
-      readonly trackedNetWin: number;
-      readonly compEligibility: Readonly<Record<CompKind, { ok: boolean; cost: number; reason?: string }>>;
-      readonly patience: number;
-      readonly seatedMachineId: string | null;
-      readonly sessionRemainingSec: number;
-      readonly activityLog: readonly ActivityLogEntry[];
-    }
-  | {
-      readonly kind: 'inspector';
-      readonly status: InspectorState['status'];
-      readonly etaSec: number;
-      readonly totalEtaSec: number;
-      readonly onSiteRemainingSec: number;
-      readonly onSiteTotalSec: number;
-      readonly visitType: InspectorVisitType | null;
-      readonly currentMachineId: string | null;
-      readonly canDismissEarly: boolean;
-      readonly dismissBlockedReason?: string;
-    }
-  | {
-      readonly kind: 'cage';
-      readonly x: number;
-      readonly y: number;
-      readonly totalGood: number;
-      readonly totalBroken: number;
-      readonly outCount: number;
-      readonly activeOrderCount: number;
-      readonly cageCountOnFloor: number;
-    }
-  | {
-      readonly kind: 'room';
-      readonly id: CasinoRoomId;
-      readonly label: string;
-      readonly x: number;
-      readonly y: number;
-      readonly width: number;
-      readonly height: number;
-      readonly minWidth: number;
-      readonly minHeight: number;
-      readonly tileCost: number;
-      readonly facing: CabinetFacing;
-      readonly doorTile: GridPos;
-      readonly staffed: boolean;
-      readonly staffCount: number;
-      readonly requiresStaff: boolean;
-      readonly staffRoleLabel: string | null;
-      readonly summary: string;
-      readonly expandWCost: number;
-      readonly expandHCost: number;
-      readonly canShrinkW: boolean;
-      readonly canShrinkH: boolean;
-      readonly refundAmount: number;
-    };
-
-export type SelectEntityHandler = (entity: EntityInspectionSnapshot | null) => void;
-
-export interface GameSceneOptions {
-  onStatsUpdate?: StatsUpdateHandler;
-  onTileClick?: TileClickHandler;
-  onSelectMachine?: SelectMachineHandler;
-  onSelectEntity?: SelectEntityHandler;
-  initialGraphics?: GraphicsConfig;
-  variant?: GameVariant;
-}
 
 export class GameScene extends Phaser.Scene {
   public static readonly SCENE_KEY = 'GameScene';
@@ -1464,237 +1276,29 @@ export class GameScene extends Phaser.Scene {
 
   private emitSelectedMachine(): void {
     if (!this.onSelectMachine) return;
-    const machine = this.selectedMachineId !== null ? this.simState.machines.find((m) => m.id === this.selectedMachineId) : undefined;
-    if (!machine) { this.selectedMachineId = null; this.onSelectMachine(null); return; }
-    const fault = machine.activeFaultId !== null ? FAULTS_BY_ID[machine.activeFaultId] : null;
-    const ticket = this.simState.tickets.find((t) => t.machineId === machine.id && t.status !== 'RESOLVED') ?? null;
-    const rawTechId =
-      machine.diagnosticSession?.techId ??
-      ticket?.escalatedByTechId ??
-      ticket?.assignedTechId ??
-      machine.assignedTechId;
-    const resolvedTech =
-      (rawTechId !== null ? this.simState.techs.find((t) => t.id === rawTechId) : undefined) ??
-      this.simState.techs.find((t) => t.role !== 'bench_tech' && !isSupportRole(t.role)) ??
-      this.simState.techs[0];
-    const assignedTechId = resolvedTech?.id ?? null;
-    const assignedTechName = resolvedTech?.name ?? null;
-    const assignedTechMasteryPct =
-      resolvedTech && fault
-        ? resolvedTech.role === 'lead_tech'
-          ? 100
-          : Math.round(resolvedTech.knownFaults[fault.id] ?? 0)
-        : 0;
-    const eligibleDonorIds = getEligibleDonorMachines(this.simState, machine.id).map((m) => m.id);
-    const dispatchableStaff = this.simState.techs
-      .filter((t) => t.role !== 'bench_tech' && !isSupportRole(t.role))
-      .map((t) => ({ id: t.id, name: t.name, role: t.role, state: t.state }));
-    const dismissCheck = canDismissInspectorEarly(this.simState);
-    this.onSelectMachine({
-      machine, fault, ticket, inspector: this.simState.inspector,
-      assignedTechId, assignedTechName, assignedTechMasteryPct,
-      partsInventory: this.simState.partsInventory, eligibleDonorIds, dispatchableStaff,
-      strictCoinTestActive: isPolicyEffective(this.simState, 'strictCoinTest'),
-      gamingMood: getGamingMood(this.simState),
-      waitingForGaming: countWaitingForGaming(this.simState),
-      canDismissGaming: dismissCheck.ok,
-      ...(dismissCheck.reason ? { dismissGamingReason: dismissCheck.reason } : {}),
-      hasEligibleAuditorOnShift: hasEligibleAuditorOnShift(this.simState),
-      debugRevealHiddenCause: Boolean(this.simState.debugRevealHiddenCause),
-      preferGracefulOos: isPolicyEffective(this.simState, 'preferGracefulOos'),
-    });
+    const snap = buildMachineInspectionSnapshot(this.simState, this.selectedMachineId);
+    if (!snap) {
+      this.selectedMachineId = null;
+      this.onSelectMachine(null);
+      return;
+    }
+    this.onSelectMachine(snap);
   }
 
   private emitSelectedEntity(): void {
     if (!this.onSelectEntity) return;
-    const ref = this.selectedEntity;
-    if (ref === null) {
+    if (this.selectedEntity === null) {
       this.onSelectEntity(null);
       return;
     }
-
-    if (ref.kind === 'tech') {
-      const tech = this.simState.techs.find((t) => t.id === ref.id);
-      if (!tech) { this.selectedEntity = null; this.onSelectEntity(null); return; }
-      const partner = tech.pairedWithTechId
-        ? this.simState.techs.find((t) => t.id === tech.pairedWithTechId)
-        : undefined;
-      const discLevel: DisciplineLevel = tech.disciplineLevel ?? 0;
-      const eligibleMentors = this.simState.techs
-        .filter((t) => t.id !== tech.id && isMentorEligible(t))
-        .map((t) => ({ id: t.id, fullName: getStaffFullName(t), roleBadge: getStaffRoleBadge(t) }));
-      const ticket = tech.assignedTicketId !== null
-        ? this.simState.tickets.find((t) => t.id === tech.assignedTicketId)
-        : undefined;
-      this.onSelectEntity({
-        kind: 'tech',
-        id: tech.id,
-        name: tech.name,
-        fullName: getStaffFullName(tech),
-        initials: getStaffInitials(tech),
-        role: tech.role,
-        roleBadge: getStaffRoleBadge(tech),
-        roleLabel: getStaffRoleLabel(tech),
-        promotedFromWithin: Boolean(tech.promotedFromWithin),
-        promotion: getPromotionEligibility(tech),
-        ...(partner ? { pairedWithTechId: partner.id, pairedWithName: getStaffFullName(partner) } : {}),
-        shadowRequiredRemaining: tech.shadowRequiredRemaining ?? 0,
-        disciplineLevel: discLevel,
-        disciplineLabel: DISCIPLINE_LABELS[discLevel],
-        disciplineCount: tech.disciplineHistory?.length ?? 0,
-        suspended: Boolean(tech.suspended),
-        ...(tech.suspendedReason ? { suspendedReason: tech.suspendedReason } : {}),
-        assignedShift: getStaffAssignedShift(tech),
-        clockedOut: Boolean(tech.clockedOut),
-        eligibleMentors,
-        taskPriorities: getEffectiveTaskPriorities(tech),
-        maxPrioritySlots: getMaxPrioritySlots(this.simState),
-        state: tech.state,
-        stamina: tech.stamina,
-        carriedPart: tech.carriedPart,
-        ...(tech.override ? { override: { ...tech.override } } : {}),
-        currentMachineId: ticket?.machineId ?? (tech.floorJob?.machineId || null),
-        floorJobKind: tech.floorJob?.kind ?? null,
-        actionRemainingSec: tech.actionRemainingSec,
-        actionTotalSec: tech.actionTotalSec ?? 0,
-        tipBoostTimer: tech.tipBoostTimer ?? 0,
-        knownFaults: { ...tech.knownFaults },
-        activityLog: tech.activityLog ?? [],
-      });
-      return;
-    }
-
-    if (ref.kind === 'patron') {
-      const patron = this.simState.patrons.find((p) => p.id === ref.id);
-      if (!patron) { this.selectedEntity = null; this.onSelectEntity(null); return; }
-      const tier = getPatronTier(patron);
-      const tierDef = PATRON_TIER_CONFIG[tier];
-      const drinkChk = canIssueComp(this.simState, patron, 'drink');
-      const freePlayChk = canIssueComp(this.simState, patron, 'free_play');
-      const mealChk = canIssueComp(this.simState, patron, 'meal');
-      this.onSelectEntity({
-        kind: 'patron',
-        id: patron.id,
-        state: patron.state,
-        tier,
-        tierLabel: tierDef.label,
-        tierShort: tierDef.shortLabel,
-        happiness: getPatronHappiness(patron),
-        isTracked: Boolean(patron.isTracked),
-        displayName: getPatronDisplayName(patron),
-        trackedCoinIn: patron.trackedCoinIn ?? 0,
-        trackedNetWin: patron.trackedNetWin ?? 0,
-        compEligibility: {
-          drink: { ok: drinkChk.ok, cost: COMP_CONFIG.drink.cost, ...(drinkChk.reason ? { reason: drinkChk.reason } : {}) },
-          free_play: { ok: freePlayChk.ok, cost: COMP_CONFIG.free_play.cost, ...(freePlayChk.reason ? { reason: freePlayChk.reason } : {}) },
-          meal: { ok: mealChk.ok, cost: COMP_CONFIG.meal.cost, ...(mealChk.reason ? { reason: mealChk.reason } : {}) },
-        },
-        patience: patron.patience,
-        seatedMachineId: patron.targetMachineId,
-        sessionRemainingSec: patron.sessionRemainingSec,
-        activityLog: patron.activityLog ?? [],
-      });
-      return;
-    }
-
-    if (ref.kind === 'inspector') {
-      const insp = this.simState.inspector;
-      if (insp.status === 'IDLE') { this.selectedEntity = null; this.onSelectEntity(null); return; }
-      const currentMachine = this.simState.machines.find(
-        (m) =>
-          (m.state === 'REPAIRING' && m.activeFaultId !== null && Boolean(FAULTS_BY_ID[m.activeFaultId].requiresGamingBoard)) ||
-          m.state === 'AWAITING_INSPECTOR',
-      );
-      const dismissCheck = canDismissInspectorEarly(this.simState);
-      this.onSelectEntity({
-        kind: 'inspector',
-        status: insp.status,
-        etaSec: insp.etaSec,
-        totalEtaSec: insp.totalEtaSec ?? (insp.visitType === 'EMERGENCY' ? COMPLIANCE_TUNING.emergencyEtaSec : COMPLIANCE_TUNING.standardEtaSec),
-        onSiteRemainingSec: insp.onSiteRemainingSec,
-        onSiteTotalSec: insp.onSiteTotalSec ?? COMPLIANCE_TUNING.onSiteVisitSec,
-        visitType: insp.visitType,
-        currentMachineId: currentMachine?.id ?? null,
-        canDismissEarly: dismissCheck.ok,
-        ...(dismissCheck.reason ? { dismissBlockedReason: dismissCheck.reason } : {}),
-      });
-      return;
-    }
-
-    if (ref.kind === 'room') {
-      const room = getRoom(this.simState, ref.id);
-      if (!room) {
-        this.selectedEntity = null;
-        this.onSelectEntity(null);
-        return;
-      }
-      const def = CASINO_ROOM_DEFS[room.id];
-      const staffCount = countRoomStaff(this.simState, room.id);
-      const freeEdits = Boolean(this.simState.debugFreeRoomEdits);
-      const roleLabels: Partial<Record<StaffRole, string>> = {
-        cage_cashier: 'Cage Cashier',
-        cocktail_server: 'Cocktail Server',
-        club_host: 'Club Host',
-      };
-      this.onSelectEntity({
-        kind: 'room',
-        id: room.id,
-        label: def.label,
-        x: room.x,
-        y: room.y,
-        width: room.width,
-        height: room.height,
-        minWidth: def.minWidth,
-        minHeight: def.minHeight,
-        tileCost: def.tileCost,
-        facing: getRoomFacing(room, this.simState.grid.width, this.simState.grid.height),
-        doorTile: getRoomDoorTile(room, this.simState.grid.width, this.simState.grid.height),
-        staffed: isRoomStaffed(this.simState, room.id),
-        staffCount,
-        requiresStaff: def.staffRole !== null,
-        staffRoleLabel: def.staffRole ? (roleLabels[def.staffRole] ?? def.staffRole) : null,
-        summary: def.summary,
-        expandWCost: freeEdits ? 0 : getRoomExpansionCost(room, room.width + 1, room.height),
-        expandHCost: freeEdits ? 0 : getRoomExpansionCost(room, room.width, room.height + 1),
-        canShrinkW:
-          (room.width - 1 >= def.minWidth && room.height >= def.minHeight) ||
-          (room.width - 1 >= def.minHeight && room.height >= def.minWidth),
-        canShrinkH:
-          (room.width >= def.minWidth && room.height - 1 >= def.minHeight) ||
-          (room.width >= def.minHeight && room.height - 1 >= def.minWidth),
-        refundAmount: Math.round(getRoomTileCost(room.id, room.width, room.height) * ROOM_BLUEPRINT_REFUND_RATIO),
-      });
-      return;
-    }
-
-    // Parts Cage
-    const tile = this.simState.grid.tiles[ref.y]?.[ref.x];
-    if (!tile || tile.type !== 'parts_cage') {
+    const snap = buildEntityInspectionSnapshot(this.simState, this.selectedEntity);
+    if (!snap) {
       this.selectedEntity = null;
       this.onSelectEntity(null);
       return;
     }
-    let totalGood = 0;
-    let totalBroken = 0;
-    let outCount = 0;
-    for (const p of PART_TYPES) {
-      const s = this.simState.partsInventory[p];
-      totalGood += s.good;
-      totalBroken += s.broken;
-      if (s.good <= 0) outCount += 1;
-    }
-    this.onSelectEntity({
-      kind: 'cage',
-      x: ref.x,
-      y: ref.y,
-      totalGood,
-      totalBroken,
-      outCount,
-      activeOrderCount: this.simState.partOrders.length,
-      cageCountOnFloor: countPartsCages(this.simState.grid),
-    });
+    this.onSelectEntity(snap);
   }
-
   private emitStatsSnapshot(): void {
     if (this.onStatsUpdate) {
       this.onStatsUpdate(

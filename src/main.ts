@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
-import Phaser from 'phaser';
+import { createPlacementController } from './app/placementController';
+import { applyGraphicsDomClasses, bootstrapPhaserGame, playPaFallbackChimeIfNeeded, registerServiceWorkerIfProd } from './app/sceneWiring';
 import './ui/styles.css';
 import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import { createLiveRadioCoordinator } from './audio/liveRadioCoordinator';
@@ -42,16 +43,12 @@ import {
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
 import {
   applyGraphicsPreset,
-  computeEffectiveDpr,
   detectDefaultGraphicsConfig,
   loadGraphicsConfig,
   readBrowserGraphicsEnv,
   updateGraphicsSetting,
 } from './render/graphicsSettings';
-import type { GraphicsConfig } from './render/graphicsSettings';
-import type { CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, DenomValue, GridPos } from './sim/types';
 import {
-  CABINET_TYPE_DEFS,
   CASINO_ROOM_DEFS,
   addStaffNote,
   assignTechToMachine,
@@ -130,7 +127,6 @@ import {
   debugTriggerSurpriseAudit,
   debugUnlockAllRooms,
   debugVerifyRoomPathing,
-  deployStoredMachine,
   dismissInspectorEarly,
   emitPaLine,
   findFirstPartsCage,
@@ -144,17 +140,11 @@ import {
   hireTech,
   issueComp,
   kickGuestFromMachine,
-  moveMachine,
   requestMachineOos,
-  movePartsCage,
-  moveRoom,
   moveTechTaskPriority,
   offerPlayersClub,
   orderPart,
   pairTechs,
-  placeRoom,
-  placeStoredCage,
-  placeTile,
   prioritizeTicket,
   promoteStaff,
   recallTechToFloor,
@@ -195,7 +185,6 @@ import {
   unpairTech,
 } from './sim/world';
 import { initHud } from './ui/hud';
-import type { PlacementMode } from './ui/hud';
 
 const root = document.getElementById('app');
 if (root) {
@@ -235,10 +224,6 @@ onRadioStatusChange((snap) => {
   }
 });
 
-function applyGraphicsDomClasses(config: GraphicsConfig): void {
-  document.documentElement.classList.toggle('gfx-no-hud-fx', !config.hudEffects);
-  document.documentElement.classList.toggle('gfx-reduced-motion', config.reducedMotion);
-}
 
 const initialGraphics = loadGraphicsConfig(readBrowserGraphicsEnv());
 applyGraphicsDomClasses(initialGraphics);
@@ -248,61 +233,8 @@ const activeVariant = resolveVariantFromUrl(window.location.search, window.locat
 export const gameScene = new GameScene({ initialGraphics, variant: activeVariant });
 syncRadioFloorContext(gameScene.getSimState(), true);
 
-let placementMode: PlacementMode = null;
-let placementModelId: CabinetModelId = 'video';
-let placementCabinetType: CabinetType = 'video';
-let placementDenom: DenomValue = 0.25;
-let placementFacing: CabinetFacing = 'S';
-let movingMachineId: string | null = null;
-let movingCagePos: GridPos | null = null;
-let activeRoomId: CasinoRoomId | null = null;
-let activeRoomWidth = 2;
-let activeRoomHeight = 2;
-
-function syncPlacementPreview(): void {
-  if (placementMode === null) {
-    gameScene.setPlacementPreview(null);
-    return;
-  }
-  const movingMachine =
-    placementMode === 'move_machine' && movingMachineId !== null
-      ? gameScene.getSimState().machines.find((m) => m.id === movingMachineId)
-      : undefined;
-  const activeRoom =
-    (placementMode === 'move_room' || placementMode === 'set_room_door') && activeRoomId !== null
-      ? getRoom(gameScene.getSimState(), activeRoomId)
-      : undefined;
-  gameScene.setPlacementPreview({
-    mode: placementMode,
-    facing: placementFacing,
-    modelId: placementModelId,
-    cabinetType: placementCabinetType,
-    denom: placementDenom,
-    ...(placementMode === 'move_machine' && movingMachineId !== null
-      ? { sourceMachineId: movingMachineId }
-      : {}),
-    ...(movingMachine
-      ? { anchorPos: { x: movingMachine.pos.x, y: movingMachine.pos.y } }
-      : placementMode === 'move_cage' && movingCagePos !== null
-        ? { anchorPos: { x: movingCagePos.x, y: movingCagePos.y } }
-        : activeRoom
-          ? { anchorPos: { x: activeRoom.x, y: activeRoom.y } }
-          : {}),
-    ...(activeRoomId !== null &&
-      (placementMode === 'place_room' || placementMode === 'move_room' || placementMode === 'set_room_door')
-      ? { roomId: activeRoomId, roomWidth: activeRoomWidth, roomHeight: activeRoomHeight }
-      : {}),
-  });
-}
-
-function clearActivePlacement(): void {
-  placementMode = null;
-  movingMachineId = null;
-  movingCagePos = null;
-  activeRoomId = null;
-  gameScene.setPlacementPreview(null);
-  hud.setPlacementMode(null);
-}
+const placement = createPlacementController(gameScene, () => hud);
+function clearActivePlacement(): void { placement.clear(); }
 
 export const hud = initHud({
   initialSpeed: gameScene.getSimState().speed,
@@ -445,28 +377,11 @@ export const hud = initHud({
       onError: (reason) => hud.announce(`Radio error: ${reason}`),
     });
   },
-  onPlacementModeChange: (mode) => {
-    placementMode = mode;
-    if (mode !== 'move_machine') movingMachineId = null;
-    if (mode !== 'move_cage') movingCagePos = null;
-    syncPlacementPreview();
-  },
-  onPlacementModelChange: (modelId) => {
-    placementModelId = modelId;
-    syncPlacementPreview();
-  },
-  onPlacementCabinetTypeChange: (cabType) => {
-    placementCabinetType = cabType;
-    syncPlacementPreview();
-  },
-  onPlacementDenomChange: (denom) => {
-    placementDenom = denom;
-    syncPlacementPreview();
-  },
-  onPlacementFacingChange: (facing) => {
-    placementFacing = facing;
-    syncPlacementPreview();
-  },
+  onPlacementModeChange: (mode) => placement.setMode(mode),
+  onPlacementModelChange: (modelId) => placement.setModelId(modelId),
+  onPlacementCabinetTypeChange: (cabType) => placement.setCabinetType(cabType),
+  onPlacementDenomChange: (denom) => placement.setDenom(denom),
+  onPlacementFacingChange: (facing) => placement.setFacing(facing),
   onRotateCabinet: (machineId) => {
     const next = rotateCabinet(gameScene.getSimState(), machineId);
     if (next !== null) {
@@ -668,19 +583,17 @@ export const hud = initHud({
   },
   onMoveMachine: (machineId) => {
     const machine = gameScene.getSimState().machines.find((m) => m.id === machineId);
-    if (machine) {
-      placementFacing = machine.facing ?? 'S';
-      placementModelId = machine.modelId ?? 'video';
-      placementCabinetType = getEffectiveCabinetType(machine);
-      placementDenom = getEffectiveDenom(machine);
-    }
-    movingMachineId = machineId;
-    placementMode = 'move_machine';
-    syncPlacementPreview();
+    const nextFacing = machine?.facing ?? placement.getFacing();
+    placement.startMoveMachine(machineId, {
+      facing: nextFacing,
+      modelId: machine?.modelId ?? 'video',
+      cabinetType: machine ? getEffectiveCabinetType(machine) : 'video',
+      denom: machine ? getEffectiveDenom(machine) : 0.25,
+    });
     hud.setPlacementMode(
       'move_machine',
-      `Click a tile or current spot to place ${machineId.toUpperCase()} (R to rotate, Facing ${placementFacing})`,
-      placementFacing,
+      `Click a tile or current spot to place ${machineId.toUpperCase()} (R to rotate, Facing ${nextFacing})`,
+      nextFacing,
     );
   },
   onStoreMachine: (machineId) => {
@@ -696,9 +609,7 @@ export const hud = initHud({
       hud.announce('No Parts Cage on floor to move');
       return;
     }
-    movingCagePos = source;
-    placementMode = 'move_cage';
-    syncPlacementPreview();
+    placement.startMoveCage(source);
     hud.setPlacementMode('move_cage', `Tap an empty floor tile to move Parts Cage (${source.x}, ${source.y})`);
   },
   onStoreCage: (pos) => {
@@ -818,23 +729,14 @@ export const hud = initHud({
   },
   onStartPlaceRoom: (roomId) => {
     const def = CASINO_ROOM_DEFS[roomId];
-    activeRoomId = roomId;
-    activeRoomWidth = def.width;
-    activeRoomHeight = def.height;
-    placementMode = 'place_room';
-    syncPlacementPreview();
-    hud.setPlacementMode('place_room', `Tap floor to place ${def.label} (${activeRoomWidth}×${activeRoomHeight} · R to rotate)`);
+    placement.startRoomPlacement('place_room', roomId, def.width, def.height);
+    hud.setPlacementMode('place_room', `Tap floor to place ${def.label} (${def.width}×${def.height} · R to rotate)`);
   },
   onSelectRoom: (roomId) => gameScene.selectRoom(roomId),
   onMoveRoom: (roomId) => {
     const room = getRoom(gameScene.getSimState(), roomId);
     if (!room) return;
-    activeRoomId = roomId;
-    activeRoomWidth = room.width;
-    activeRoomHeight = room.height;
-    placementFacing = room.facing ?? placementFacing;
-    placementMode = 'move_room';
-    syncPlacementPreview();
+    placement.startRoomPlacement('move_room', roomId, room.width, room.height, room.facing ?? placement.getFacing());
     hud.setPlacementMode('move_room', `Tap floor to move ${CASINO_ROOM_DEFS[roomId].label} (R to rotate)`);
   },
   onResizeRoom: (roomId, newW, newH) => {
@@ -850,11 +752,7 @@ export const hud = initHud({
   onStartSetRoomDoor: (roomId) => {
     const room = getRoom(gameScene.getSimState(), roomId);
     if (!room) return;
-    activeRoomId = roomId;
-    activeRoomWidth = room.width;
-    activeRoomHeight = room.height;
-    placementMode = 'set_room_door';
-    syncPlacementPreview();
+    placement.startRoomPlacement('set_room_door', roomId, room.width, room.height);
     hud.setPlacementMode('set_room_door', `Tap a highlighted edge tile for ${CASINO_ROOM_DEFS[roomId].label} door`);
   },
   onReturnRoomToBlueprint: (roomId) => {
@@ -865,14 +763,7 @@ export const hud = initHud({
     }
     return res;
   },
-  onRotateRoomPreview: () => {
-    if (placementMode === 'place_room' || placementMode === 'move_room') {
-      const prevW = activeRoomWidth;
-      activeRoomWidth = activeRoomHeight;
-      activeRoomHeight = prevW;
-      syncPlacementPreview();
-    }
-  },
+  onRotateRoomPreview: () => placement.rotateRoomDims(),
   debugCallbacks: {
     onTriggerFault: (faultId, machineId) => {
       const id = debugTriggerFault(gameScene.getSimState(), faultId, machineId);
@@ -1418,10 +1309,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
       lastSpokenPaKey = paKey;
       const spoke = speakPaLine({ id: pa.id, text: pa.text, priority: pa.priority });
       if (!spoke) {
-        const prefs = getAudioPrefs();
-        if (prefs.paEnabled && prefs.paIntercomFx && !prefs.paVoiceEnabled && pa.priority === 'high') {
-          playSfx('pa_chime');
-        }
+        playPaFallbackChimeIfNeeded(pa.priority);
       }
     }
   }
@@ -1496,197 +1384,7 @@ gameScene.setStaffContextCommandHandler((techId, pos) => {
   return res;
 });
 
-gameScene.setTileClickHandler((pos) => {
-  if (pos.x < 0 || pos.y < 0) {
-    clearActivePlacement();
-    return;
-  }
-  const state = gameScene.getSimState();
-  if (placementMode === null) return;
+gameScene.setTileClickHandler((pos) => placement.handleTileClick(pos));
 
-  if (placementMode === 'place_room' && activeRoomId !== null) {
-    const res = placeRoom(state, activeRoomId, pos.x, pos.y, activeRoomWidth, activeRoomHeight, {
-      facing: placementFacing,
-    });
-    if (res.ok) {
-      const placedId = activeRoomId;
-      clearActivePlacement();
-      gameScene.selectRoom(placedId);
-      gameScene.notifyHud();
-      hud.announce(`Placed ${CASINO_ROOM_DEFS[placedId].label}`);
-    } else {
-      hud.announce(res.reason ?? 'Cannot place room there');
-    }
-    return;
-  }
-
-  if (placementMode === 'move_room' && activeRoomId !== null) {
-    const res = moveRoom(state, activeRoomId, pos.x, pos.y, {
-      width: activeRoomWidth,
-      height: activeRoomHeight,
-      facing: placementFacing,
-    });
-    if (res.ok) {
-      const movedId = activeRoomId;
-      clearActivePlacement();
-      gameScene.selectRoom(movedId);
-      gameScene.notifyHud();
-      hud.announce(`Moved ${CASINO_ROOM_DEFS[movedId].label}`);
-    } else {
-      hud.announce(res.reason ?? 'Cannot move room there');
-    }
-    return;
-  }
-
-  if (placementMode === 'set_room_door' && activeRoomId !== null) {
-    const res = rotateRoomDoor(state, activeRoomId, pos);
-    if (res.ok) {
-      const editedId = activeRoomId;
-      clearActivePlacement();
-      gameScene.selectRoom(editedId);
-      gameScene.notifyHud();
-      hud.announce(`Set doorway on ${CASINO_ROOM_DEFS[editedId].label} (${res.facing})`);
-    } else {
-      hud.announce(res.reason ?? 'Pick a reachable perimeter edge tile');
-    }
-    return;
-  }
-
-  if (placementMode === 'move_cage' && movingCagePos !== null) {
-    const from = movingCagePos;
-    if (movePartsCage(state, from.x, from.y, pos.x, pos.y)) {
-      clearActivePlacement();
-      gameScene.notifyHud();
-      hud.announce(`Moved Parts Cage to (${pos.x}, ${pos.y})`);
-    } else {
-      hud.announce('Cannot move cage there (occupied or blocked)');
-    }
-    return;
-  }
-
-  if (placementMode === 'place_stored_cage') {
-    if (placeStoredCage(state, pos.x, pos.y)) {
-      gameScene.notifyHud();
-      hud.announce(`Placed Parts Cage at (${pos.x}, ${pos.y})`);
-      if ((state.storedCages ?? 0) <= 0) clearActivePlacement();
-    } else {
-      hud.announce('Cannot place cage there (occupied or blocked)');
-    }
-    return;
-  }
-
-  if (placementMode === 'move_machine' && movingMachineId !== null) {
-    const id = movingMachineId;
-    const prev = state.machines.find((m) => m.id === id);
-    const sameSpot = prev !== undefined && prev.pos.x === pos.x && prev.pos.y === pos.y;
-    if (moveMachine(state, id, pos.x, pos.y, placementFacing)) {
-      clearActivePlacement();
-      gameScene.notifyHud();
-      hud.announce(
-        sameSpot
-          ? `Queued rotation & re-install for ${id.toUpperCase()} (Facing ${placementFacing})`
-          : `Queued move & install for ${id.toUpperCase()} (Facing ${placementFacing})`,
-      );
-    } else {
-      hud.announce('Cannot move there (occupied or blocked)');
-    }
-    return;
-  }
-
-  if (placementMode === 'deploy_stored') {
-    const stored = state.storedMachines[0];
-    if (!stored) {
-      clearActivePlacement();
-      return;
-    }
-    if (deployStoredMachine(state, stored.id, pos.x, pos.y, placementFacing)) {
-      gameScene.notifyHud();
-      hud.announce(`Queued install for ${stored.id.toUpperCase()}`);
-      if (state.storedMachines.length === 0) clearActivePlacement();
-    } else {
-      hud.announce('Cannot deploy there (occupied or blocked)');
-    }
-    return;
-  }
-
-  if (placementMode === 'cabinet' || placementMode === 'parts_cage') {
-    if (
-      placeTile(
-        state,
-        pos.x,
-        pos.y,
-        placementMode,
-        placementMode === 'cabinet'
-          ? { facing: placementFacing, cabinetType: placementCabinetType, denom: placementDenom }
-          : undefined,
-      )
-    ) {
-      gameScene.notifyHud();
-      if (placementMode === 'cabinet') {
-        hud.announce(`Queued ${CABINET_TYPE_DEFS[placementCabinetType].label} • ${formatDenom(placementDenom)} install (Facing ${placementFacing})`);
-      }
-    } else {
-      hud.announce('Cannot place there (occupied or insufficient cash)');
-    }
-  }
-});
-
-const initCssW = Math.max(1, Math.round(root?.clientWidth || window.innerWidth || 800));
-const initCssH = Math.max(1, Math.round(root?.clientHeight || window.innerHeight || 600));
-const initDpr = computeEffectiveDpr(initialGraphics, window.devicePixelRatio || 1);
-
-export const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: 'app',
-  backgroundColor: RENDER_CONFIG.backgroundHex,
-  fps: {
-    limit: initialGraphics.fpsCap === 'auto' ? 0 : initialGraphics.fpsCap,
-  },
-  scale: {
-    mode: Phaser.Scale.NONE,
-    autoCenter: Phaser.Scale.NO_CENTER,
-    width: Math.max(1, Math.round(initCssW * initDpr)),
-    height: Math.max(1, Math.round(initCssH * initDpr)),
-    zoom: 1 / initDpr,
-  },
-  scene: [gameScene],
-});
-
-const syncViewportSize = (dprOverride?: number): void => {
-  const cssW = Math.round(root?.clientWidth || window.visualViewport?.width || window.innerWidth);
-  const cssH = Math.round(root?.clientHeight || window.visualViewport?.height || window.innerHeight);
-  if (cssW <= 0 || cssH <= 0) return;
-  const dpr = dprOverride ?? computeEffectiveDpr(gameScene.getGraphicsConfig(), window.devicePixelRatio || 1);
-  const targetW = Math.max(1, Math.round(cssW * dpr));
-  const targetH = Math.max(1, Math.round(cssH * dpr));
-  const nextZoom = 1 / dpr;
-  const zoomChanged = Math.abs(game.scale.zoom - nextZoom) > 1e-4;
-  if (zoomChanged) {
-    game.scale.zoom = nextZoom;
-  }
-  if (game.scale.width !== targetW || game.scale.height !== targetH || zoomChanged) {
-    game.scale.resize(targetW, targetH);
-  }
-  if (game.canvas) {
-    game.canvas.style.width = `${cssW}px`;
-    game.canvas.style.height = `${cssH}px`;
-  }
-  game.scale.updateBounds();
-};
-gameScene.setResolutionCapHandler((dpr) => syncViewportSize(dpr));
-syncViewportSize(initDpr);
-window.addEventListener('resize', () => syncViewportSize());
-window.addEventListener('orientationchange', () => window.setTimeout(() => syncViewportSize(), 80));
-document.addEventListener('fullscreenchange', () => window.setTimeout(() => syncViewportSize(), 40));
-window.visualViewport?.addEventListener('resize', () => syncViewportSize());
-if (root && typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(() => syncViewportSize()).observe(root);
-}
-
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-      // Service worker registration is progressive enhancement only.
-    });
-  });
-}
+export const game = bootstrapPhaserGame(root, gameScene, initialGraphics);
+registerServiceWorkerIfProd();

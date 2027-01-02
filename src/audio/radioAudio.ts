@@ -1,16 +1,131 @@
+﻿import {
+  DEFAULT_RADIO_TUNING,
+  NEURAL_RADIO_VOICES,
+  RADIO_STANDBY_WARM_VOICES,
+  clampNum,
+  computeRadioVoiceReadiness,
+  getEffectiveNeuralVoicePool,
+  getWarmupNeuralVoicePool,
+  pickNonRepeatingVoice,
+  pickWeightedVoice,
+  recordRecentVoice,
+  resolveStaffVoiceId,
+  samplePauseRangeMs,
+  sampleRogerDelayMs,
+  sanitizeRadioTuning,
+  selectBestNeuralVoice,
+} from './radio/radioTuning';
+import type {
+  ActiveRadioCaption,
+  NeuralRadioVoice,
+  NeuralVoiceStatus,
+  PauseRangeMs,
+  RadioCallOptions,
+  RadioReadinessSnapshot,
+  RadioStatusSnapshot,
+  RadioTuningConfig,
+  RadioTuningInput,
+  RadioVoiceDebugStatus,
+} from './radio/radioTuning';
+import {
+  analyzeRadioClauses,
+  buildClausePauseArray,
+  buildRadioRogerCall,
+  buildRadioRogerCallText,
+  buildRadioServiceCall,
+  buildRadioServiceCallText,
+  computeClauseSynthesisSpeed,
+  expandIntroLocationClauses,
+  splitRadioCallClauses,
+} from './radio/radioPhrasing';
+import type {
+  RadioClauseKind,
+  RadioRogerCallBuild,
+  RadioRogerCallOptions,
+  RadioServiceCallBuild,
+} from './radio/radioPhrasing';
+import {
+  createRadioBus,
+  playRogerBeep,
+  playSquelch,
+  spliceAudioBuffers,
+  splicePcmChunks,
+  startHiss,
+} from './radio/radioDsp';
+import type { RadioBusNodes } from './radio/radioDsp';
+import {
+  clearLastRadioAbort,
+  formatLastRadioAbort,
+  getLastRadioAbort,
+  onRadioAbortChange,
+  recordRadioAbort,
+} from './radio/radioAborts';
+import type {
+  ActiveExchangeHandle,
+  CancelRadioExchangeOptions,
+  RadioAbortRecord,
+  RadioExchangeOptions,
+  RadioExchangeTechInfo,
+} from './radio/radioAborts';
+
+export {
+  DEFAULT_RADIO_TUNING,
+  NEURAL_RADIO_VOICES,
+  RADIO_STANDBY_WARM_VOICES,
+  analyzeRadioClauses,
+  buildClausePauseArray,
+  buildRadioRogerCall,
+  buildRadioRogerCallText,
+  buildRadioServiceCall,
+  buildRadioServiceCallText,
+  clearLastRadioAbort,
+  computeClauseSynthesisSpeed,
+  computeRadioVoiceReadiness,
+  expandIntroLocationClauses,
+  formatLastRadioAbort,
+  getEffectiveNeuralVoicePool,
+  getLastRadioAbort,
+  getWarmupNeuralVoicePool,
+  onRadioAbortChange,
+  pickNonRepeatingVoice,
+  pickWeightedVoice,
+  recordRadioAbort,
+  resolveStaffVoiceId,
+  samplePauseRangeMs,
+  sampleRogerDelayMs,
+  sanitizeRadioTuning,
+  selectBestNeuralVoice,
+  splitRadioCallClauses,
+};
+export type {
+  ActiveRadioCaption,
+  CancelRadioExchangeOptions,
+  NeuralRadioVoice,
+  NeuralVoiceStatus,
+  PauseRangeMs,
+  RadioAbortRecord,
+  RadioCallOptions,
+  RadioClauseKind,
+  RadioExchangeOptions,
+  RadioExchangeTechInfo,
+  RadioReadinessSnapshot,
+  RadioRogerCallBuild,
+  RadioRogerCallOptions,
+  RadioServiceCallBuild,
+  RadioStatusSnapshot,
+  RadioTuningConfig,
+  RadioTuningInput,
+  RadioVoiceDebugStatus,
+};
 import {
   ensureUnlockedAudioContext,
   getAudioPrefs,
-  getRadioMasterGain,
   isAudioSuppressed,
   onAudioInterrupt,
 } from './sfx';
 import type { RadioRogerBeep } from './sfx';
 import {
   ALL_RADIO_FAULT_CLAUSES,
-  ALL_RADIO_INTRO_CLAUSES,
-  ALL_RADIO_ROGER_CLAUSES,
-  ALL_RADIO_ROGER_OPENERS,
   GENERIC_TURN2_GO_AHEAD_CLAUSES,
   ROGER_LOCATION_FREE_CHANCE,
   formatRadioFaultLabel,
@@ -44,7 +159,6 @@ import type {
 import {
   getRadioBackendCacheTag,
   makeRadioClauseCacheKey,
-  trimPcmSilence,
   validateSynthesisWaveform,
 } from './radioPcm';
 import type { NeuralBackendPreference, WaveformHealthResult } from './radioPcm';
@@ -52,14 +166,12 @@ import type { KokoroVoiceMemorySnapshot } from './storageStats';
 import { cancelVoiceChannel, cancelVoiceExchange, enqueueVoiceTurn } from './voiceQueue';
 import {
   RADIO_VOICE_PRIORITY,
-  getRadioVoicePriorityIndex,
   isValidRadioVoiceId,
   pickNextRadioVoice,
   pickStandbyRadioVoices,
   syncStaffRadioVoices,
 } from '../sim/radioVoices';
 import type { RadioVoiceGender, RadioVoiceId, StaffVoiceRecord } from '../sim/radioVoices';
-import type { FaultId } from '../sim/types';
 
 export {
   FALLBACK_CALLER_LABELS,
@@ -98,243 +210,6 @@ export type {
   StaffVoiceRecord,
 };
 
-export interface NeuralRadioVoice {
-  readonly id: string;
-  readonly role: string;
-  readonly low: number;
-  readonly high: number;
-  readonly speed: number;
-}
-
-export const NEURAL_RADIO_VOICES: readonly NeuralRadioVoice[] = [
-  // Ordered to match RADIO_VOICE_PRIORITY (official Kokoro-82M quality, interleaved F/M; am_adam last)
-  { id: 'af_heart', role: 'US F · Neutral baseline', low: 340, high: 3000, speed: 1.02 },
-  { id: 'am_michael', role: 'US M · Neutral baseline', low: 300, high: 2800, speed: 1.0 },
-  { id: 'af_bella', role: 'US F · Slightly brisk, clear', low: 380, high: 3150, speed: 1.06 },
-  { id: 'am_fenrir', role: 'US M · Slightly punchier', low: 290, high: 2650, speed: 1.05 },
-  { id: 'bf_emma', role: 'UK F · Brisk, tidy', low: 375, high: 3120, speed: 1.04 },
-  { id: 'am_puck', role: 'US M · Upbeat, clear', low: 360, high: 3050, speed: 1.04 },
-  { id: 'af_kore', role: 'US F · Firm, clear', low: 370, high: 3080, speed: 1.02 },
-  { id: 'bm_george', role: 'UK M · Warm, resonant', low: 285, high: 2680, speed: 0.97 },
-  { id: 'af_sarah', role: 'US F · Plain, matter-of-fact', low: 350, high: 2900, speed: 1.0 },
-  { id: 'bm_fable', role: 'UK M · Light, expressive', low: 325, high: 2920, speed: 1.03 },
-  { id: 'af_aoede', role: 'US F · Smooth, steady', low: 345, high: 2950, speed: 1.0 },
-  { id: 'af_nicole', role: 'US F · Quieter, close-mic', low: 320, high: 2750, speed: 0.96 },
-  { id: 'bm_lewis', role: 'UK M · Dry, direct', low: 305, high: 2750, speed: 1.02 },
-  { id: 'af_alloy', role: 'US F · Even, balanced', low: 355, high: 2980, speed: 1.01 },
-  { id: 'am_liam', role: 'US M · Calm, measured', low: 295, high: 2740, speed: 0.97 },
-  { id: 'af_nova', role: 'US F · Bright, energetic', low: 385, high: 3180, speed: 1.05 },
-  { id: 'am_echo', role: 'US M · Crisp, dry', low: 315, high: 2860, speed: 1.03 },
-  { id: 'bf_isabella', role: 'UK F · Even, poised', low: 350, high: 2990, speed: 0.99 },
-  { id: 'am_onyx', role: 'US M · Deep, calm', low: 280, high: 2600, speed: 0.96 },
-  { id: 'af_sky', role: 'US F · Light, crisp', low: 390, high: 3160, speed: 1.05 },
-  { id: 'am_eric', role: 'US M · Direct, clipped', low: 310, high: 2760, speed: 1.04 },
-  { id: 'af_jessica', role: 'US F · Relaxed, natural', low: 335, high: 2920, speed: 0.99 },
-  { id: 'bm_daniel', role: 'UK M · Formal, steady', low: 300, high: 2780, speed: 1.0 },
-  { id: 'af_river', role: 'US F · Soft, conversational', low: 330, high: 2880, speed: 0.98 },
-  { id: 'bf_alice', role: 'UK F · Clear, composed', low: 365, high: 3060, speed: 1.01 },
-  { id: 'bf_lily', role: 'UK F · Soft, polite', low: 340, high: 2940, speed: 0.98 },
-  { id: 'am_adam', role: 'US M · Steady, warm', low: 285, high: 2700, speed: 0.99 },
-];
-
-export type NeuralVoiceStatus = 'off' | 'loading' | 'ready' | 'error';
-
-export interface RadioStatusSnapshot {
-  readonly status: NeuralVoiceStatus;
-  readonly device?: 'webgpu' | 'wasm';
-  readonly error?: string;
-}
-
-export interface RadioReadinessSnapshot {
-  readonly status: NeuralVoiceStatus;
-  readonly device?: 'webgpu' | 'wasm';
-  readonly readyVoices: number;
-  readonly warmingVoices: number;
-  readonly activePoolSize: number;
-  readonly warmPoolSize: number;
-  readonly standbyReadyVoices: number;
-  readonly standbyTargetVoices: number;
-  readonly totalVoices: number;
-  readonly readyVoicesAll: number;
-  readonly cachedClauses: number;
-  readonly targetClauses: number;
-  readonly clausesPerVoice: number;
-  readonly useAllVoices: boolean;
-  readonly staffCount: number;
-}
-
-export interface RadioVoiceDebugStatus {
-  readonly id: string;
-  readonly role: string;
-  readonly inActivePool: boolean;
-  readonly inWarmPool: boolean;
-  readonly cachedClauses: number;
-  readonly totalClauses: number;
-  readonly ready: boolean;
-}
-
-export interface PauseRangeMs {
-  readonly min: number;
-  readonly max: number;
-}
-
-export interface RadioTuningConfig {
-  readonly introToLocationPauseMs: number;
-  readonly locationToFaultPauseMs: number;
-  readonly turn1To2PauseMs: PauseRangeMs;
-  readonly turn2To3PauseMs: PauseRangeMs;
-  readonly turn3To4PauseMs: PauseRangeMs;
-  readonly introSpeedMultiplier: number;
-  readonly introTrailingTrimDb: number;
-  readonly rogerDelayMinSec: number;
-  readonly rogerDelayMaxSec: number;
-  readonly speedScale: number;
-  readonly pitchCents: number;
-  readonly highpassHzOffset: number;
-  readonly lowpassHzOffset: number;
-  readonly hissLevel: number;
-}
-
-export type RadioTuningInput = Omit<
-  Partial<RadioTuningConfig>,
-  'turn1To2PauseMs' | 'turn2To3PauseMs' | 'turn3To4PauseMs'
-> & {
-  readonly turn1To2PauseMs?: Partial<PauseRangeMs>;
-  readonly turn2To3PauseMs?: Partial<PauseRangeMs>;
-  readonly turn3To4PauseMs?: Partial<PauseRangeMs>;
-  readonly introPauseSec?: number;
-  readonly clausePauseSec?: number;
-  readonly clausePauseMs?: number;
-};
-
-export const RADIO_STANDBY_WARM_VOICES = 2;
-
-export const DEFAULT_RADIO_TUNING: RadioTuningConfig = {
-  introToLocationPauseMs: 160,
-  locationToFaultPauseMs: 280,
-  turn1To2PauseMs: { min: 450, max: 1100 },
-  turn2To3PauseMs: { min: 250, max: 600 },
-  turn3To4PauseMs: { min: 300, max: 800 },
-  introSpeedMultiplier: 1.08,
-  introTrailingTrimDb: -26,
-  rogerDelayMinSec: 0.6,
-  rogerDelayMaxSec: 2.0,
-  speedScale: 1.0,
-  pitchCents: 0,
-  highpassHzOffset: 0,
-  lowpassHzOffset: 0,
-  hissLevel: 0.025,
-};
-
-function clampNum(v: unknown, fallback: number, min: number, max: number): number {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
-  return Math.max(min, Math.min(max, v));
-}
-
-function sanitizePauseRange(
-  raw: Partial<PauseRangeMs> | undefined,
-  fallback: PauseRangeMs,
-  maxLimit: number,
-): PauseRangeMs {
-  const min = Math.round(clampNum(raw?.min, fallback.min, 0, maxLimit));
-  const rawMax = Math.round(clampNum(raw?.max, fallback.max, 0, maxLimit));
-  return {
-    min,
-    max: Math.max(min, rawMax),
-  };
-}
-
-export function sanitizeRadioTuning(raw?: RadioTuningInput): RadioTuningConfig {
-  const src = raw ?? {};
-  const introToLocationPauseMs =
-    typeof src.introToLocationPauseMs === 'number' && Number.isFinite(src.introToLocationPauseMs)
-      ? Math.round(clampNum(src.introToLocationPauseMs, DEFAULT_RADIO_TUNING.introToLocationPauseMs, 0, 500))
-      : typeof src.introPauseSec === 'number' && Number.isFinite(src.introPauseSec)
-        ? Math.round(clampNum(src.introPauseSec * 1000, DEFAULT_RADIO_TUNING.introToLocationPauseMs, 0, 500))
-        : DEFAULT_RADIO_TUNING.introToLocationPauseMs;
-  const locationToFaultPauseMs =
-    typeof src.locationToFaultPauseMs === 'number' && Number.isFinite(src.locationToFaultPauseMs)
-      ? Math.round(clampNum(src.locationToFaultPauseMs, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
-      : typeof src.clausePauseSec === 'number' && Number.isFinite(src.clausePauseSec)
-        ? Math.round(clampNum(src.clausePauseSec * 1000, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
-        : typeof src.clausePauseMs === 'number' && Number.isFinite(src.clausePauseMs)
-          ? Math.round(clampNum(src.clausePauseMs, DEFAULT_RADIO_TUNING.locationToFaultPauseMs, 0, 600))
-          : DEFAULT_RADIO_TUNING.locationToFaultPauseMs;
-  const rogerDelayMinSec = clampNum(src.rogerDelayMinSec, DEFAULT_RADIO_TUNING.rogerDelayMinSec, 0, 5.0);
-  const rogerDelayMaxSec = Math.max(
-    rogerDelayMinSec,
-    clampNum(src.rogerDelayMaxSec, DEFAULT_RADIO_TUNING.rogerDelayMaxSec, 0, 8.0),
-  );
-  return {
-    introToLocationPauseMs,
-    locationToFaultPauseMs,
-    turn1To2PauseMs: sanitizePauseRange(src.turn1To2PauseMs, DEFAULT_RADIO_TUNING.turn1To2PauseMs, 5000),
-    turn2To3PauseMs: sanitizePauseRange(src.turn2To3PauseMs, DEFAULT_RADIO_TUNING.turn2To3PauseMs, 3000),
-    turn3To4PauseMs: sanitizePauseRange(src.turn3To4PauseMs, DEFAULT_RADIO_TUNING.turn3To4PauseMs, 4000),
-    introSpeedMultiplier: clampNum(
-      src.introSpeedMultiplier,
-      DEFAULT_RADIO_TUNING.introSpeedMultiplier,
-      0.95,
-      1.25,
-    ),
-    introTrailingTrimDb: Math.round(
-      clampNum(src.introTrailingTrimDb, DEFAULT_RADIO_TUNING.introTrailingTrimDb, -45, -15),
-    ),
-    rogerDelayMinSec,
-    rogerDelayMaxSec,
-    speedScale: clampNum(src.speedScale, DEFAULT_RADIO_TUNING.speedScale, 0.7, 1.4),
-    pitchCents: Math.round(clampNum(src.pitchCents, DEFAULT_RADIO_TUNING.pitchCents, -600, 600)),
-    highpassHzOffset: Math.round(clampNum(src.highpassHzOffset, DEFAULT_RADIO_TUNING.highpassHzOffset, -150, 300)),
-    lowpassHzOffset: Math.round(clampNum(src.lowpassHzOffset, DEFAULT_RADIO_TUNING.lowpassHzOffset, -1000, 1500)),
-    hissLevel: clampNum(src.hissLevel, DEFAULT_RADIO_TUNING.hissLevel, 0, 0.08),
-  };
-}
-
-export function samplePauseRangeMs(
-  range: PauseRangeMs,
-  rng: () => number = Math.random,
-): number {
-  const minMs = Math.max(0, Math.round(range.min));
-  const maxMs = Math.max(minMs, Math.round(range.max));
-  const raw = rng();
-  const r = Math.max(0, Math.min(1, Number.isFinite(raw) ? raw : 0));
-  return Math.round(minMs + r * (maxMs - minMs));
-}
-
-export function sampleRogerDelayMs(
-  tuning: Pick<RadioTuningConfig, 'rogerDelayMinSec' | 'rogerDelayMaxSec'> = DEFAULT_RADIO_TUNING,
-  rng: () => number = Math.random,
-): number {
-  const minSec = Math.max(0, tuning.rogerDelayMinSec);
-  const maxSec = Math.max(minSec, tuning.rogerDelayMaxSec);
-  const r = Math.max(0, Math.min(1, Number.isFinite(rng()) ? rng() : 0));
-  return Math.round((minSec + r * (maxSec - minSec)) * 1000);
-}
-
-export interface ActiveRadioCaption {
-  readonly text: string;
-  readonly engine: 'neural' | 'webspeech';
-  readonly voiceLabel?: string;
-  readonly voiceRole?: string;
-  readonly speakerName?: string;
-}
-
-export interface RadioCallOptions {
-  readonly voiceId?: string | null;
-  readonly speakerName?: string;
-  readonly themeName?: string;
-  readonly spokenName?: string;
-  readonly faultId?: FaultId | null;
-  readonly symptomLabel?: string;
-  readonly force?: boolean;
-  readonly bypassPoolCap?: boolean;
-  readonly delayBeforeMs?: number;
-  readonly tuning?: RadioTuningInput;
-  readonly isStillRelevant?: () => boolean;
-  readonly onStart?: () => void;
-  readonly onError?: (reason: string) => void;
-}
-
 const NEURAL_LIVE_TIMEOUT_MS = 2500;
 const NEURAL_FORCE_TIMEOUT_MS = 20000;
 const NEURAL_WASM_TIMEOUT_MS = 60000;
@@ -345,518 +220,6 @@ const WEB_SPEECH_WATCHDOG_MAX_MS = 12000;
 const BAKED_RADIO_MANIFEST_URL = './assets/radio/manifest.json';
 const BAKED_RADIO_BASE_URL = './assets/radio/';
 
-export function splitRadioCallClauses(text: string): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  const parts = trimmed
-    .split(/\s*(?:—|–|\.{3,}|…)\s*/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-  return parts.length > 0 ? parts : [trimmed];
-}
-
-export type RadioClauseKind = 'intro' | 'roger_opener' | 'location' | 'fault' | 'roger' | 'other';
-
-interface MatchableClause {
-  readonly raw: string;
-  readonly matchText: string;
-  readonly matchLower: string;
-}
-
-const INTROS_LONGEST_FIRST: readonly MatchableClause[] = (() => {
-  const entries: MatchableClause[] = [];
-  const seen = new Set<string>();
-  for (const intro of ALL_RADIO_INTRO_CLAUSES) {
-    for (const candidate of [intro.text, stripTtsMarkup(intro.text)]) {
-      const lower = candidate.toLowerCase();
-      if (seen.has(lower)) continue;
-      seen.add(lower);
-      entries.push({ raw: intro.text, matchText: candidate, matchLower: lower });
-    }
-  }
-  return entries.sort((a, b) => b.matchText.length - a.matchText.length);
-})();
-
-const ROGER_OPENERS_LONGEST_FIRST: readonly MatchableClause[] = [...ALL_RADIO_ROGER_OPENERS]
-  .map((o) => ({ raw: o.text, matchText: o.text, matchLower: o.text.toLowerCase() }))
-  .sort((a, b) => b.matchText.length - a.matchText.length);
-
-const SINGLE_ROGER_SET = new Set(ALL_RADIO_ROGER_CLAUSES.map((r) => r.text.toLowerCase()));
-
-export function computeClauseSynthesisSpeed(
-  baseSpeed: number,
-  clauseKind: RadioClauseKind,
-  tuning: Pick<RadioTuningConfig, 'speedScale' | 'pitchCents' | 'introSpeedMultiplier'>,
-): number {
-  const pitchRatio = Math.pow(2, tuning.pitchCents / 1200);
-  const mult = clauseKind === 'intro' ? tuning.introSpeedMultiplier : 1;
-  if (tuning.pitchCents === 0 && tuning.speedScale === 1 && mult === 1) {
-    return baseSpeed;
-  }
-  return Math.max(0.5, Math.min(2.0, (baseSpeed * tuning.speedScale * mult) / pitchRatio));
-}
-
-export function analyzeRadioClauses(clauses: readonly string[]): {
-  clauses: string[];
-  hasIntroSplit: boolean;
-  clauseKinds: RadioClauseKind[];
-} {
-  if (clauses.length === 3) {
-    const firstLower = clauses[0].trim().toLowerCase();
-    const matchedIntro = INTROS_LONGEST_FIRST.find((i) => i.matchLower === firstLower);
-    if (matchedIntro) {
-      return {
-        clauses: [matchedIntro.raw, clauses[1], clauses[2]],
-        hasIntroSplit: true,
-        clauseKinds: ['intro', 'location', 'fault'],
-      };
-    }
-  }
-  if (clauses.length === 2) {
-    const first = clauses[0].trim();
-    const firstLower = first.toLowerCase();
-    for (const intro of INTROS_LONGEST_FIRST) {
-      const prefix = `${intro.matchLower} `;
-      if (firstLower.startsWith(prefix) && first.length > prefix.length) {
-        const rest = first.slice(intro.matchText.length).trim();
-        if (rest.length > 0) {
-          return {
-            clauses: [intro.raw, rest, clauses[1]],
-            hasIntroSplit: true,
-            clauseKinds: ['intro', 'location', 'fault'],
-          };
-        }
-      }
-    }
-    const matchedOpener = ROGER_OPENERS_LONGEST_FIRST.find((o) => o.matchLower === firstLower);
-    if (matchedOpener) {
-      return {
-        clauses: [matchedOpener.raw, clauses[1]],
-        hasIntroSplit: true,
-        clauseKinds: ['roger_opener', 'location'],
-      };
-    }
-  }
-  if (clauses.length === 1) {
-    const only = clauses[0].trim();
-    const onlyLower = only.toLowerCase();
-    for (const opener of ROGER_OPENERS_LONGEST_FIRST) {
-      const prefix = `${opener.matchLower} `;
-      if (onlyLower.startsWith(prefix) && only.length > prefix.length) {
-        const rest = only.slice(opener.matchText.length).trim();
-        if (rest.length > 0) {
-          return {
-            clauses: [opener.raw, rest],
-            hasIntroSplit: true,
-            clauseKinds: ['roger_opener', 'location'],
-          };
-        }
-      }
-    }
-    if (SINGLE_ROGER_SET.has(onlyLower)) {
-      return {
-        clauses: [only],
-        hasIntroSplit: false,
-        clauseKinds: ['roger'],
-      };
-    }
-  }
-  return {
-    clauses: [...clauses],
-    hasIntroSplit: false,
-    clauseKinds: clauses.map(() => 'other'),
-  };
-}
-
-export function expandIntroLocationClauses(clauses: readonly string[]): {
-  clauses: string[];
-  hasIntroSplit: boolean;
-} {
-  const analyzed = analyzeRadioClauses(clauses);
-  return { clauses: analyzed.clauses, hasIntroSplit: analyzed.hasIntroSplit };
-}
-
-export function buildClausePauseArray(
-  clauseCount: number,
-  hasIntroSplit: boolean,
-  tuning: Pick<RadioTuningConfig, 'introToLocationPauseMs' | 'locationToFaultPauseMs'>,
-): number[] {
-  const gapCount = Math.max(0, clauseCount - 1);
-  if (gapCount === 0) return [];
-  const introPauseSec = tuning.introToLocationPauseMs / 1000;
-  const locFaultPauseSec = tuning.locationToFaultPauseMs / 1000;
-  if (hasIntroSplit) {
-    const gaps = [introPauseSec];
-    for (let i = 1; i < gapCount; i += 1) gaps.push(locFaultPauseSec);
-    return gaps;
-  }
-  return Array.from({ length: gapCount }, () => locFaultPauseSec);
-}
-
-export interface RadioServiceCallBuild {
-  readonly text: string;
-  readonly clauses: readonly [string, string, string];
-  readonly introId: string;
-  readonly locationId: string;
-  readonly faultId: string;
-}
-
-export function buildRadioServiceCall(opts: {
-  themeName?: string;
-  spokenName?: string;
-  faultId?: FaultId | null;
-  symptomLabel?: string;
-  introId?: string;
-  rng?: () => number;
-}): RadioServiceCallBuild {
-  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
-  const faultLabel = formatRadioFaultLabel(opts.faultId, opts.symptomLabel);
-  const faultText = /[.!?]$/.test(faultLabel) ? faultLabel : `${faultLabel}.`;
-  const locationText = theme === 'the floor' ? 'on the floor' : `at ${theme}`;
-
-  let chosenIntro = opts.introId
-    ? ALL_RADIO_INTRO_CLAUSES.find((i) => i.id === opts.introId)
-    : undefined;
-  if (!chosenIntro) {
-    const raw = opts.rng ? opts.rng() : Math.random();
-    const idx = Math.max(
-      0,
-      Math.min(ALL_RADIO_INTRO_CLAUSES.length - 1, Math.floor(raw * ALL_RADIO_INTRO_CLAUSES.length)),
-    );
-    chosenIntro = ALL_RADIO_INTRO_CLAUSES[idx];
-  }
-
-  return {
-    text: `${stripTtsMarkup(chosenIntro.text)} — ${locationText} — ${faultText}`,
-    clauses: [chosenIntro.text, locationText, faultText],
-    introId: chosenIntro.id,
-    locationId: resolveLocationClauseId(opts.themeName, opts.spokenName),
-    faultId: resolveFaultClauseId(opts.faultId),
-  };
-}
-
-export function buildRadioServiceCallText(opts: {
-  themeName?: string;
-  spokenName?: string;
-  faultId?: FaultId | null;
-  symptomLabel?: string;
-  introId?: string;
-  rng?: () => number;
-}): string {
-  return buildRadioServiceCall(opts).text;
-}
-
-export interface RadioRogerCallOptions {
-  readonly themeName?: string;
-  readonly spokenName?: string;
-  readonly locationFreeChance?: number;
-  readonly rng?: () => number;
-}
-
-export interface RadioRogerCallBuild {
-  readonly text: string;
-  readonly clauses: readonly [string] | readonly [string, string];
-  readonly locationFree: boolean;
-  readonly rogerId: string;
-  readonly locationId?: string;
-}
-
-export function buildRadioRogerCall(opts: RadioRogerCallOptions = {}): RadioRogerCallBuild {
-  const rng = opts.rng ?? Math.random;
-  const chance = clampNum(opts.locationFreeChance, ROGER_LOCATION_FREE_CHANCE, 0, 1);
-  const roll = clampNum(rng(), 0, 0, 0.999999);
-  if (roll < chance) {
-    const idxRaw = clampNum(rng(), 0, 0, 0.999999);
-    const idx = Math.max(
-      0,
-      Math.min(ALL_RADIO_ROGER_CLAUSES.length - 1, Math.floor(idxRaw * ALL_RADIO_ROGER_CLAUSES.length)),
-    );
-    const chosen = ALL_RADIO_ROGER_CLAUSES[idx];
-    return {
-      text: stripTtsMarkup(chosen.text),
-      clauses: [chosen.text],
-      locationFree: true,
-      rogerId: chosen.id,
-    };
-  }
-  const idxRaw = clampNum(rng(), 0, 0, 0.999999);
-  const idx = Math.max(
-    0,
-    Math.min(ALL_RADIO_ROGER_OPENERS.length - 1, Math.floor(idxRaw * ALL_RADIO_ROGER_OPENERS.length)),
-  );
-  const opener = ALL_RADIO_ROGER_OPENERS[idx];
-  const theme = normalizeRadioThemeName(opts.themeName, opts.spokenName);
-  const locationText = theme === 'the floor' ? 'on the floor' : `at ${theme}`;
-  return {
-    text: `${stripTtsMarkup(opener.text)} — ${locationText}`,
-    clauses: [opener.text, locationText],
-    locationFree: false,
-    rogerId: opener.id,
-    locationId: resolveLocationClauseId(opts.themeName, opts.spokenName),
-  };
-}
-
-export function buildRadioRogerCallText(
-  optsOrRng?: RadioRogerCallOptions | (() => number),
-): string {
-  if (typeof optsOrRng === 'function') {
-    return buildRadioRogerCall({ rng: optsOrRng }).text;
-  }
-  return buildRadioRogerCall(optsOrRng).text;
-}
-
-export function resolveStaffVoiceId(
-  staffId: string,
-  activePool: readonly NeuralRadioVoice[],
-  bindings: Map<string, string>,
-  avoidVoiceId?: string | null,
-): string | null {
-  if (activePool.length === 0) return null;
-  const existing = bindings.get(staffId);
-  if (
-    existing &&
-    isValidRadioVoiceId(existing) &&
-    (existing !== avoidVoiceId || activePool.length === 1)
-  ) {
-    return existing;
-  }
-
-  const poolIds = new Set(activePool.map((v) => v.id));
-  const used = new Set<string>();
-  const assignedVoices: string[] = [];
-  for (const [id, vId] of bindings.entries()) {
-    if (id !== staffId) {
-      assignedVoices.push(vId);
-      if (poolIds.has(vId)) used.add(vId);
-    }
-  }
-
-  const sortedPool = [...activePool].sort(
-    (a, b) => getRadioVoicePriorityIndex(a.id) - getRadioVoicePriorityIndex(b.id),
-  );
-  const candidateUnused = sortedPool.find((v) => !used.has(v.id) && v.id !== avoidVoiceId);
-  if (candidateUnused) {
-    bindings.set(staffId, candidateUnused.id);
-    return candidateUnused.id;
-  }
-
-  if (activePool.length < RADIO_VOICE_PRIORITY.length) {
-    const candidateAvoid = sortedPool.find((v) => v.id !== avoidVoiceId) ?? sortedPool[0];
-    bindings.set(staffId, candidateAvoid.id);
-    return candidateAvoid.id;
-  }
-
-  const chosen = pickNextRadioVoice({
-    assignedVoices,
-    reservedVoices: avoidVoiceId ? [avoidVoiceId] : undefined,
-    useAllVoices: false,
-  });
-  bindings.set(staffId, chosen);
-  return chosen;
-}
-
-const RECENCY_WEIGHTS: readonly number[] = [0, 0.12, 0.3, 0.55, 0.8];
-const MAX_RECENT_VOICES = RECENCY_WEIGHTS.length;
-
-function recordRecentVoice(history: string[], key: string): void {
-  history.push(key);
-  if (history.length > MAX_RECENT_VOICES) {
-    history.splice(0, history.length - MAX_RECENT_VOICES);
-  }
-}
-
-export function pickWeightedVoice<T>(
-  voices: readonly T[],
-  recentKeys: readonly string[],
-  getKey: (voice: T) => string,
-  rng: () => number = Math.random,
-): T | null {
-  if (voices.length === 0) return null;
-  if (voices.length === 1) return voices[0];
-
-  const weights = voices.map((v) => {
-    const key = getKey(v);
-    for (let i = recentKeys.length - 1, dist = 0; i >= 0 && dist < RECENCY_WEIGHTS.length; i -= 1, dist += 1) {
-      if (recentKeys[i] === key) {
-        return RECENCY_WEIGHTS[dist];
-      }
-    }
-    return 1;
-  });
-
-  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
-  if (totalWeight <= 0) {
-    const fallbackIdx = Math.max(0, Math.min(voices.length - 1, Math.floor(rng() * voices.length)));
-    return voices[fallbackIdx];
-  }
-
-  let threshold = Math.max(0, Math.min(0.999999, rng())) * totalWeight;
-  for (let i = 0; i < voices.length; i += 1) {
-    if (weights[i] <= 0) continue;
-    if (threshold < weights[i]) return voices[i];
-    threshold -= weights[i];
-  }
-  for (let i = voices.length - 1; i >= 0; i -= 1) {
-    if (weights[i] > 0) return voices[i];
-  }
-  return voices[0];
-}
-
-export function pickNonRepeatingVoice<T>(
-  voices: readonly T[],
-  lastKey: string | null,
-  getKey: (voice: T) => string,
-  rng: () => number = Math.random,
-): T | null {
-  return pickWeightedVoice(voices, lastKey !== null ? [lastKey] : [], getKey, rng);
-}
-
-export function selectBestNeuralVoice(
-  voices: readonly NeuralRadioVoice[],
-  recentVoiceIds: string | readonly string[] | null,
-  readyVoiceIds: ReadonlySet<string>,
-  explicitVoiceId?: string | null,
-  rng: () => number = Math.random,
-): NeuralRadioVoice | null {
-  if (voices.length === 0) return null;
-  if (explicitVoiceId) {
-    const exact = voices.find((v) => v.id === explicitVoiceId);
-    if (exact) return exact;
-  }
-  const recent =
-    recentVoiceIds === null
-      ? []
-      : typeof recentVoiceIds === 'string'
-        ? [recentVoiceIds]
-        : recentVoiceIds;
-  const lastVoiceId = recent.length > 0 ? recent[recent.length - 1] : null;
-  const warmVoices = voices.filter((v) => readyVoiceIds.has(v.id));
-  if (warmVoices.length >= 2 || (warmVoices.length === 1 && warmVoices[0].id !== lastVoiceId)) {
-    return pickWeightedVoice(warmVoices, recent, (v) => v.id, rng);
-  }
-  return pickWeightedVoice(voices, recent, (v) => v.id, rng);
-}
-
-function sortByVoicePriority(voices: readonly NeuralRadioVoice[]): NeuralRadioVoice[] {
-  return [...voices].sort(
-    (a, b) => getRadioVoicePriorityIndex(a.id) - getRadioVoicePriorityIndex(b.id),
-  );
-}
-
-export function getEffectiveNeuralVoicePool(
-  voices: readonly NeuralRadioVoice[],
-  staffCount: number,
-  useAllVoices: boolean,
-): readonly NeuralRadioVoice[] {
-  if (voices.length === 0) return [];
-  if (useAllVoices) return voices;
-  const clamped = Math.max(1, Math.min(voices.length, Math.floor(staffCount || 1)));
-  return sortByVoicePriority(voices).slice(0, clamped);
-}
-
-export function getWarmupNeuralVoicePool(
-  voices: readonly NeuralRadioVoice[],
-  staffCount: number,
-  useAllVoices: boolean,
-  standbyExtra: number = RADIO_STANDBY_WARM_VOICES,
-): readonly NeuralRadioVoice[] {
-  if (voices.length === 0) return [];
-  if (useAllVoices) return voices;
-  const active = Math.max(1, Math.floor(staffCount || 1));
-  const extra = Math.max(0, Math.floor(standbyExtra));
-  const clamped = Math.min(voices.length, active + extra);
-  return sortByVoicePriority(voices).slice(0, clamped);
-}
-
-export function computeRadioVoiceReadiness(params: {
-  voices: readonly NeuralRadioVoice[];
-  activePool: readonly NeuralRadioVoice[];
-  warmPool?: readonly NeuralRadioVoice[];
-  targetClauses: readonly { readonly id: string; readonly text: string }[];
-  cachedClausesByVoice: ReadonlyMap<string, ReadonlySet<string>>;
-  bakedClipsByVoice?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  status: NeuralVoiceStatus;
-  device?: 'webgpu' | 'wasm';
-  useAllVoices: boolean;
-  staffCount: number;
-}): RadioReadinessSnapshot {
-  const {
-    voices,
-    activePool,
-    warmPool = activePool,
-    targetClauses,
-    cachedClausesByVoice,
-    bakedClipsByVoice,
-    status,
-    device,
-    useAllVoices,
-    staffCount,
-  } = params;
-  const clausesPerVoice = targetClauses.length;
-  const countMatched = (voiceId: string): number => {
-    const cached = cachedClausesByVoice.get(voiceId);
-    const baked = bakedClipsByVoice?.[voiceId];
-    let count = 0;
-    for (const c of targetClauses) {
-      if (baked?.[c.id] || cached?.has(c.text.trim())) {
-        count += 1;
-      }
-    }
-    return count;
-  };
-
-  let readyVoices = 0;
-  let warmingVoices = 0;
-  for (const v of activePool) {
-    const matched = countMatched(v.id);
-    if (clausesPerVoice > 0 && matched >= clausesPerVoice) {
-      readyVoices += 1;
-    } else if (matched > 0) {
-      warmingVoices += 1;
-    }
-  }
-
-  let cachedClauses = 0;
-  for (const v of warmPool) {
-    cachedClauses += countMatched(v.id);
-  }
-
-  const activeIds = new Set(activePool.map((v) => v.id));
-  const standbyVoices = warmPool.filter((v) => !activeIds.has(v.id));
-  let standbyReadyVoices = 0;
-  for (const v of standbyVoices) {
-    const matched = countMatched(v.id);
-    if (clausesPerVoice > 0 && matched >= clausesPerVoice) {
-      standbyReadyVoices += 1;
-    }
-  }
-
-  let readyVoicesAll = 0;
-  for (const v of voices) {
-    const matched = countMatched(v.id);
-    if (clausesPerVoice > 0 && matched >= clausesPerVoice) {
-      readyVoicesAll += 1;
-    }
-  }
-
-  return {
-    status,
-    ...(device ? { device } : {}),
-    readyVoices,
-    warmingVoices,
-    activePoolSize: activePool.length,
-    warmPoolSize: warmPool.length,
-    standbyReadyVoices,
-    standbyTargetVoices: standbyVoices.length,
-    totalVoices: voices.length,
-    readyVoicesAll,
-    cachedClauses,
-    targetClauses: warmPool.length * clausesPerVoice,
-    clausesPerVoice,
-    useAllVoices,
-    staffCount: Math.max(1, Math.floor(staffCount || 1)),
-  };
-}
 
 interface PendingSynthesis {
   readonly resolve: (data: {
@@ -866,14 +229,6 @@ interface PendingSynthesis {
     waveformHealth?: WaveformHealthResult;
   }) => void;
   readonly reject: (err: Error) => void;
-}
-
-interface RadioBusNodes {
-  readonly input: GainNode;
-  readonly highpass: BiquadFilterNode;
-  readonly lowpass: BiquadFilterNode;
-  readonly compressor: DynamicsCompressorNode;
-  readonly disconnect: () => void;
 }
 
 interface BakedRadioVoice {
@@ -896,7 +251,6 @@ let activeCaption: ActiveRadioCaption | null = null;
 let requestCounter = 0;
 const recentNeuralVoiceIds: string[] = [];
 const recentOsVoiceURIs: string[] = [];
-let noiseBuffer: AudioBuffer | null = null;
 let cancelToken = 0;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let activeVoiceSource: AudioBufferSourceNode | null = null;
@@ -1382,24 +736,6 @@ async function fetchBakedClauseBuffer(ctx: AudioContext, file: string): Promise<
   }
 }
 
-function spliceAudioBuffers(
-  ctx: AudioContext,
-  a: AudioBuffer,
-  b: AudioBuffer,
-  pauseSec: number,
-): AudioBuffer {
-  const sampleRate = a.sampleRate || ctx.sampleRate || 24000;
-  const trimmedA = trimPcmSilence(a.getChannelData(0), sampleRate);
-  const trimmedB = trimPcmSilence(b.getChannelData(0), b.sampleRate || sampleRate);
-  const gapLen = Math.max(0, Math.round(sampleRate * Math.max(0, pauseSec)));
-  const totalLen = trimmedA.length + gapLen + trimmedB.length;
-  const out = ctx.createBuffer(1, Math.max(1, totalLen), sampleRate);
-  const dest = out.getChannelData(0);
-  dest.set(trimmedA, 0);
-  dest.set(trimmedB.subarray(0, Math.min(trimmedB.length, Math.max(0, totalLen - trimmedA.length - gapLen))), trimmedA.length + gapLen);
-  return out;
-}
-
 async function playBakedCall(
   text: string,
   voice: BakedRadioVoice,
@@ -1553,201 +889,6 @@ export function onRadioCaptionChange(cb: (caption: ActiveRadioCaption | null) =>
   };
 }
 
-function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
-  if (!noiseBuffer || noiseBuffer.sampleRate !== ctx.sampleRate) {
-    const length = Math.max(1, Math.floor((ctx.sampleRate || 44100) * 2));
-    noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate || 44100);
-    const data = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < length; i += 1) {
-      data[i] = Math.random() * 2 - 1;
-    }
-  }
-  return noiseBuffer;
-}
-
-function createRadioBus(ctx: AudioContext, lowFreq = 340, highFreq = 2900): RadioBusNodes {
-  const input = ctx.createGain();
-  const highpass = ctx.createBiquadFilter();
-  highpass.type = 'highpass';
-  highpass.frequency.setValueAtTime(lowFreq, ctx.currentTime);
-
-  const lowpass = ctx.createBiquadFilter();
-  lowpass.type = 'lowpass';
-  lowpass.frequency.setValueAtTime(highFreq, ctx.currentTime);
-
-  const compressor = ctx.createDynamicsCompressor();
-  compressor.threshold.setValueAtTime(-24, ctx.currentTime);
-  compressor.knee.setValueAtTime(12, ctx.currentTime);
-  compressor.ratio.setValueAtTime(8, ctx.currentTime);
-  compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-  compressor.release.setValueAtTime(0.12, ctx.currentTime);
-
-  input.connect(highpass);
-  highpass.connect(lowpass);
-  lowpass.connect(compressor);
-  compressor.connect(getRadioMasterGain(ctx));
-
-  return {
-    input,
-    highpass,
-    lowpass,
-    compressor,
-    disconnect: () => {
-      try {
-        input.disconnect();
-        highpass.disconnect();
-        lowpass.disconnect();
-        compressor.disconnect();
-      } catch {
-        // Ignore disconnect errors.
-      }
-    },
-  };
-}
-
-function scheduleTone(
-  ctx: AudioContext,
-  dest: AudioNode,
-  when: number,
-  freq: number,
-  dur: number,
-  peakGain: number,
-  type: OscillatorType = 'sine',
-): void {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, when);
-  gain.gain.setValueAtTime(0.0001, when);
-  gain.gain.linearRampToValueAtTime(peakGain, when + 0.003);
-  gain.gain.setValueAtTime(peakGain, Math.max(when + 0.003, when + dur - 0.006));
-  gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
-  osc.connect(gain);
-  gain.connect(dest);
-  osc.start(when);
-  osc.stop(when + dur + 0.01);
-}
-
-function playSquelch(
-  ctx: AudioContext,
-  dest: AudioNode,
-  when: number,
-  isClosing: boolean,
-  durationOverride?: number,
-): number {
-  const duration = durationOverride ?? (isClosing ? 0.065 : 0.045);
-  const src = ctx.createBufferSource();
-  src.buffer = getNoiseBuffer(ctx);
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(isClosing ? 1900 : 1400, when);
-  filter.frequency.exponentialRampToValueAtTime(isClosing ? 850 : 2200, when + duration);
-  filter.Q.setValueAtTime(2.2, when);
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, when);
-  gain.gain.linearRampToValueAtTime(0.18, when + 0.006);
-  gain.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(dest);
-  src.start(when);
-  src.stop(when + duration + 0.01);
-  return duration;
-}
-
-function playRogerBeep(
-  ctx: AudioContext,
-  dest: AudioNode,
-  when: number,
-  style: RadioRogerBeep,
-): number {
-  switch (style) {
-    case 'off':
-      return 0;
-    case 'analog_click':
-      return playSquelch(ctx, dest, when, true, 0.065);
-    case 'motorola_tpt': {
-      // Three-tone crisp Motorola talk-permit chirp (910 / 1360 / 1820 Hz)
-      const tones = [910, 1360, 1820];
-      let t = when;
-      for (const freq of tones) {
-        scheduleTone(ctx, dest, t, freq, 0.028, 0.14, 'square');
-        t += 0.038;
-      }
-      const tail = playSquelch(ctx, dest, t, true, 0.04);
-      return t + tail - when;
-    }
-    case 'motorola_mdc': {
-      // Classic Motorola MDC-1200 digital data-burst squawk (1200 / 1800 Hz FSK)
-      const bitDur = 0.0085;
-      const pattern = [1200, 1800, 1200, 1800, 1800, 1200, 1800, 1200, 1200, 1800, 1200, 1800, 1800];
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      let t = when;
-      osc.frequency.setValueAtTime(pattern[0], t);
-      for (let i = 1; i < pattern.length; i += 1) {
-        t += bitDur;
-        osc.frequency.setValueAtTime(pattern[i], t);
-      }
-      const burstDur = pattern.length * bitDur;
-      gain.gain.setValueAtTime(0.0001, when);
-      gain.gain.linearRampToValueAtTime(0.11, when + 0.004);
-      gain.gain.setValueAtTime(0.11, when + burstDur - 0.006);
-      gain.gain.exponentialRampToValueAtTime(0.0001, when + burstDur);
-      osc.connect(gain);
-      gain.connect(dest);
-      osc.start(when);
-      osc.stop(when + burstDur + 0.01);
-      const tail = playSquelch(ctx, dest, when + burstDur + 0.008, true, 0.04);
-      return burstDur + 0.008 + tail;
-    }
-    case 'classic_k': {
-      scheduleTone(ctx, dest, when, 1050, 0.075, 0.14, 'sine');
-      const tail = playSquelch(ctx, dest, when + 0.08, true, 0.04);
-      return 0.08 + tail;
-    }
-    case 'dual_pip': {
-      scheduleTone(ctx, dest, when, 1480, 0.045, 0.12, 'triangle');
-      scheduleTone(ctx, dest, when + 0.055, 1046, 0.045, 0.12, 'triangle');
-      const tail = playSquelch(ctx, dest, when + 0.105, true, 0.04);
-      return 0.105 + tail;
-    }
-  }
-}
-
-function startHiss(
-  ctx: AudioContext,
-  dest: AudioNode,
-  when: number,
-  level = 0.025,
-  stopAt?: number,
-): AudioBufferSourceNode {
-  const src = ctx.createBufferSource();
-  src.buffer = getNoiseBuffer(ctx);
-  src.loop = true;
-
-  const safeLevel = Math.max(0, level);
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0, when);
-  const fadeInEnd = when + 0.005;
-  gain.gain.linearRampToValueAtTime(safeLevel, fadeInEnd);
-  src.connect(gain);
-  gain.connect(dest);
-  src.start(when);
-  if (stopAt !== undefined) {
-    const safeStop = Math.max(fadeInEnd + 0.005, stopAt);
-    const fadeOutStart = Math.max(fadeInEnd, safeStop - 0.01);
-    gain.gain.setValueAtTime(safeLevel, fadeOutStart);
-    gain.gain.linearRampToValueAtTime(0, safeStop);
-    src.stop(safeStop);
-  }
-  return src;
-}
-
 function clearActiveNodes(): void {
   if (activeTimer !== null) {
     clearTimeout(activeTimer);
@@ -1851,36 +992,6 @@ export async function clearRadioClipCache(): Promise<void> {
     worker.postMessage({ type: 'clearCache' });
   }
   notifyReadiness();
-}
-
-function splicePcmChunks(
-  chunks: readonly Float32Array[],
-  sampleRate: number,
-  pauseSecs: readonly number[],
-  fallbackPauseSec = 0,
-): Float32Array {
-  const gapCount = Math.max(0, chunks.length - 1);
-  const gapLens: number[] = [];
-  let totalGapLen = 0;
-  for (let i = 0; i < gapCount; i += 1) {
-    const candidatePause = pauseSecs[i];
-    const rawPause =
-      typeof candidatePause === 'number' && Number.isFinite(candidatePause)
-        ? candidatePause
-        : fallbackPauseSec;
-    const clampedPause = Math.max(0, Math.min(1.5, Number.isFinite(rawPause) ? rawPause : 0));
-    const len = Math.max(0, Math.round(sampleRate * clampedPause));
-    gapLens.push(len);
-    totalGapLen += len;
-  }
-  const totalLen = chunks.reduce((sum, c) => sum + c.length, 0) + totalGapLen;
-  const output = new Float32Array(Math.max(1, totalLen));
-  let offset = 0;
-  for (let i = 0; i < chunks.length; i += 1) {
-    output.set(chunks[i], offset);
-    offset += chunks[i].length + (gapLens[i] ?? 0);
-  }
-  return output;
 }
 
 function withPromiseTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -2168,134 +1279,6 @@ async function playNeuralCall(
     onStart,
     isStillRelevant,
   );
-}
-
-export interface RadioAbortRecord {
-  readonly exchangeId: string;
-  readonly ticketId?: string | null;
-  readonly machineId?: string | null;
-  readonly turnIndex: number;
-  readonly reason: string;
-  readonly caller: string;
-  readonly timestampMs: number;
-}
-
-export interface CancelRadioExchangeOptions {
-  readonly mode?: 'soft' | 'hard';
-  readonly reason?: string;
-  readonly caller?: string;
-}
-
-export interface RadioExchangeTechInfo {
-  readonly staffId?: string;
-  readonly name?: string;
-  readonly voiceId?: string | null;
-}
-
-export interface RadioExchangeOptions {
-  readonly exchangeId: string;
-  readonly ticketId?: string | null;
-  readonly machineId?: string | null;
-  readonly callerStaffId?: string;
-  readonly callerName?: string | null;
-  readonly callerVoiceId?: string | null;
-  readonly tech?: RadioExchangeTechInfo | null;
-  readonly resolveTech?: () => RadioExchangeTechInfo | null;
-  readonly hasAvailableTech?: () => boolean;
-  readonly themeName?: string;
-  readonly spokenName?: string;
-  readonly faultId?: FaultId | null;
-  readonly symptomLabel?: string;
-  readonly startAtTurn?: 1 | 3;
-  readonly force?: boolean;
-  readonly bypassPoolCap?: boolean;
-  readonly tuning?: RadioTuningInput;
-  readonly rng?: () => number;
-  readonly isStillRelevant?: () => boolean;
-  readonly onTurnStart?: (turn: RadioExchangeTurnNumber) => void;
-  readonly onConfirmed?: () => void;
-  readonly onComplete?: () => void;
-  readonly onError?: (reason: string) => void;
-}
-
-interface ActiveExchangeHandle {
-  readonly ticketId: string | null;
-  readonly machineId: string | null;
-  readonly attachTech: (tech: RadioExchangeTechInfo) => void;
-  readonly recordAbort: (reason: string, caller: string) => void;
-  techAssigned: boolean;
-  confirmed: boolean;
-  passedTurn2: boolean;
-  completed: boolean;
-  currentTurnIndex: number;
-  softCancelled: boolean;
-  hardCancelled: boolean;
-  abortRecorded: boolean;
-  wakePause: (() => void) | null;
-}
-
-let lastRadioAbort: RadioAbortRecord | null = null;
-const abortListeners = new Set<(record: RadioAbortRecord | null) => void>();
-
-function notifyAbortListeners(): void {
-  const snap = lastRadioAbort ? { ...lastRadioAbort } : null;
-  for (const cb of abortListeners) {
-    try {
-      cb(snap);
-    } catch {
-      // Ignore listener errors.
-    }
-  }
-}
-
-export function formatLastRadioAbort(record: RadioAbortRecord | null): string {
-  if (!record) return 'none';
-  return `${record.reason} via ${record.caller} @ T${record.turnIndex}`;
-}
-
-export function getLastRadioAbort(): RadioAbortRecord | null {
-  return lastRadioAbort ? { ...lastRadioAbort } : null;
-}
-
-export function clearLastRadioAbort(): void {
-  lastRadioAbort = null;
-  notifyAbortListeners();
-}
-
-export function onRadioAbortChange(
-  cb: (record: RadioAbortRecord | null) => void,
-): () => void {
-  abortListeners.add(cb);
-  return () => {
-    abortListeners.delete(cb);
-  };
-}
-
-export function recordRadioAbort(
-  record: Omit<RadioAbortRecord, 'timestampMs'>,
-): RadioAbortRecord {
-  const full: RadioAbortRecord = {
-    exchangeId: record.exchangeId,
-    ...(record.ticketId !== undefined ? { ticketId: record.ticketId } : {}),
-    ...(record.machineId !== undefined ? { machineId: record.machineId } : {}),
-    turnIndex: record.turnIndex,
-    reason: record.reason,
-    caller: record.caller,
-    timestampMs: Date.now(),
-  };
-  lastRadioAbort = full;
-  if (typeof console !== 'undefined' && typeof console.debug === 'function') {
-    console.debug('[radio-abort]', {
-      exchangeId: full.exchangeId,
-      ticketId: full.ticketId ?? null,
-      machineId: full.machineId ?? null,
-      turnIndex: full.turnIndex,
-      reason: full.reason,
-      caller: full.caller,
-    });
-  }
-  notifyAbortListeners();
-  return full;
 }
 
 const activeExchanges = new Map<string, ActiveExchangeHandle>();

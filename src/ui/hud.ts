@@ -1,22 +1,27 @@
+import type { MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
+import {
+  APP_COMMIT,
+  APP_VERSION,
+  HUD_CONFIG,
+  createEl,
+  createStatItem,
+  currencyFmt,
+} from './hud/hudTypes';
+import type { HudCallbacks, HudController, PlacementMode } from './hud/hudTypes';
+import { createHudDebugDrawers } from './hud/hudDebugDrawers';
+export type { HudCallbacks, HudController, PlacementMode };
 import { getActivePaSpeechId, isPaSpeaking, onPaSpeakingChange, stopPaSpeech } from '../audio/paVoice';
 import {
   getActiveRadioCaption,
-  getRadioReadinessSnapshot,
   onRadioCaptionChange,
-  onRadioReadinessChange,
   stopRadioCalls,
   stripTtsMarkup,
 } from '../audio/radioAudio';
 import { DEFAULT_AUDIO_PREFS } from '../audio/sfx';
-import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
-import type { EntityInspectionSnapshot } from '../render/GameScene';
+import type { AudioPrefs } from '../audio/sfx';
 import { applyGraphicsPreset } from '../render/graphicsSettings';
-import type { GraphicsConfig, NamedGraphicsPreset, RenderDiagnostics } from '../render/graphicsSettings';
-import type { ProjectionMode } from '../render/iso';
-import type { ViewMode } from '../render/isoDraw';
+import type { GraphicsConfig } from '../render/graphicsSettings';
 import type { DebugSnapshot } from '../sim/debug';
-import type { DeepActionResult, DeepCompleteResult } from '../sim/deepDiagnostics';
-import type { DiagnosticActionResult, DiagnosticRepairResult } from '../sim/diagnostics';
 import { FLOOR_EVENT_DEFS } from '../sim/floorEventConfig';
 import type { OpsKpiSummary } from '../sim/metrics';
 import type { PolicyBandwidthSnapshot } from '../sim/policyConfig';
@@ -29,23 +34,19 @@ import {
 } from '../sim/saveTransfer';
 import { SAVE_KEY, SAVE_VERSION } from '../sim/storage';
 import { ROLE_DEFAULTS } from '../sim/tech';
-import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetModelId, CabinetType, CasinoRoomId, CompKind, DenomValue, DiagnosticSession, DisciplineEntry, FaultId, FloorEventId, FloorPolicies, GameVariant, GridPos, InspectorVisitType, MachineAuditMode, MetricsSnapshot, OosReason, PartOrder, PartStock, PartType, PolicyKey, ShiftRecapEntry, SimSpeed, SimState, StaffRole, StaffShiftAssignment, SupervisorFlagTag, TaskCategory, Ticket } from '../sim/types';
+import type { ActivityLogEntry, AuditReportEntry, CabinetFacing, CabinetType, DenomValue, DisciplineEntry, FloorEventId, GameVariant, MetricsSnapshot, PartOrder, PartStock, PartType, ShiftRecapEntry, SimState, StaffRole, Ticket } from '../sim/types';
 import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFAULT_VARIANT, DENOM_VALUES, HIRE_COSTS, SHIFT_LABELS, SHIFT_MODIFIERS, VARIANT_BADGE_LABELS, WORLD_TUNING, formatDenom, getCabinetPlacementCost, getGamingFineMultiplier, getVariantSaveKey, rotateFacing } from '../sim/world';
-import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
-import type { AudioDebugPanelController } from './audioDebugPanel';
 import { createAuditLogView } from './auditLogView';
 import { createAuditReportModal } from './auditReportModal';
 import { createControlStrip } from './controlStrip';
-import type { DebugPanelCallbacks, DebugPanelController } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
 import { createDisciplineLogView } from './disciplineLogView';
 import { createDispatchPanel } from './dispatchPanel';
 import { createEntityCard } from './entityCard';
 import { DrawerManager } from './hudMenus';
 import { createCabinetInspector } from './inspector';
-import type { CabinetInspectorData } from './inspector';
 import { createPartsPanel } from './partsPanel';
 import type { PartsRestockSnapshot } from './partsPanel';
 import { createPoliciesPanel } from './policiesPanel';
@@ -56,209 +57,7 @@ import { createStaffPanel } from './staffPanel';
 import { createTicketQueue } from './ticketQueue';
 import { createTimerRing } from './timerRing';
 import { createTooltipController } from './tooltip';
-import type { CanvasHoverInfo } from './tooltip';
 
-export type PlacementMode =
-  | 'cabinet'
-  | 'parts_cage'
-  | 'deploy_stored'
-  | 'move_machine'
-  | 'move_cage'
-  | 'place_stored_cage'
-  | 'place_room'
-  | 'move_room'
-  | 'set_room_door'
-  | null;
-
-export interface HudCallbacks {
-  onSetSpeed: (speed: SimSpeed) => void;
-  onPlacementModeChange: (mode: PlacementMode) => void;
-  onPlacementModelChange?: (modelId: CabinetModelId) => void;
-  onPlacementCabinetTypeChange?: (cabinetType: CabinetType) => void;
-  onPlacementDenomChange?: (denom: DenomValue) => void;
-  onPlacementFacingChange?: (facing: CabinetFacing) => void;
-  onRotateCabinet?: (machineId: string) => void;
-  onRotateSelectedCabinet?: () => void;
-  onSetParHold?: (machineId: string, pct: number) => boolean;
-  onSetDenom?: (machineId: string, denom: DenomValue) => boolean;
-  onHireTech: (name: string, role: StaffRole) => boolean;
-  onFireTech?: (techId: string) => boolean | FireStaffResult;
-  onSendToRest?: (techId: string) => boolean;
-  onCancelOverride?: (techId: string) => boolean;
-  onRecallTech?: (techId: string) => boolean;
-  onPromoteStaff?: (techId: string, targetRole?: 'lead' | 'bench') => boolean;
-  onSuspendStaff?: (techId: string) => boolean;
-  onReinstateStaff?: (techId: string) => boolean;
-  onPairTechs?: (traineeId: string, mentorId: string) => boolean;
-  onUnpairTech?: (techId: string) => void;
-  onClearDiscipline?: (techId: string) => boolean;
-  onMoveTaskPriority?: (techId: string, category: TaskCategory, direction: 'up' | 'down') => void;
-  onToggleTaskPriority?: (techId: string, category: TaskCategory) => void;
-  onSetStaffShift?: (techId: string, shift: StaffShiftAssignment) => void;
-  onToggleStaffLogTag?: (staffId: string, entryId: string, tag: SupervisorFlagTag) => void;
-  onAddStaffNote?: (staffId: string, summary: string, tags: readonly SupervisorFlagTag[]) => void;
-  onToggleAutoRestock?: (enabled: boolean) => void;
-  onSetPartParLevel?: (partType: PartType, par: number) => void;
-  onSetFloorPolicy?: <K extends PolicyKey>(key: K, value: FloorPolicies[K]) => void;
-  onRunInternalAudit?: () => boolean;
-  onSweepCoinTests?: () => number;
-  onRunCoinTest?: (machineId: string) => boolean;
-  onForceReopen?: (machineId: string) => boolean;
-  onRequestMachineAudit?: (
-    machineId: string,
-    mode: MachineAuditMode,
-    forceClearSeat?: boolean,
-    deferUntilGuestLeaves?: boolean,
-  ) => { ok: boolean; reason?: string; queued?: boolean; requiresSeatConfirm?: boolean; pendingOos?: boolean };
-  onCancelMachineAudit?: (machineId: string) => boolean;
-  onRequestMachineOos?: (
-    machineId: string,
-    mode: 'immediate' | 'graceful',
-  ) => { outcome: 'already_oos' | 'oos_now' | 'queued' | 'not_found' | 'blocked'; forcedByBlocker?: boolean; wasGraceful?: boolean; reason?: string };
-  onCancelPendingOos?: (machineId: string) => boolean;
-  onSelectTech?: (techId: string) => void;
-  onFocusTech?: (techId: string) => void;
-  onFocusMachine?: (machineId: string) => void;
-  onPrioritizeMachine?: (machineId: string) => boolean;
-  onTogglePower?: (machineId: string) => boolean;
-  onTagOos?: (machineId: string, reason: OosReason) => boolean;
-  onClearOos?: (machineId: string) => boolean;
-  onDispatchTech?: (techId: string, machineId: string) => boolean;
-  onMoveMachine?: (machineId: string) => void;
-  onStoreMachine?: (machineId: string) => boolean;
-  onMoveCage?: (pos?: GridPos) => void;
-  onStoreCage?: (pos?: GridPos) => boolean;
-  onOfferPlayersClub?: (patronId: string) => { joined: boolean; reason?: string; playerName?: string };
-  onIssueComp?: (patronId: string, kind: CompKind) => boolean;
-  onKickGuest?: (machineId: string) => boolean;
-  onCloseEntityCard?: () => void;
-  onScheduleInspector?: (type: InspectorVisitType) => boolean;
-  onDismissInspector?: () => boolean;
-  onCompleteManualDiagnosis?: (machineId: string) => boolean;
-  onStartDiagnostic?: (machineId: string, techId?: string) => DiagnosticSession | null;
-  onRunDiagnosticAction?: (machineId: string, actionId: string) => DiagnosticActionResult;
-  onCompleteDiagnosticRepair?: (machineId: string) => DiagnosticRepairResult;
-  onRunDeepAction?: (machineId: string, actionId: string) => DeepActionResult;
-  onCompleteDeepCase?: (machineId: string) => DeepCompleteResult;
-  onOrderPart?: (partType: PartType, qty: number, rush: boolean) => boolean;
-  onCancelPartOrder?: (orderId: string) => boolean;
-  onRecyclePart?: (partType: PartType, qty: number) => boolean;
-  onSwapFromDonor?: (targetMachineId: string, donorMachineId: string) => boolean;
-  onRestoreDonor?: (machineId: string) => boolean;
-  onSetViewMode?: (mode: ViewMode) => void;
-  onCycleViewMode?: () => ViewMode;
-  onToggleProjection?: () => ProjectionMode;
-  onRecenterCamera?: () => void;
-  onToggleAudio?: (muted: boolean) => void;
-  onSave?: () => boolean;
-  onReset?: () => void;
-  onCloseInspector?: () => void;
-  onUnlockRoom?: (roomId: CasinoRoomId) => { ok: boolean; reason?: string };
-  onStartPlaceRoom?: (roomId: CasinoRoomId) => void;
-  onSelectRoom?: (roomId: CasinoRoomId) => void;
-  onMoveRoom?: (roomId: CasinoRoomId) => void;
-  onResizeRoom?: (roomId: CasinoRoomId, newW: number, newH: number) => { ok: boolean; reason?: string };
-  onRotateRoomDoor?: (roomId: CasinoRoomId) => { ok: boolean; reason?: string };
-  onStartSetRoomDoor?: (roomId: CasinoRoomId) => void;
-  onReturnRoomToBlueprint?: (roomId: CasinoRoomId) => { ok: boolean; refund: number; reason?: string };
-  onRotateRoomPreview?: () => void;
-  onApplyGraphicsPreset?: (preset: NamedGraphicsPreset) => void;
-  onUpdateGraphicsSetting?: <K extends Exclude<keyof GraphicsConfig, 'preset'>>(
-    key: K,
-    value: GraphicsConfig[K],
-  ) => void;
-  onResetGraphicsAuto?: () => void;
-  getRenderDiagnostics?: () => RenderDiagnostics;
-  initialGraphics?: GraphicsConfig;
-  initialAudio?: AudioPrefs;
-  onSetAudioVolume?: (volume: number) => void;
-  onSetPaEnabled?: (enabled: boolean) => void;
-  onSetPaVoiceEnabled?: (enabled: boolean) => void;
-  onSetPaVolume?: (volume: number) => void;
-  onSetPaIntercomFx?: (enabled: boolean) => void;
-  onTestPaVoice?: () => void;
-  onSetRadioEnabled?: (enabled: boolean) => void;
-  onSetRadioVolume?: (volume: number) => void;
-  onSetRadioEnhancedVoices?: (enabled: boolean) => void;
-  onSetRadioRogerBeep?: (style: RadioRogerBeep) => void;
-  onTestRadio?: () => void;
-  onSetAttendantFirstDispatch?: (enabled: boolean) => void;
-  onSetAttendantResponsibility?: (faultId: FaultId, attendantHandles: boolean) => void;
-  onResetDispatchResponsibilities?: () => void;
-  variant?: GameVariant;
-  debugCallbacks?: DebugPanelCallbacks;
-  initialSpeed?: SimSpeed;
-  initialViewMode?: ViewMode;
-  initialProjection?: ProjectionMode;
-}
-
-export interface HudController {
-  updateHud: (
-    snapshot: WorldStatsSnapshot,
-    tickets: readonly Ticket[],
-    partsInventory?: Readonly<Record<PartType, PartStock>>,
-    partOrders?: readonly PartOrder[],
-    staff?: readonly StaffSnapshot[],
-    analytics?: MachineAnalyticsSnapshot,
-    debug?: DebugSnapshot,
-    cageCountOnFloor?: number,
-    restock?: PartsRestockSnapshot,
-    activityLog?: readonly ActivityLogEntry[],
-    policies?: PolicyBandwidthSnapshot,
-    canDismissGaming?: { ok: boolean; reason?: string },
-    shiftRecaps?: readonly ShiftRecapEntry[],
-    disciplineLog?: readonly DisciplineEntry[],
-    metricsHistory?: readonly MetricsSnapshot[],
-    opsKpis?: OpsKpiSummary,
-    auditLog?: readonly AuditReportEntry[],
-    rooms?: readonly RoomSnapshot[],
-    flaggedMachines?: readonly { id: string; label: string; tag: string; tone: 'warn' | 'danger' | 'accent' }[],
-    simState?: SimState,
-  ) => void;
-  updateInspector: (data: CabinetInspectorData | null) => void;
-  updateEntityCard: (entity: EntityInspectionSnapshot | null) => void;
-  setSpeedDisplay: (speed: SimSpeed) => void;
-  setViewModeDisplay: (mode: ViewMode) => void;
-  setProjectionDisplay: (mode: ProjectionMode) => void;
-  updateGraphicsConfig: (config: GraphicsConfig) => void;
-  updateAudioPrefs: (prefs: AudioPrefs) => void;
-  setPlacementMode: (mode: PlacementMode, message?: string, facing?: CabinetFacing) => void;
-  setCanvasHover: (info: CanvasHoverInfo | null) => void;
-  announce: (message: string) => void;
-  destroy: () => void;
-}
-
-const HUD_CONFIG = {
-  techNames: ['Casey', 'Riley', 'Jordan', 'Taylor', 'Quinn', 'Sam', 'Drew', 'Jamie'] as readonly string[],
-  statusClearDelayMs: 3500,
-} as const;
-
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.52.3';
-const APP_COMMIT = typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'dev';
-
-const currencyFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-
-function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
-}
-
-function createStatItem(
-  label: string,
-  icon: string,
-  initialValue: string,
-  tooltip: string,
-): { root: HTMLDivElement; valueEl: HTMLSpanElement } {
-  const root = createEl('div', 'hud-stat');
-  root.dataset.tooltip = tooltip;
-  const iconEl = createEl('span', 'hud-stat-icon', icon);
-  iconEl.setAttribute('aria-hidden', 'true');
-  const valueEl = createEl('span', 'hud-stat-value', initialValue);
-  root.append(iconEl, createEl('span', 'hud-stat-label', label), valueEl);
-  return { root, valueEl };
-}
 
 export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = document.body): HudController {
   let currentPlacementMode: PlacementMode = null;
@@ -640,85 +439,16 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   };
   const fpsTimer = window.setInterval(refreshFpsPill, 500);
 
-  let hudDestroyed = false;
-  const audioDebugDrawer = callbacks.debugCallbacks
-    ? drawers.createDrawer('hud-drawer-audio-lab', 'Deep Audio Lab (Temp)')
-    : null;
-  let audioDebugPanel: AudioDebugPanelController | null = null;
-  let audioDebugPanelPromise: Promise<AudioDebugPanelController | null> | null = null;
-  const ensureAudioDebugPanel = (): Promise<AudioDebugPanelController | null> => {
-    if (audioDebugPanel) return Promise.resolve(audioDebugPanel);
-    if (!audioDebugDrawer) return Promise.resolve(null);
-    if (!audioDebugPanelPromise) {
-      audioDebugPanelPromise = import('./audioDebugPanel').then(({ createAudioDebugPanel }) => {
-        if (hudDestroyed || !audioDebugDrawer) return null;
-        const panel = createAudioDebugPanel({
-          onAnnounce: (msg) => announce(msg),
-          onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
-          onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
-          onClearRadioCache: () => callbacks.debugCallbacks?.onClearRadioCache?.(),
-        });
-        audioDebugDrawer.body.append(panel.element);
-        audioDebugPanel = panel;
-        return panel;
-      });
-    }
-    return audioDebugPanelPromise;
-  };
-  const unsubscribeAudioDebugOpen = audioDebugDrawer?.onOpenChange?.((open) => {
-    if (open) {
-      void ensureAudioDebugPanel().then((panel) => {
-        if (!hudDestroyed) panel?.setVisible?.(true);
-      });
-    } else {
-      audioDebugPanel?.setVisible?.(false);
-    }
+  const debugDrawers = createHudDebugDrawers({
+    drawers,
+    debugCallbacks: callbacks.debugCallbacks,
+    announce,
+    onSetRadioEnhancedVoices: callbacks.onSetRadioEnhancedVoices,
+    onSetRadioRogerBeep: callbacks.onSetRadioRogerBeep,
+    getRenderDiagnostics: callbacks.getRenderDiagnostics,
+    getCurrentPreset: () => currentGraphics.preset,
   });
-
-  const debugDrawer = callbacks.debugCallbacks
-    ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
-    : null;
-  let debugPanel: DebugPanelController | null = null;
-  let debugPanelPromise: Promise<DebugPanelController | null> | null = null;
-  let latestDebugSnapshot: DebugSnapshot | undefined;
-  const ensureDebugPanel = (): Promise<DebugPanelController | null> => {
-    if (debugPanel) return Promise.resolve(debugPanel);
-    if (!callbacks.debugCallbacks || !debugDrawer) return Promise.resolve(null);
-    if (!debugPanelPromise) {
-      const debugCallbacks = callbacks.debugCallbacks;
-      debugPanelPromise = import('./debugPanel').then(({ createDebugPanel }) => {
-        if (hudDestroyed || !debugDrawer) return null;
-        const panel = createDebugPanel({
-          ...debugCallbacks,
-          onOpenAudioDebug: () => {
-            audioDebugDrawer?.open();
-            debugCallbacks.onOpenAudioDebug?.();
-          },
-        });
-        debugDrawer.body.append(panel.element);
-        panel.updateRadioReadiness(getRadioReadinessSnapshot());
-        if (latestDebugSnapshot) {
-          panel.update(latestDebugSnapshot, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
-        }
-        debugPanel = panel;
-        return panel;
-      });
-    }
-    return debugPanelPromise;
-  };
-  const unsubscribeDebugOpen = debugDrawer?.onOpenChange?.((open) => {
-    if (open) {
-      void ensureDebugPanel().then((panel) => {
-        if (!hudDestroyed) panel?.setVisible?.(true);
-      });
-    } else {
-      debugPanel?.setVisible?.(false);
-    }
-  });
-  const unsubscribeRadioReadiness = onRadioReadinessChange((snap) => {
-    debugPanel?.updateRadioReadiness(snap);
-  });
-
+  const { audioDebugDrawer, debugDrawer } = debugDrawers;
   const auditReportModal = createAuditReportModal({
     onSweepCoinTests: () => {
       const queued = callbacks.onSweepCoinTests?.() ?? 0;
@@ -1613,10 +1343,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
     policiesNavBadge.textContent = `(${snapshot.policyUsed}/${snapshot.policyCapacity})`;
     policiesNavBtn.dataset.alert = String(snapshot.policyOverBandwidth);
-    if (debug) latestDebugSnapshot = debug;
-    if (debug && debugPanel) {
-      debugPanel.update(debug, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
-    }
+    debugDrawers.updateDebug(debug, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
 
     const pa = snapshot.paCurrent ?? null;
     if (!currentAudio.paEnabled) {
@@ -1675,14 +1402,9 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
 
   function destroy(): void {
-    hudDestroyed = true;
+    debugDrawers.destroy();
     unsubscribePaSpeaking();
     unsubscribeRadioCaption();
-    unsubscribeRadioReadiness();
-    unsubscribeAudioDebugOpen?.();
-    unsubscribeDebugOpen?.();
-    debugPanel?.destroy?.();
-    audioDebugPanel?.destroy();
     settingsPanel.destroy();
     window.clearInterval(fpsTimer);
     if (statusTimer !== undefined) window.clearTimeout(statusTimer);
