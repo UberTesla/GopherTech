@@ -27,6 +27,7 @@ import { spawnPatronToIdleMachine, tickPatrons } from '../patron';
 import { tickRoomEffects } from '../rooms';
 import { tickInspector } from '../compliance';
 import { tickRepeatCalls } from '../deepDiagnostics';
+import { expireStaleRadioDispatchGates } from '../radio/radioCallWeighting';
 import { getEffectiveParHoldPct, PAR_HOLD_TUNING } from '../cabinets';
 import { tickPartOrders, runBenchAutoRestock } from '../parts';
 import {
@@ -291,6 +292,7 @@ export function tickWorld(
   }
 
   // Advance techs, emit part pickup & repair popups, and reward newly resolved tickets
+  expireStaleRadioDispatchGates(state);
   const unresolvedBefore = new Set(
     state.tickets.filter((t) => t.status !== 'RESOLVED').map((t) => t.id),
   );

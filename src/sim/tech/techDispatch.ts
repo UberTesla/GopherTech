@@ -10,6 +10,7 @@ import { getTechTier } from '../progression';
 import { isSupportRole } from '../roomConfig';
 import { appendStaffLog } from '../staffLog';
 import { roundPos } from '../techHelpers';
+import { isTicketGatedByRadioCall } from '../radio/radioCallWeighting';
 import { canClearCashboxFull } from '../world/cashboxDrop';
 export function setTechActionTimer(tech: SlotTech, sec: number): void {
   tech.actionRemainingSec = sec;
@@ -99,6 +100,7 @@ export function claimNextTicket(
       return fallbackTechRole === 'green_tech' || !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
     }
     if (t.triageStatus === 'CALLED_TECH' && tech.role === 'attendant') return false;
+    if (isTicketGatedByRadioCall(t, dispatchCtx?.state?.elapsedSec)) return false;
     if (t.faultId === 'CASHBOX_FULL' && dispatchCtx?.state && !canClearCashboxFull(dispatchCtx.state, tech)) {
       return false;
     }

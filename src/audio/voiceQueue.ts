@@ -220,6 +220,22 @@ export function clearVoiceQueue(): void {
   }
 }
 
+export function getVoiceQueueDepth(channel?: VoiceChannel): number {
+  const exchanges = new Set<string>();
+  let standalone = 0;
+  const countTurn = (turn: InternalTurn): void => {
+    if (channel && turn.req.channel !== channel) return;
+    if (turn.req.exchangeId) {
+      exchanges.add(turn.req.exchangeId);
+    } else {
+      standalone += 1;
+    }
+  };
+  if (activeTurn) countTurn(activeTurn);
+  for (const turn of pendingQueue) countTurn(turn);
+  return exchanges.size + standalone;
+}
+
 export function getVoiceQueueState(): {
   readonly activeChannel: VoiceChannel | null;
   readonly activePriority: VoiceTurnPriority | null;

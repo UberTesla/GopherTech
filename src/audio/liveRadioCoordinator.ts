@@ -1,5 +1,7 @@
 import { isAttendantFirstDispatchEnabled } from '../sim/dispatchConfig';
+import { getActiveFloorEvents } from '../sim/floorEventConfig';
 import { manhattanDistance } from '../sim/pathfinding';
+import { completeRadioDispatchCall, selectRadioCallFormat } from '../sim/radio/radioCallWeighting';
 import { isSupportRole } from '../sim/roomConfig';
 import type { Machine, SimRadioEvent, SimState, SlotTech, Ticket } from '../sim/types';
 import { buildFourPartRadioExchange } from './radioExchange';
@@ -25,6 +27,8 @@ export interface LiveRadioCoordinatorDeps {
   readonly attachTech: (exchangeId: string, tech: RadioExchangeTechInfo) => boolean;
   readonly isExchangeActive: (exchangeId: string) => boolean;
   readonly stopRadioCalls: (reason?: string, caller?: string) => void;
+  readonly getQueueDepth?: () => number;
+  readonly rng?: () => number;
 }
 
 export interface LiveRadioCoordinator {
@@ -131,6 +135,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
     if (activeMachineExchanges.get(machineId)?.exchangeId === exchangeId) {
       activeMachineExchanges.delete(machineId);
     }
+    completeRadioDispatchCall(deps.getState(), exchangeId, machineId);
   };
 
   const isMachineLive = (machineId: string): boolean =>
@@ -149,6 +154,14 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
     const existing = activeMachineExchanges.get(machine.id);
     if (existing && deps.isExchangeActive(existing.exchangeId)) return;
 
+    const format = selectRadioCallFormat(
+      {
+        queuedRadioCalls: Math.max(activeMachineExchanges.size, deps.getQueueDepth?.() ?? 0),
+        activeEvents: getActiveFloorEvents(state),
+      },
+      deps.rng,
+    );
+    ticket.radioCallFormat = format;
     directExchangeSeq += 1;
     const exchangeId = `direct-fault-${directExchangeSeq}`;
     activeMachineExchanges.set(machine.id, { exchangeId, ticketId: ticket.id });
@@ -157,6 +170,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
       ticketId: ticket.id,
       machineId: machine.id,
       locationTag: formatMachineLocationRef(machine),
+      format,
       callerName: null,
       resolveTech: () =>
         resolveRespondingTechForMachine(deps.getState(), machine.id, deps.resolveVoice),
@@ -180,6 +194,16 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
       const openTicket = state.tickets.find(
         (t) => t.machineId === ev.machineId && t.status !== 'RESOLVED',
       );
+      const format = selectRadioCallFormat(
+        {
+          queuedRadioCalls: Math.max(activeMachineExchanges.size, deps.getQueueDepth?.() ?? 0),
+          activeEvents: getActiveFloorEvents(state),
+        },
+        deps.rng,
+      );
+      if (openTicket) {
+        openTicket.radioCallFormat = format;
+      }
       const evMachine = state.machines.find((m) => m.id === ev.machineId);
       activeMachineExchanges.set(ev.machineId, {
         exchangeId: ev.id,
@@ -190,6 +214,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
         ticketId: openTicket?.id ?? null,
         machineId: ev.machineId,
         locationTag: evMachine ? formatMachineLocationRef(evMachine) : null,
+        format,
         callerStaffId: ev.speakerStaffId,
         callerName: ev.speakerName,
         callerVoiceId: deps.resolveVoice(ev.speakerStaffId),
@@ -308,14 +333,17 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
           caller: 'liveRadioCoordinator.syncFloorState',
         });
         activeMachineExchanges.delete(machineId);
+        completeRadioDispatchCall(state, entry.exchangeId, machineId);
       }
     }
   };
 
   const hardStopAll = (reason: string, caller: string): void => {
     handledConfirmCallIds.clear();
-    for (const entry of activeMachineExchanges.values()) {
+    const state = deps.getState();
+    for (const [machineId, entry] of activeMachineExchanges.entries()) {
       deps.cancelExchange(entry.exchangeId, { mode: 'hard', reason, caller });
+      completeRadioDispatchCall(state, entry.exchangeId, machineId);
     }
     activeMachineExchanges.clear();
     deps.stopRadioCalls(reason, caller);

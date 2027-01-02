@@ -1,4 +1,4 @@
-﻿import type { FaultId } from '../../sim/types';
+﻿import type { FaultId, RadioCallFormat } from '../../sim/types';
 import type { RadioExchangeTurnNumber } from '../radioExchange';
 import type { RadioTuningInput } from './radioTuning';
 export interface RadioAbortRecord {
@@ -39,6 +39,7 @@ export interface RadioExchangeOptions {
   readonly spokenName?: string;
   readonly faultId?: FaultId | null;
   readonly symptomLabel?: string;
+  readonly format?: RadioCallFormat;
   readonly startAtTurn?: 1 | 3;
   readonly force?: boolean;
   readonly bypassPoolCap?: boolean;

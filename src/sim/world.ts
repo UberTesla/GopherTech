@@ -619,6 +619,16 @@ export {
 } from './world/slotThemes';
 export type { SlotThemeCategory, SlotThemeEntry } from './world/slotThemes';
 export {
+  RADIO_CALL_WEIGHTING_CONFIG,
+  completeRadioDispatchCall,
+  computeTwoPartRadioChance,
+  expireStaleRadioDispatchGates,
+  hasHighPriorityFloorEvent,
+  isTicketGatedByRadioCall,
+  selectRadioCallFormat,
+} from './radio/radioCallWeighting';
+export type { RadioCallWeightingInput } from './radio/radioCallWeighting';
+export {
   setSpeed,
   debugTimeWarp,
   placeTile,

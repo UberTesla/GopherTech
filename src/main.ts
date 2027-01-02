@@ -4,6 +4,7 @@ import { applyGraphicsDomClasses, bootstrapPhaserGame, playPaFallbackChimeIfNeed
 import './ui/styles.css';
 import { hasPaClip, initPaVoice, speakPaLine, stopPaSpeech } from './audio/paVoice';
 import { createLiveRadioCoordinator } from './audio/liveRadioCoordinator';
+import { getVoiceQueueDepth } from './audio/voiceQueue';
 import {
   attachTechToRadioExchange,
   buildFourPartRadioExchange,
@@ -206,6 +207,7 @@ initRadioAudio();
 let lastSpokenPaKey: string | null = null;
 let lastRadioThemeSig = '';
 function syncRadioFloorContext(state: ReturnType<typeof gameScene.getSimState>, forcePrewarm = false): void {
+  state.radioDispatchGatingEnabled = true;
   syncRadioStaffRoster(state.techs);
   const themes = state.machines
     .map((m) => m.spokenName ?? m.themeName ?? '')
@@ -1280,6 +1282,7 @@ const liveRadio = createLiveRadioCoordinator({
   attachTech: attachTechToRadioExchange,
   isExchangeActive: isRadioExchangeActive,
   stopRadioCalls,
+  getQueueDepth: () => getVoiceQueueDepth('radio'),
 });
 
 gameScene.setMachineFaultHandler((machine) => {

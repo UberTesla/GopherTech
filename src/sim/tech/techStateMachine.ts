@@ -23,6 +23,7 @@ import {
   recordRookieShadowNeed,
 } from '../hrCompliance';
 import { setAwaitingInspector, setAwaitingPart, startDiagnosis, startReboot, startRepair } from '../machine';
+import { RADIO_CALL_WEIGHTING_CONFIG } from '../radio/radioCallWeighting';
 import { claimNextMachineAuditJob, completeMachineAudit } from '../machineAudit';
 import {
   MEAL_TUNING,
@@ -431,6 +432,11 @@ export function tickTech(
               speakerRole: tech.role,
             });
             ticket.radioCallId = callEv.id;
+            if (state.radioDispatchGatingEnabled) {
+              ticket.radioCallPending = true;
+              ticket.radioCallGateExpiresAtSec =
+                state.elapsedSec + RADIO_CALL_WEIGHTING_CONFIG.defaultGateTimeoutSec;
+            }
             emitFloorEvent(state, machine.pos.x, machine.pos.y, 'CALLING TECH', 'warn');
             appendTechLog(
               state,

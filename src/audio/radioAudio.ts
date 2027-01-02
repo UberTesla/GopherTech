@@ -1397,13 +1397,14 @@ function sleepCancelable(
 export function speakRadioExchange(opts: RadioExchangeOptions): Promise<void> {
   const force = Boolean(opts.force);
   if (!opts.exchangeId || !canSpeakRadio(force)) {
+    opts.onComplete?.();
     return Promise.resolve();
   }
 
   const rng = opts.rng ?? Math.random;
   const tuning = mergeRadioTuning(radioTuning, opts.tuning);
   const bypassPoolCap = Boolean(opts.bypassPoolCap);
-  const startAtTurn = opts.startAtTurn ?? 1;
+  const startAtTurn = opts.startAtTurn ?? (opts.format === '2-part' ? 3 : 1);
   const candidatePool = bypassPoolCap ? NEURAL_RADIO_VOICES : getActiveNeuralVoices();
   const callerVoice = resolveExchangeVoice(candidatePool, opts.callerVoiceId, null, rng);
   recordRecentVoice(recentNeuralVoiceIds, callerVoice.id);

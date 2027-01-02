@@ -214,6 +214,8 @@ export type TicketTriageStatus =
   | 'HANDLED_BY_ATTENDANT'
   | 'CALLED_TECH';
 
+export type RadioCallFormat = '2-part' | '4-part';
+
 export type SimRadioEventKind = 'call_tech' | 'tech_roger';
 
 export interface SimRadioEvent {
@@ -246,6 +248,9 @@ export interface Ticket {
   triageStatus?: TicketTriageStatus;
   calledByStaffId?: string;
   radioCallId?: string;
+  radioCallPending?: boolean;
+  radioCallGateExpiresAtSec?: number;
+  radioCallFormat?: RadioCallFormat;
   rogerSent?: boolean;
 }
 
@@ -902,6 +907,7 @@ export interface SimState {
   cabinetMoveLog?: CabinetMoveLogEntry[];
   cashboxDropLog?: CashboxDropLogEntry[];
   multiDeptDropCoordinationEnabled?: boolean;
+  radioDispatchGatingEnabled?: boolean;
   techs: SlotTech[];
   patrons: Patron[];
   tickets: Ticket[];
