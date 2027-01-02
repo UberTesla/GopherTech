@@ -58,7 +58,6 @@ import {
   drainStamina,
   findNearestTilePath,
   grantFaultMastery,
-  grantTipBoost,
   isAdjacentToPartsCage,
   isOnBreakRoom,
 } from '../techHelpers';
@@ -93,9 +92,6 @@ export function tickTech(
     (tech.state === 'WALKING_TO_PARTS' || tech.state === 'REPAIRING')
   ) {
     return tickBenchTech(tech, dtSec, state);
-  }
-  if ((tech.tipBoostTimer ?? 0) > 0) {
-    tech.tipBoostTimer = Math.max(0, (tech.tipBoostTimer ?? 0) - dtSec);
   }
 
   switch (tech.state) {
@@ -777,9 +773,6 @@ export function tickTech(
           appendTechLog(state, trainee, 'TRAINED', `Learned ${fault.id} from ${tech.name}`, 'ok', ctx.machine.id);
           emitFloorEvent(state, ctx.machine.pos.x, ctx.machine.pos.y, 'TRAINED!', 'repair');
         }
-      }
-      if (tech.role === 'attendant' && state.elapsedSec - ctx.ticket.createdAtSec <= TECH_TUNING.tipQuickResolveSec) {
-        grantTipBoost(tech, state);
       }
       resetTechToIdle(tech);
       return tech;

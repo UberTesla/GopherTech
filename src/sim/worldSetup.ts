@@ -48,7 +48,7 @@ export const WORLD_TUNING = {
   startingCash: 10000, startingReputation: 100, minReputation: 0, maxReputation: 100,
   maxRawDtSec: 0.25, patronSpawnIntervalSec: 3, wageIntervalSec: 60, wageSimHoursPerPayroll: 1,
   patronAbandonedRepPenalty: 5, repairBonusCash: 25, repairReputationBonus: 1, techHireCost: 500,
-  cashPopupThreshold: 15, maxQueuedEvents: 40, tipRadarChanceOnPayout: 0.25,
+  cashPopupThreshold: 15, maxQueuedEvents: 40,
 } as const;
 
 export const HIRE_COSTS: Readonly<Record<StaffRole, number>> = {

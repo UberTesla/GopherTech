@@ -1,5 +1,6 @@
 import type Phaser from 'phaser';
 import type { InspectorState, Patron, SlotTech } from '../sim/types';
+import { isRunningToJackpot } from '../sim/techHelpers';
 import { TILE_W, gridToIso } from './iso';
 import type { IsoLayout } from './iso';
 import { RENDER_CONFIG, shadeHex } from './isoDraw';
@@ -18,7 +19,7 @@ export function drawTechBody(
   const headR = Math.max(2.6, r * 0.52);
   const roleColor = RENDER_CONFIG.roleColors[tech.role];
   const stateColor = RENDER_CONFIG.techColors[tech.state];
-  const tipBoosted = tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0;
+  const runningToJackpot = isRunningToJackpot(tech);
 
   if (layout.projection === 'topdown') {
     const tokenR = Math.max(6, r * 0.95);
@@ -27,7 +28,7 @@ export function drawTechBody(
       g.fillStyle(0x38bdf8, 0.22);
       g.fillCircle(sx, sy, tokenR * 1.55); g.strokeCircle(sx, sy, tokenR * 1.55);
     }
-    if (tipBoosted) {
+    if (runningToJackpot) {
       const auraColor = flashBright ? 0xfbbf24 : 0xf472b6;
       g.lineStyle(2, auraColor, 0.9); g.fillStyle(auraColor, 0.28);
       g.fillCircle(sx, sy, tokenR * 1.38); g.strokeCircle(sx, sy, tokenR * 1.38);
@@ -54,7 +55,7 @@ export function drawTechBody(
     g.strokeEllipse(sx, sy + 1.5 * scale, r * 3.8, r * 2.0);
   }
 
-  if (tipBoosted) {
+  if (runningToJackpot) {
     const auraColor = flashBright ? 0xfbbf24 : 0xf472b6;
     g.lineStyle(2, auraColor, 0.9);
     g.fillStyle(auraColor, 0.28);

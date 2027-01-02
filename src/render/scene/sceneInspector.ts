@@ -33,6 +33,7 @@ import {
   isSupportRole,
 } from '../../sim/roomConfig';
 import { getStaffAssignedShift } from '../../sim/shiftConfig';
+import { isRunningToJackpot } from '../../sim/techHelpers';
 import type { DisciplineLevel, SimState, StaffRole } from '../../sim/types';
 import { countPartsCages, getEligibleDonorMachines } from '../../sim/world';
 import type {
@@ -135,7 +136,7 @@ export function buildEntityInspectionSnapshot(
         floorJobKind: tech.floorJob?.kind ?? null,
         actionRemainingSec: tech.actionRemainingSec,
         actionTotalSec: tech.actionTotalSec ?? 0,
-        tipBoostTimer: tech.tipBoostTimer ?? 0,
+        runningToJackpot: isRunningToJackpot(tech),
         knownFaults: { ...tech.knownFaults },
         activityLog: tech.activityLog ?? [],
       };

@@ -135,7 +135,7 @@ export type EntityInspectionSnapshot =
       readonly floorJobKind?: string | null;
       readonly actionRemainingSec: number;
       readonly actionTotalSec: number;
-      readonly tipBoostTimer: number;
+      readonly runningToJackpot: boolean;
       readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
       readonly activityLog: readonly ActivityLogEntry[];
     }

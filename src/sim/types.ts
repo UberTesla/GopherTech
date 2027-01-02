@@ -743,7 +743,6 @@ export interface SlotTech {
   actionRemainingSec: number;
   actionTotalSec?: number;
   wagePerHour: number;
-  tipBoostTimer?: number;
   floorJob?: TechFloorJob | null;
   refurbPart?: PartType | null;
   override?: TechOverride;

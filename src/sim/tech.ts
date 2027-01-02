@@ -1,6 +1,6 @@
 ﻿export { claimNextTicket } from './tech/techDispatch';
 export { completeManualDiagnosis, tickTech } from './tech/techStateMachine';
-export { PART_COSTS, ROLE_DEFAULTS, TECH_TUNING, createTech, grantTipBoost } from './techHelpers';
+export { PART_COSTS, ROLE_DEFAULTS, TECH_TUNING, createTech, getWalkSpeed, isRunningToJackpot } from './techHelpers';
 export type { TechStatsInput } from './techHelpers';
 export {
   DIAGNOSTIC_TUNING,

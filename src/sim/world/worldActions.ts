@@ -36,7 +36,7 @@ import { BUILD_COSTS, HIRE_COSTS, findWalkableSpawnTile, getCounters, pushEvent 
 import type { PlaceableTileType } from '../worldSetup';
 import { createMachine, togglePower } from '../machine';
 import { pickUniqueStaffName, getPromotionEligibility, getStaffRoleBadge, getStaffFullName } from '../progression';
-import { createTech } from '../tech';
+import { createTech, isRunningToJackpot } from '../tech';
 import { fireStaff, DISCIPLINE_LABELS, getTerminationDisputeRisk } from '../hrCompliance';
 import { findNearestTilePath } from '../techHelpers';
 import { releaseTechAssignments } from '../overrides';
@@ -259,7 +259,7 @@ export interface StaffSnapshot {
   readonly stamina: number;
   readonly wage: number;
   readonly knownFaults: Readonly<Partial<Record<FaultId, number>>>;
-  readonly tipBoostTimer: number;
+  readonly runningToJackpot: boolean;
   readonly currentTicketId: string | null;
   readonly override?: TechOverride;
   readonly logTotal: number;
@@ -332,7 +332,7 @@ export function getStaffSnapshot(state: SimState): StaffSnapshot[] {
       stamina: tech.stamina,
       wage: tech.wagePerHour * WORLD_TUNING.wageSimHoursPerPayroll,
       knownFaults: { ...tech.knownFaults },
-      tipBoostTimer: tech.tipBoostTimer ?? 0,
+      runningToJackpot: isRunningToJackpot(tech),
       currentTicketId: tech.assignedTicketId,
       ...(tech.override ? { override: { ...tech.override } } : {}),
       logTotal: logSummary.total,

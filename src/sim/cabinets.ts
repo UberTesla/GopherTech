@@ -30,7 +30,6 @@ import { findPath, isInBounds, isWalkableTile } from './pathfinding';
 import { sendPatronLeaving } from './patron';
 import { getMainCagePayoutBuffer, getOnDutyRoomStaff } from './roomConfig';
 import { recordShiftMetric } from './shiftConfig';
-import { grantTipBoost } from './techHelpers';
 
 export const CABINET_FACINGS: readonly CabinetFacing[] = ['N', 'E', 'S', 'W'];
 
@@ -584,9 +583,6 @@ export function completeHandPay(
   });
   state.machines[idx] = updated;
   tech.serviceCallsCompleted = (tech.serviceCallsCompleted ?? 0) + 1;
-  if (tech.role === 'attendant') {
-    grantTipBoost(tech, state);
-  }
   emitCabinetEvent(state, updated.pos.x, updated.pos.y, `PAID $${payout.toLocaleString()}`, 'repair');
   return true;
 }

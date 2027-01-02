@@ -15,7 +15,6 @@ import {
   sortStaffByPosition,
 } from '../sim/staffFilter';
 import type { StaffDepartment, StaffStatusFilter } from '../sim/staffFilter';
-import { TECH_TUNING } from '../sim/tech';
 import type { FaultId, StaffRole, StaffRoleBadge, StaffShiftAssignment, TaskCategory, TechState } from '../sim/types';
 import type { StaffSnapshot } from '../sim/world';
 import { FAULT_META } from './inspector';
@@ -569,21 +568,18 @@ export function createStaffPanel(
         }
       }
 
-      const boosted = member.tipBoostTimer > 0;
-      ref.tipRing.element.hidden = !boosted;
-      if (boosted) {
-        ref.tipRing.update(member.tipBoostTimer, TECH_TUNING.tipBoostDurationSec, 'gold');
-      }
+      const runningToJackpot = member.runningToJackpot;
+      ref.tipRing.element.hidden = true;
       ref.row.dataset.clockedOut = String(member.clockedOut);
       if (document.activeElement !== ref.shiftSelect) {
         ref.shiftSelect.value = member.assignedShift;
       }
       ref.stateEl.textContent = member.clockedOut
         ? 'OFF-SHIFT'
-        : boosted
-          ? 'TIP BOOST!'
+        : runningToJackpot
+          ? 'Running to Jackpot'
           : STATE_LABELS[member.state];
-      ref.stateEl.dataset.boost = String(boosted && !member.clockedOut);
+      ref.stateEl.dataset.boost = String(runningToJackpot && !member.clockedOut);
 
       ref.staminaBar.value = pct;
       ref.staminaBar.dataset.tone = pct < 25 ? 'low' : pct < 55 ? 'warn' : 'ok';

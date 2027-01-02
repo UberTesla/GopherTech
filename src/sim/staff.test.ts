@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { triggerFault } from './machine';
+import { TECH_TUNING, createTech, getWalkSpeed, isRunningToJackpot } from './tech';
 import { completeManualDiagnosis, createDefaultWorld, fireTech, getStaffSnapshot, sendTechToRest, tickWorld } from './world';
 
 describe('staff roster actions', () => {
@@ -13,8 +14,24 @@ describe('staff roster actions', () => {
     expect(attendant.wage).toBeGreaterThan(0);
     expect(attendant.stamina).toBe(100);
     expect(attendant.knownFaults.TITO_PAPER_OUT).toBe(100);
-    expect(attendant.tipBoostTimer).toBe(0);
+    expect(attendant.runningToJackpot).toBe(false);
     expect(attendant.currentTicketId).toBeNull();
+  });
+
+  it('sprints staff toward hand-pay jackpots and walks normally otherwise', () => {
+    const attendant = createTech('t-jp', 'Mia', 0, 0, 'attendant');
+    attendant.state = 'WALKING_TO_CABINET';
+    attendant.floorJob = null;
+    expect(isRunningToJackpot(attendant)).toBe(false);
+    const normalSpeed = getWalkSpeed(attendant);
+
+    attendant.floorJob = { machineId: 'cab-1', kind: 'hand_pay' };
+    expect(isRunningToJackpot(attendant)).toBe(true);
+    expect(getWalkSpeed(attendant)).toBeCloseTo(normalSpeed * TECH_TUNING.jackpotRunSpeedMultiplier, 5);
+
+    attendant.state = 'REPAIRING';
+    expect(isRunningToJackpot(attendant)).toBe(false);
+    expect(getWalkSpeed(attendant)).toBeCloseTo(normalSpeed, 5);
   });
 
   it('sendTechToRest releases active tickets/machines, refunds carried parts, and routes to RESTING', () => {

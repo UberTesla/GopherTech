@@ -1,6 +1,6 @@
 import type { SimState } from '../types';
 import { tickMachine } from '../machine';
-import { TECH_TUNING, grantTipBoost, tickTech } from '../tech';
+import { tickTech } from '../tech';
 import { FAULTS_BY_ID } from '../faults';
 import { createTicketDispatchFields } from '../dispatchConfig';
 import {
@@ -17,7 +17,6 @@ import { appendFloorLog, appendPatronLog } from '../activityLog';
 import { getCounters, pushEvent, WORLD_TUNING, clampReputation } from '../worldSetup';
 import { getMainCagePayoutBuffer } from '../roomConfig';
 import { emitPaLine, tickPaQueue } from '../flavor';
-import { manhattanDistance } from '../pathfinding';
 import { sweepPendingOos } from '../machineOos';
 import { maybeSampleMetrics, recordMttrSample } from '../metrics';
 import { tickGlobalEvent } from '../floorEvents';
@@ -220,16 +219,6 @@ export function tickWorld(
           const remaining = acc % WORLD_TUNING.cashPopupThreshold;
           counters.cashAccByMachine.set(result.machine.id, remaining);
           pushEvent(state, result.machine.pos.x, result.machine.pos.y, `+$${WORLD_TUNING.cashPopupThreshold}`, 'cash');
-          for (const tech of state.techs) {
-            if (
-              tech.role === 'attendant' &&
-              (tech.tipBoostTimer ?? 0) <= 0 &&
-              manhattanDistance(tech.pos, result.machine.pos) <= TECH_TUNING.tipRadarRangeTiles &&
-              rng() < WORLD_TUNING.tipRadarChanceOnPayout
-            ) {
-              grantTipBoost(tech, state);
-            }
-          }
         } else {
           counters.cashAccByMachine.set(result.machine.id, acc);
         }

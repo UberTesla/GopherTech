@@ -462,8 +462,8 @@ export function createEntityCard(callbacks: EntityCardCallbacks): EntityCardCont
             ? 'Pitching Players Club'
             : entity.floorJobKind === 'serve_drink'
               ? 'Serving Drink'
-              : entity.tipBoostTimer > 0
-                ? 'TIP BOOST!'
+              : entity.runningToJackpot
+                ? 'Running to Jackpot'
                 : entity.state === 'IDLE' && entity.role === 'cage_cashier'
                   ? 'Staffing Main Cage'
                   : entity.state === 'IDLE' && entity.role === 'club_host'

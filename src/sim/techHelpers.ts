@@ -1,4 +1,4 @@
-import type { FaultId, Grid, GridPos, PartType, SimState, SlotTech, StaffRole } from './types';
+import type { FaultId, Grid, GridPos, PartType, SlotTech, StaffRole } from './types';
 import { findNearestWalkableAdjacent, findPath, manhattanDistance } from './pathfinding';
 
 export const TECH_TUNING = {
@@ -7,7 +7,7 @@ export const TECH_TUNING = {
   baseWalkTilesPerSec: 1.5, maxSpeedWalkBonus: 2.0, tiredSpeedMultiplier: 0.65,
   lowStaminaThreshold: 20, restExitStamina: 90,
   walkStaminaDrainPerSec: 1.2, workStaminaDrainPerSec: 0.8, staminaRecoverPerSec: 12,
-  tipBoostMultiplier: 1.8, tipBoostDurationSec: 8, tipQuickResolveSec: 18, tipRadarRangeTiles: 6,
+  jackpotRunSpeedMultiplier: 1.8,
   leadTeachXp: 50, manualDiagXp: 100, maxMastery: 100,
   baseInstallSec: 5, baseRemovalSec: 4, timerEpsilonSec: 1e-9,
 } as const;
@@ -71,6 +71,12 @@ export const clampStat = (v: number): number =>
 
 export const roundPos = (pos: GridPos): GridPos => ({ x: Math.round(pos.x), y: Math.round(pos.y) });
 
+export function isRunningToJackpot(
+  tech: Pick<SlotTech, 'state' | 'floorJob'>,
+): boolean {
+  return tech.state === 'WALKING_TO_CABINET' && tech.floorJob?.kind === 'hand_pay';
+}
+
 export function getWalkSpeed(tech: SlotTech): number {
   const base =
     TECH_TUNING.baseWalkTilesPerSec +
@@ -78,22 +84,9 @@ export function getWalkSpeed(tech: SlotTech): number {
   const fatigued = tech.stamina < TECH_TUNING.lowStaminaThreshold
     ? base * TECH_TUNING.tiredSpeedMultiplier
     : base;
-  return tech.role === 'attendant' && (tech.tipBoostTimer ?? 0) > 0
-    ? fatigued * TECH_TUNING.tipBoostMultiplier
+  return isRunningToJackpot(tech)
+    ? fatigued * TECH_TUNING.jackpotRunSpeedMultiplier
     : fatigued;
-}
-
-export function grantTipBoost(tech: SlotTech, state: SimState): boolean {
-  if (tech.role !== 'attendant') return false;
-  const alreadyBoosted = (tech.tipBoostTimer ?? 0) > 0;
-  tech.tipBoostTimer = TECH_TUNING.tipBoostDurationSec;
-  if (!alreadyBoosted) {
-    state.events.push({
-      id: `tip-${Math.round(state.elapsedSec * 100)}-${tech.id}`,
-      x: tech.pos.x, y: tech.pos.y, text: 'TIP!', kind: 'cash',
-    });
-  }
-  return true;
 }
 
 export function advanceAlongPath(tech: SlotTech, dtSec: number): boolean {
@@ -192,7 +185,6 @@ export function createTech(
     path: [],
     actionRemainingSec: 0,
     wagePerHour: stats.wagePerHour ?? defaults.wagePerHour,
-    tipBoostTimer: 0,
     refurbPart: null,
     ...(stats.serviceCallsCompleted !== undefined ? { serviceCallsCompleted: stats.serviceCallsCompleted } : {}),
     ...(stats.partBreakCount !== undefined ? { partBreakCount: stats.partBreakCount } : {}),
