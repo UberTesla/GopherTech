@@ -47,7 +47,13 @@ describe('sfx helpers & headless safety', () => {
     // Out-of-range numeric values & legacy removed PA TTS fields ignored safely
     const clamped = sanitizeAudioPrefs({
       muted: 'yes',
+      masterVolume: 3,
       volume: 5,
+      sfxEnabled: 'nope',
+      musicEnabled: false,
+      musicVolume: -1,
+      ambienceEnabled: 'yes',
+      ambienceVolume: 4,
       paEnabled: 1,
       paVoiceEnabled: false,
       paVolume: -2,
@@ -62,7 +68,13 @@ describe('sfx helpers & headless safety', () => {
     });
     expect(clamped).toEqual({
       muted: DEFAULT_AUDIO_PREFS.muted,
+      masterVolume: 1,
       volume: 1,
+      sfxEnabled: DEFAULT_AUDIO_PREFS.sfxEnabled,
+      musicEnabled: false,
+      musicVolume: 0,
+      ambienceEnabled: DEFAULT_AUDIO_PREFS.ambienceEnabled,
+      ambienceVolume: 1,
       paEnabled: DEFAULT_AUDIO_PREFS.paEnabled,
       paVoiceEnabled: false,
       paVolume: 0,
@@ -80,11 +92,17 @@ describe('sfx helpers & headless safety', () => {
 
     // Non-finite numbers fall back to defaults
     const nonFinite = sanitizeAudioPrefs({
+      masterVolume: Number.NaN,
       volume: Number.NaN,
+      musicVolume: Infinity,
+      ambienceVolume: -Infinity,
       paVolume: Infinity,
       radioVolume: Number.NaN,
     });
+    expect(nonFinite.masterVolume).toBe(DEFAULT_AUDIO_PREFS.masterVolume);
     expect(nonFinite.volume).toBe(DEFAULT_AUDIO_PREFS.volume);
+    expect(nonFinite.musicVolume).toBe(DEFAULT_AUDIO_PREFS.musicVolume);
+    expect(nonFinite.ambienceVolume).toBe(DEFAULT_AUDIO_PREFS.ambienceVolume);
     expect(nonFinite.paVolume).toBe(DEFAULT_AUDIO_PREFS.paVolume);
     expect(nonFinite.radioVolume).toBe(DEFAULT_AUDIO_PREFS.radioVolume);
   });

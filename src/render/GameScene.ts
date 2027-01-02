@@ -39,6 +39,7 @@ export type {
 };
 import Phaser from 'phaser';
 import { playEventSfx } from '../audio/sfx';
+import { playStepperSfx } from '../audio/stepperSfx';
 import { getCabinetBadgeText } from '../sim/cabinetConfig';
 import { getCabinetDisplayName } from '../sim/cabinets';
 import { pickMicroBark } from '../sim/flavor';
@@ -163,6 +164,7 @@ export class GameScene extends Phaser.Scene {
   private statsAccumulatorMs = 0;
   private autoSaveAccumulatorMs = 0;
   private flashElapsedMs = 0;
+  private stepperCueCooldownMs = 2800;
   private readonly handleBeforeUnload = (): void => {
     saveWorld(this.simState, getBrowserStorage(), this.variant);
   };
@@ -703,6 +705,7 @@ export class GameScene extends Phaser.Scene {
       if (this.focusedTechTimerMs === 0) this.focusedTechId = null;
     }
     this.playPendingEventSfx();
+    this.maybePlayAmbientStepperCue(delta);
     this.detectFloorReactions();
     const cssZoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
     this.floorReactions?.update(delta, this.simState, this.layout, this.graphicsConfig, cssZoom);
@@ -1245,11 +1248,63 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  private getAudioCameraMetrics(): { cssZoom: number; center: { x: number; y: number } } {
+    const cssZoom = (this.cameras?.main?.zoom ?? this.effectiveDpr) / Math.max(0.5, this.effectiveDpr);
+    const cam = this.cameras?.main;
+    if (cam && cam.midPoint) {
+      const center = isoToGrid(cam.midPoint.x, cam.midPoint.y, this.layout);
+      if (Number.isFinite(center.x) && Number.isFinite(center.y)) {
+        return { cssZoom, center };
+      }
+    }
+    return {
+      cssZoom,
+      center: {
+        x: Math.floor(this.simState.grid.width / 2),
+        y: Math.floor(this.simState.grid.height / 2),
+      },
+    };
+  }
+
+  private maybePlayAmbientStepperCue(deltaMs: number): void {
+    if (this.simState.speed <= 0 || this.simState.machines.length === 0) return;
+    this.stepperCueCooldownMs -= deltaMs;
+    if (this.stepperCueCooldownMs > 0) return;
+    this.stepperCueCooldownMs = 2800 + Math.random() * 1900;
+    const { cssZoom, center } = this.getAudioCameraMetrics();
+    const active = this.simState.machines.filter((m) => m.state === 'IN_USE');
+    const pool = active.length > 0 ? active : this.simState.machines.filter((m) => m.state === 'IDLE');
+    if (pool.length === 0) return;
+    let nearest = pool[0];
+    let bestDist = Math.hypot(nearest.pos.x - center.x, nearest.pos.y - center.y);
+    for (let i = 1; i < pool.length; i += 1) {
+      const d = Math.hypot(pool[i].pos.x - center.x, pool[i].pos.y - center.y);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = pool[i];
+      }
+    }
+    playStepperSfx(active.length > 0 ? 'stepper_reel_spin' : 'stepper_attract_chime', {
+      distanceTiles: bestDist,
+      cameraZoom: cssZoom,
+    });
+  }
+
   private playPendingEventSfx(): void {
     const events = this.simState.events;
     const limit = Math.min(events.length, 2);
+    const { cssZoom, center } = this.getAudioCameraMetrics();
     for (let i = 0; i < limit; i += 1) {
-      playEventSfx(events[i].kind, events[i].text);
+      const ev = events[i];
+      const distanceTiles =
+        Number.isFinite(ev.x) && Number.isFinite(ev.y)
+          ? Math.hypot(ev.x - center.x, ev.y - center.y)
+          : undefined;
+      const spatial = { distanceTiles, cameraZoom: cssZoom };
+      playEventSfx(ev.kind, ev.text, spatial);
+      if (ev.kind === 'cash' && /^\+\$[\d,]+!?$/.test((ev.text ?? '').trim())) {
+        playStepperSfx('stepper_coin_bell', spatial);
+      }
     }
   }
 

@@ -159,7 +159,13 @@ export interface HudCallbacks {
   getRenderDiagnostics?: () => RenderDiagnostics;
   initialGraphics?: GraphicsConfig;
   initialAudio?: AudioPrefs;
+  onSetMasterVolume?: (volume: number) => void;
+  onSetSfxEnabled?: (enabled: boolean) => void;
   onSetAudioVolume?: (volume: number) => void;
+  onSetMusicEnabled?: (enabled: boolean) => void;
+  onSetMusicVolume?: (volume: number) => void;
+  onSetAmbienceEnabled?: (enabled: boolean) => void;
+  onSetAmbienceVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
   onSetPaVoiceEnabled?: (enabled: boolean) => void;
   onSetPaVolume?: (volume: number) => void;

@@ -26,10 +26,16 @@ import {
   stopRadioCalls,
   syncRadioStaffRoster,
 } from './audio/radioAudio';
+import { initCasinoAmbience, updateAmbienceFloorActivity } from './audio/casinoAmbience';
 import {
   getAudioPrefs,
   initAudioUnlock,
   playSfx,
+  setAmbienceEnabled,
+  setAmbienceVolume,
+  setMasterVolume,
+  setMusicEnabled,
+  setMusicVolume,
   setMuted,
   setPaEnabled,
   setPaIntercomFx,
@@ -39,6 +45,7 @@ import {
   setRadioEnhancedVoices,
   setRadioRogerBeep,
   setRadioVolume,
+  setSfxEnabled,
   setVolume,
 } from './audio/sfx';
 import { GameScene, RENDER_CONFIG } from './render/GameScene';
@@ -202,6 +209,7 @@ document.body.style.overflow = 'hidden';
 document.body.style.backgroundColor = RENDER_CONFIG.backgroundHex;
 
 initAudioUnlock();
+initCasinoAmbience();
 initPaVoice();
 initRadioAudio();
 let lastSpokenPaKey: string | null = null;
@@ -275,8 +283,32 @@ export const hud = initHud({
     setMuted(muted);
     hud.updateAudioPrefs(getAudioPrefs());
   },
+  onSetMasterVolume: (volume) => {
+    setMasterVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetSfxEnabled: (enabled) => {
+    setSfxEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
   onSetAudioVolume: (volume) => {
     setVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetMusicEnabled: (enabled) => {
+    setMusicEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetMusicVolume: (volume) => {
+    setMusicVolume(volume);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetAmbienceEnabled: (enabled) => {
+    setAmbienceEnabled(enabled);
+    hud.updateAudioPrefs(getAudioPrefs());
+  },
+  onSetAmbienceVolume: (volume) => {
+    setAmbienceVolume(volume);
     hud.updateAudioPrefs(getAudioPrefs());
   },
   onSetPaEnabled: (enabled) => {
@@ -1305,6 +1337,7 @@ gameScene.setStatsUpdateHandler((snapshot, staff, analytics) => {
   const state = gameScene.getSimState();
   syncRadioFloorContext(state);
   liveRadio.syncFloorState();
+  updateAmbienceFloorActivity(snapshot.activeMachines, state.machines.length);
   const pa = state.paState?.current;
   if (pa) {
     const paKey = `${pa.id}@${pa.expiresAt}`;

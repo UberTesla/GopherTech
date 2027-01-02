@@ -1,4 +1,13 @@
 import type { SimEventKind } from '../sim/types';
+import {
+  AUDIO_BUS_CONFIG,
+  clampAudioUnit,
+  computeBalancedPaChimeGain,
+  computeBusGain,
+  computeSpatialSfxAttenuation,
+  createPaRoomReverbBus,
+} from './audioBuses';
+import type { PaRoomReverbBus, SpatialSfxInput } from './audioBuses';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'slot_sim_audio_v1';
 export const RADIO_ENHANCED_STORAGE_KEY = 'radioEnhancedVoices';
@@ -54,7 +63,13 @@ const VALID_ROGER_BEEPS = new Set<string>(RADIO_ROGER_BEEP_OPTIONS.map((o) => o.
 
 export interface AudioPrefs {
   readonly muted: boolean;
+  readonly masterVolume: number;
   readonly volume: number;
+  readonly sfxEnabled: boolean;
+  readonly musicEnabled: boolean;
+  readonly musicVolume: number;
+  readonly ambienceEnabled: boolean;
+  readonly ambienceVolume: number;
   readonly paEnabled: boolean;
   readonly paVoiceEnabled: boolean;
   readonly paVolume: number;
@@ -67,13 +82,19 @@ export interface AudioPrefs {
 
 export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
   muted: false,
-  volume: 0.8,
+  masterVolume: AUDIO_BUS_CONFIG.defaults.masterVolume,
+  volume: AUDIO_BUS_CONFIG.defaults.sfxVolume,
+  sfxEnabled: AUDIO_BUS_CONFIG.defaults.sfxEnabled,
+  musicEnabled: AUDIO_BUS_CONFIG.defaults.musicEnabled,
+  musicVolume: AUDIO_BUS_CONFIG.defaults.musicVolume,
+  ambienceEnabled: AUDIO_BUS_CONFIG.defaults.ambienceEnabled,
+  ambienceVolume: AUDIO_BUS_CONFIG.defaults.ambienceVolume,
   paEnabled: true,
   paVoiceEnabled: true,
-  paVolume: 0.9,
+  paVolume: AUDIO_BUS_CONFIG.defaults.paVolume,
   paIntercomFx: true,
   radioEnabled: true,
-  radioVolume: 0.85,
+  radioVolume: AUDIO_BUS_CONFIG.defaults.radioVolume,
   radioEnhancedVoices: false,
   radioRogerBeep: 'analog_click',
 };
@@ -83,7 +104,7 @@ const COMBO_WINDOW_MS = 3000;
 const DUCK_TARGET_GAIN = 0.35;
 const DUCK_DOWN_SEC = 0.12;
 const DUCK_UP_SEC = 0.25;
-const INTERCOM_BED_BASE_GAIN = 0.025;
+const INTERCOM_BED_BASE_GAIN = AUDIO_BUS_CONFIG.paRoomReverb.roomBedBaseGain;
 
 interface ToneNote {
   readonly freq: number;
@@ -103,6 +124,7 @@ interface IntercomBedNodes {
 let audioCtx: AudioContext | null = null;
 let sfxBusGain: GainNode | null = null;
 let radioBusGain: GainNode | null = null;
+let paReverbBus: PaRoomReverbBus | null = null;
 let sfxDucked = false;
 let intercomBed: IntercomBedNodes | null = null;
 let audioPrefs: AudioPrefs = loadInitialPrefs();
@@ -115,10 +137,59 @@ let kaChingCombo = 0;
 let lastFixPopComboMs = -Infinity;
 let fixPopCombo = 0;
 const interruptListeners = new Set<() => void>();
+const prefsChangeListeners = new Set<(prefs: AudioPrefs) => void>();
+const unlockListeners = new Set<() => void>();
+const duckListeners = new Set<(ducked: boolean) => void>();
 
 function clampUnit(raw: number, fallback: number): number {
-  if (!Number.isFinite(raw)) return fallback;
-  return Math.max(0, Math.min(1, raw));
+  return clampAudioUnit(raw, fallback);
+}
+
+function notifyPrefsChange(): void {
+  const snap = { ...audioPrefs };
+  for (const cb of prefsChangeListeners) {
+    try {
+      cb(snap);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+function notifyUnlock(): void {
+  for (const cb of unlockListeners) {
+    try {
+      cb();
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+function notifyDuckChange(next: boolean): void {
+  for (const cb of duckListeners) {
+    try {
+      cb(next);
+    } catch {
+      // Ignore listener errors.
+    }
+  }
+}
+
+function syncRadioBusGain(): void {
+  if (!radioBusGain || !audioCtx) return;
+  try {
+    radioBusGain.gain.setTargetAtTime(computeBusGain('radio', audioPrefs), audioCtx.currentTime, 0.04);
+  } catch {
+    // Ignore live gain ramp errors.
+  }
+}
+
+function getPaReverbDestination(ctx: AudioContext): AudioNode {
+  if (!paReverbBus) {
+    paReverbBus = createPaRoomReverbBus(ctx, ctx.destination, 1);
+  }
+  return paReverbBus.input;
 }
 
 export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
@@ -128,7 +199,26 @@ export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
   const obj = raw as Record<string, unknown>;
   return {
     muted: typeof obj.muted === 'boolean' ? obj.muted : DEFAULT_AUDIO_PREFS.muted,
+    masterVolume:
+      typeof obj.masterVolume === 'number'
+        ? clampUnit(obj.masterVolume, DEFAULT_AUDIO_PREFS.masterVolume)
+        : DEFAULT_AUDIO_PREFS.masterVolume,
     volume: typeof obj.volume === 'number' ? clampUnit(obj.volume, DEFAULT_AUDIO_PREFS.volume) : DEFAULT_AUDIO_PREFS.volume,
+    sfxEnabled: typeof obj.sfxEnabled === 'boolean' ? obj.sfxEnabled : DEFAULT_AUDIO_PREFS.sfxEnabled,
+    musicEnabled:
+      typeof obj.musicEnabled === 'boolean' ? obj.musicEnabled : DEFAULT_AUDIO_PREFS.musicEnabled,
+    musicVolume:
+      typeof obj.musicVolume === 'number'
+        ? clampUnit(obj.musicVolume, DEFAULT_AUDIO_PREFS.musicVolume)
+        : DEFAULT_AUDIO_PREFS.musicVolume,
+    ambienceEnabled:
+      typeof obj.ambienceEnabled === 'boolean'
+        ? obj.ambienceEnabled
+        : DEFAULT_AUDIO_PREFS.ambienceEnabled,
+    ambienceVolume:
+      typeof obj.ambienceVolume === 'number'
+        ? clampUnit(obj.ambienceVolume, DEFAULT_AUDIO_PREFS.ambienceVolume)
+        : DEFAULT_AUDIO_PREFS.ambienceVolume,
     paEnabled: typeof obj.paEnabled === 'boolean' ? obj.paEnabled : DEFAULT_AUDIO_PREFS.paEnabled,
     paVoiceEnabled:
       typeof obj.paVoiceEnabled === 'boolean' ? obj.paVoiceEnabled : DEFAULT_AUDIO_PREFS.paVoiceEnabled,
@@ -150,6 +240,27 @@ export function sanitizeAudioPrefs(raw: unknown): AudioPrefs {
       typeof obj.radioRogerBeep === 'string' && VALID_ROGER_BEEPS.has(obj.radioRogerBeep)
         ? (obj.radioRogerBeep as RadioRogerBeep)
         : DEFAULT_AUDIO_PREFS.radioRogerBeep,
+  };
+}
+
+export function onAudioPrefsChange(cb: (prefs: AudioPrefs) => void): () => void {
+  prefsChangeListeners.add(cb);
+  return () => {
+    prefsChangeListeners.delete(cb);
+  };
+}
+
+export function onAudioUnlock(cb: () => void): () => void {
+  unlockListeners.add(cb);
+  return () => {
+    unlockListeners.delete(cb);
+  };
+}
+
+export function onSfxDuckChange(cb: (ducked: boolean) => void): () => void {
+  duckListeners.add(cb);
+  return () => {
+    duckListeners.delete(cb);
   };
 }
 
@@ -254,14 +365,22 @@ function getSfxDestination(ctx: AudioContext): AudioNode {
   return sfxBusGain;
 }
 
+export function getSfxBusNode(ctx: AudioContext): AudioNode {
+  return getSfxDestination(ctx);
+}
+
 function unlockAudio(): void {
   const ctx = ensureAudioContext();
   if (!ctx) return;
   audioUnlocked = true;
   if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => {
-      // Ignore autoplay rejection until the next valid user gesture.
-    });
+    ctx.resume()
+      .then(() => notifyUnlock())
+      .catch(() => {
+        // Ignore autoplay rejection until the next valid user gesture.
+      });
+  } else {
+    notifyUnlock();
   }
 }
 
@@ -279,9 +398,13 @@ export function unlockAudioNow(): boolean {
   if (!ctx) return false;
   audioUnlocked = true;
   if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => {
-      // Ignore autoplay rejection until the next valid user gesture.
-    });
+    ctx.resume()
+      .then(() => notifyUnlock())
+      .catch(() => {
+        // Ignore autoplay rejection until the next valid user gesture.
+      });
+  } else {
+    notifyUnlock();
   }
   return true;
 }
@@ -308,6 +431,7 @@ export function isSfxMuted(): boolean {
 export function setMuted(muted: boolean): void {
   audioPrefs = { ...audioPrefs, muted };
   persistPrefs();
+  syncRadioBusGain();
   if (muted) {
     stopPaIntercomBed();
     setSfxDucked(false);
@@ -315,27 +439,79 @@ export function setMuted(muted: boolean): void {
   } else {
     unlockAudio();
   }
+  notifyPrefsChange();
 }
 
 export function setSfxMuted(muted: boolean): void {
   setMuted(muted);
 }
 
+export function setMasterVolume(volume: number): void {
+  audioPrefs = { ...audioPrefs, masterVolume: clampUnit(volume, DEFAULT_AUDIO_PREFS.masterVolume) };
+  persistPrefs();
+  syncRadioBusGain();
+  if (intercomBed && audioCtx) {
+    try {
+      intercomBed.gain.gain.setTargetAtTime(
+        INTERCOM_BED_BASE_GAIN * computeBusGain('pa', audioPrefs),
+        audioCtx.currentTime,
+        0.04,
+      );
+    } catch {
+      // Ignore live gain ramp errors.
+    }
+  }
+  notifyPrefsChange();
+}
+
+export function setSfxEnabled(enabled: boolean): void {
+  audioPrefs = { ...audioPrefs, sfxEnabled: enabled };
+  persistPrefs();
+  notifyPrefsChange();
+}
+
 export function setVolume(volume: number): void {
   audioPrefs = { ...audioPrefs, volume: clampUnit(volume, DEFAULT_AUDIO_PREFS.volume) };
   persistPrefs();
+  notifyPrefsChange();
+}
+
+export function setMusicEnabled(enabled: boolean): void {
+  audioPrefs = { ...audioPrefs, musicEnabled: enabled };
+  persistPrefs();
+  notifyPrefsChange();
+}
+
+export function setMusicVolume(volume: number): void {
+  audioPrefs = { ...audioPrefs, musicVolume: clampUnit(volume, DEFAULT_AUDIO_PREFS.musicVolume) };
+  persistPrefs();
+  notifyPrefsChange();
+}
+
+export function setAmbienceEnabled(enabled: boolean): void {
+  audioPrefs = { ...audioPrefs, ambienceEnabled: enabled };
+  persistPrefs();
+  notifyPrefsChange();
+}
+
+export function setAmbienceVolume(volume: number): void {
+  audioPrefs = { ...audioPrefs, ambienceVolume: clampUnit(volume, DEFAULT_AUDIO_PREFS.ambienceVolume) };
+  persistPrefs();
+  notifyPrefsChange();
 }
 
 export function setPaEnabled(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, paEnabled: enabled };
   persistPrefs();
   if (!enabled) notifyInterrupt();
+  notifyPrefsChange();
 }
 
 export function setPaVoiceEnabled(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, paVoiceEnabled: enabled };
   persistPrefs();
   if (!enabled) notifyInterrupt();
+  notifyPrefsChange();
 }
 
 export function setPaVolume(volume: number): void {
@@ -344,18 +520,23 @@ export function setPaVolume(volume: number): void {
   persistPrefs();
   if (intercomBed && audioCtx) {
     try {
-      intercomBed.gain.gain.setTargetAtTime(INTERCOM_BED_BASE_GAIN * next, audioCtx.currentTime, 0.04);
+      intercomBed.gain.gain.setTargetAtTime(
+        INTERCOM_BED_BASE_GAIN * computeBusGain('pa', audioPrefs),
+        audioCtx.currentTime,
+        0.04,
+      );
     } catch {
       // Ignore live gain ramp errors.
     }
   }
+  notifyPrefsChange();
 }
 
 export function getRadioMasterGain(ctx: AudioContext): AudioNode {
   const sfxDest = getSfxDestination(ctx);
   if (!radioBusGain) {
     radioBusGain = ctx.createGain();
-    radioBusGain.gain.setValueAtTime(audioPrefs.radioVolume, ctx.currentTime);
+    radioBusGain.gain.setValueAtTime(computeBusGain('radio', audioPrefs), ctx.currentTime);
     radioBusGain.connect(sfxDest);
   }
   return radioBusGain;
@@ -386,36 +567,36 @@ export function setPaIntercomFx(enabled: boolean): void {
   if (!enabled) {
     stopPaIntercomBed();
   }
+  notifyPrefsChange();
 }
 
 export function setRadioEnabled(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, radioEnabled: enabled };
   persistPrefs();
+  syncRadioBusGain();
   if (!enabled) notifyInterrupt();
+  notifyPrefsChange();
 }
 
 export function setRadioVolume(volume: number): void {
   const next = clampUnit(volume, DEFAULT_AUDIO_PREFS.radioVolume);
   audioPrefs = { ...audioPrefs, radioVolume: next };
   persistPrefs();
-  if (radioBusGain && audioCtx) {
-    try {
-      radioBusGain.gain.setTargetAtTime(next, audioCtx.currentTime, 0.04);
-    } catch {
-      // Ignore live gain ramp errors.
-    }
-  }
+  syncRadioBusGain();
+  notifyPrefsChange();
 }
 
 export function setRadioEnhancedVoices(enabled: boolean): void {
   audioPrefs = { ...audioPrefs, radioEnhancedVoices: enabled };
   persistPrefs();
+  notifyPrefsChange();
 }
 
 export function setRadioRogerBeep(style: RadioRogerBeep): void {
   if (!VALID_ROGER_BEEPS.has(style)) return;
   audioPrefs = { ...audioPrefs, radioRogerBeep: style };
   persistPrefs();
+  notifyPrefsChange();
 }
 
 export function setAudioSuppressed(suppressed: boolean): void {
@@ -433,6 +614,7 @@ export function isAudioSuppressed(): boolean {
 
 export function setSfxDucked(ducked: boolean): void {
   sfxDucked = ducked;
+  notifyDuckChange(ducked);
   if (!audioCtx || !sfxBusGain) return;
   try {
     const param = sfxBusGain.gain;
@@ -536,12 +718,12 @@ export function startPaIntercomBed(): boolean {
     source.loop = true;
 
     const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1150, ctx.currentTime);
-    filter.Q.setValueAtTime(0.65, ctx.currentTime);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(AUDIO_BUS_CONFIG.paRoomReverb.roomBedLowpassHz, ctx.currentTime);
+    filter.Q.setValueAtTime(0.55, ctx.currentTime);
 
     const gain = ctx.createGain();
-    const target = Math.max(0.0002, INTERCOM_BED_BASE_GAIN * audioPrefs.paVolume);
+    const target = Math.max(0.0002, INTERCOM_BED_BASE_GAIN * computeBusGain('pa', audioPrefs));
     gain.gain.setValueAtTime(0.0001, ctx.currentTime);
     gain.gain.linearRampToValueAtTime(target, ctx.currentTime + 0.05);
 
@@ -578,7 +760,8 @@ export function stopPaIntercomBed(): void {
 export async function playPaClipBuffer(
   arrayBuffer: ArrayBuffer,
 ): Promise<{ stop: () => void; ended: Promise<void> } | null> {
-  if (audioSuppressed || audioPrefs.muted || audioPrefs.paVolume <= 0) return null;
+  const paGain = computeBusGain('pa', audioPrefs);
+  if (audioSuppressed || paGain <= 0) return null;
   const ctx = ensureAudioContext();
   if (!ctx) return null;
   if (ctx.state === 'suspended') {
@@ -592,24 +775,20 @@ export async function playPaClipBuffer(
   if (ctx.state !== 'running') return null;
   try {
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-    if (audioSuppressed || audioPrefs.muted || audioPrefs.paVolume <= 0) return null;
+    const latestPaGain = computeBusGain('pa', audioPrefs);
+    if (audioSuppressed || latestPaGain <= 0) return null;
     const source = ctx.createBufferSource();
     source.buffer = decoded;
     const useFx = audioPrefs.paIntercomFx;
-    const filter = useFx ? ctx.createBiquadFilter() : null;
     const gain = ctx.createGain();
-    const gainLevel = Math.max(0.0002, audioPrefs.paVolume * (useFx ? 1.15 : 1));
+    const gainLevel = Math.max(
+      0.0002,
+      latestPaGain * AUDIO_BUS_CONFIG.paRoomReverb.voiceMakeupGain,
+    );
     gain.gain.setValueAtTime(gainLevel, ctx.currentTime);
-    if (filter) {
-      filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1250, ctx.currentTime);
-      filter.Q.setValueAtTime(0.7, ctx.currentTime);
-      source.connect(filter);
-      filter.connect(gain);
-    } else {
-      source.connect(gain);
-    }
-    gain.connect(ctx.destination);
+    source.connect(gain);
+    // Route PA announcements through subtle hall room reverb instead of harsh radio squelch.
+    gain.connect(useFx ? getPaReverbDestination(ctx) : ctx.destination);
 
     let stopped = false;
     let resolveEnded: (() => void) | null = null;
@@ -621,7 +800,6 @@ export async function playPaClipBuffer(
       stopped = true;
       try {
         source.disconnect();
-        filter?.disconnect();
         gain.disconnect();
       } catch {
         // Ignore disconnect errors.
@@ -650,10 +828,12 @@ export async function playPaClipBuffer(
 
 export function playSfx(
   name: SfxCue,
-  opts?: { combo?: number; nowMs?: number; subtle?: boolean },
+  opts?: { combo?: number; nowMs?: number; subtle?: boolean } & SpatialSfxInput,
 ): boolean {
   const paCue = isPaCue(name);
-  const activeVolume = paCue ? audioPrefs.paVolume : audioPrefs.volume;
+  const baseVolume = paCue ? computeBusGain('pa', audioPrefs) : computeBusGain('sfx', audioPrefs);
+  const spatialGain = paCue ? 1 : computeSpatialSfxAttenuation(opts);
+  const activeVolume = baseVolume * spatialGain;
   if (audioSuppressed || audioPrefs.muted || activeVolume <= 0) {
     return false;
   }
@@ -731,11 +911,12 @@ export function playSfx(
           ], activeVolume, sfxDest);
           break;
         case 'pa_chime': {
-          const chimeScale = activeVolume * (opts?.subtle ? 0.55 : 1);
+          const chimeScale = computeBalancedPaChimeGain(activeVolume, Boolean(opts?.subtle));
+          const chimeDest = audioPrefs.paIntercomFx ? getPaReverbDestination(ctx) : ctx.destination;
           scheduleNotes(ctx, [
-            { freq: 783.99, delay: 0, dur: 0.22, gain: 0.055, type: 'sine' },
-            { freq: 659.25, delay: 0.2, dur: 0.3, gain: 0.05, type: 'sine' },
-          ], chimeScale, ctx.destination);
+            { freq: 783.99, delay: 0, dur: 0.24, gain: 0.055, type: 'sine' },
+            { freq: 659.25, delay: 0.2, dur: 0.34, gain: 0.05, type: 'sine' },
+          ], chimeScale, chimeDest);
           break;
         }
         case 'pa_key_open':
@@ -782,34 +963,38 @@ export function playSfx(
   return scheduleCue();
 }
 
-export function playEventSfx(kind: SimEventKind, text?: string): void {
+export function playEventSfx(
+  kind: SimEventKind,
+  text?: string,
+  spatial?: SpatialSfxInput,
+): void {
   const upper = (text ?? '').toUpperCase();
   if (kind === 'cash' && upper && /^\+\$[\d,]+!$/.test(upper)) {
     const amount = Number(upper.replace(/[^0-9]/g, ''));
     if (amount >= 1200) {
-      playSfx('jackpot_fanfare');
+      playSfx('jackpot_fanfare', spatial);
       return;
     }
-    playSfx('ka_ching');
+    playSfx('ka_ching', spatial);
     return;
   }
   if (/JACKPOT/.test(upper)) {
-    playSfx('jackpot_fanfare');
+    playSfx('jackpot_fanfare', spatial);
     return;
   }
   if (/PART FRIED|FLEX DAMAGED|POWER FLICKER/.test(upper)) {
-    playSfx('spark_zap');
+    playSfx('spark_zap', spatial);
     return;
   }
   if (upper === 'FIXED' || upper === 'COIN TEST OK') {
-    playSfx('fix_pop');
+    playSfx('fix_pop', spatial);
     return;
   }
   if (kind === 'cash') {
-    playSfx('ka_ching');
+    playSfx('ka_ching', spatial);
   } else if (kind === 'repair') {
-    playSfx('fix_pop');
+    playSfx('fix_pop', spatial);
   } else if (kind === 'error') {
-    playSfx('tilt_buzz');
+    playSfx('tilt_buzz', spatial);
   }
 }

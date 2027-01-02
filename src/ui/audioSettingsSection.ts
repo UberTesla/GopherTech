@@ -5,7 +5,13 @@ import type { AudioPrefs, RadioRogerBeep } from '../audio/sfx';
 
 export interface AudioSettingsCallbacks {
   onSetAudioMuted?: (muted: boolean) => void;
+  onSetMasterVolume?: (volume: number) => void;
+  onSetSfxEnabled?: (enabled: boolean) => void;
   onSetAudioVolume?: (volume: number) => void;
+  onSetMusicEnabled?: (enabled: boolean) => void;
+  onSetMusicVolume?: (volume: number) => void;
+  onSetAmbienceEnabled?: (enabled: boolean) => void;
+  onSetAmbienceVolume?: (volume: number) => void;
   onSetPaEnabled?: (enabled: boolean) => void;
   onSetPaVoiceEnabled?: (enabled: boolean) => void;
   onSetPaVolume?: (volume: number) => void;
@@ -110,15 +116,45 @@ export function createAudioSettingsSection(
   audioHead.append(createEl('h3', 'hud-settings-heading', 'Audio & PA'));
   const audioRows = createEl('div', 'hud-settings-rows');
 
-  const muteRow = makeCheckRow('Mute SFX', (muted) => callbacks.onSetAudioMuted?.(muted));
+  const muteRow = makeCheckRow('Mute All', (muted) => callbacks.onSetAudioMuted?.(muted));
+  const masterVolRow = makeAudioSlider(
+    'Master Volume',
+    'Master volume',
+    0,
+    100,
+    5,
+    (pct) => `${Math.round(pct)}%`,
+    (pct) => callbacks.onSetMasterVolume?.(pct / 100),
+  );
+  const sfxRow = makeCheckRow('Slot & UI SFX', (enabled) => callbacks.onSetSfxEnabled?.(enabled));
   const volRow = makeAudioSlider(
-    'Volume',
+    'SFX Volume',
     'SFX volume',
     0,
     100,
     5,
     (pct) => `${Math.round(pct)}%`,
     (pct) => callbacks.onSetAudioVolume?.(pct / 100),
+  );
+  const musicRow = makeCheckRow('Background Music', (enabled) => callbacks.onSetMusicEnabled?.(enabled));
+  const musicVolRow = makeAudioSlider(
+    'Music Volume',
+    'Background music volume',
+    0,
+    100,
+    5,
+    (pct) => `${Math.round(pct)}%`,
+    (pct) => callbacks.onSetMusicVolume?.(pct / 100),
+  );
+  const ambienceRow = makeCheckRow('Floor Ambience', (enabled) => callbacks.onSetAmbienceEnabled?.(enabled));
+  const ambienceVolRow = makeAudioSlider(
+    'Ambience Volume',
+    'Floor ambience volume',
+    0,
+    100,
+    5,
+    (pct) => `${Math.round(pct)}%`,
+    (pct) => callbacks.onSetAmbienceVolume?.(pct / 100),
   );
   const paRow = makeCheckRow('PA Announcer Ticker', (enabled) => callbacks.onSetPaEnabled?.(enabled));
   const paVoiceRow = makeCheckRow('PA Voice', (enabled) => callbacks.onSetPaVoiceEnabled?.(enabled));
@@ -131,8 +167,8 @@ export function createAudioSettingsSection(
     (pct) => `${Math.round(pct)}%`,
     (pct) => callbacks.onSetPaVolume?.(pct / 100),
   );
-  const paFxRow = makeCheckRow('Intercom FX', (enabled) => callbacks.onSetPaIntercomFx?.(enabled));
-  paFxRow.row.dataset.tooltip = 'Casino chime, desk mic clicks, and subtle speaker hiss bed';
+  const paFxRow = makeCheckRow('Hall Reverb FX', (enabled) => callbacks.onSetPaIntercomFx?.(enabled));
+  paFxRow.row.dataset.tooltip = 'Balanced casino chime, subtle hall room reverb, and soft room tone';
 
   // Two-Way Radio subsection
   const radioSubhead = createEl('div', 'hud-settings-subhead', 'Two-Way Radio');
@@ -210,7 +246,13 @@ export function createAudioSettingsSection(
 
   audioRows.append(
     muteRow.row,
+    masterVolRow.row,
+    sfxRow.row,
     volRow.row,
+    musicRow.row,
+    musicVolRow.row,
+    ambienceRow.row,
+    ambienceVolRow.row,
     paRow.row,
     paVoiceRow.row,
     paVolRow.row,
@@ -227,9 +269,24 @@ export function createAudioSettingsSection(
 
   function updateAudio(prefs: AudioPrefs): void {
     muteRow.input.checked = prefs.muted;
+    const masterPct = Math.round(prefs.masterVolume * 100);
+    if (document.activeElement !== masterVolRow.slider) masterVolRow.slider.value = String(masterPct);
+    masterVolRow.valEl.textContent = `${masterPct}%`;
+
+    sfxRow.input.checked = prefs.sfxEnabled;
     const pct = Math.round(prefs.volume * 100);
     if (document.activeElement !== volRow.slider) volRow.slider.value = String(pct);
     volRow.valEl.textContent = `${pct}%`;
+
+    musicRow.input.checked = prefs.musicEnabled;
+    const musicPct = Math.round(prefs.musicVolume * 100);
+    if (document.activeElement !== musicVolRow.slider) musicVolRow.slider.value = String(musicPct);
+    musicVolRow.valEl.textContent = `${musicPct}%`;
+
+    ambienceRow.input.checked = prefs.ambienceEnabled;
+    const ambiencePct = Math.round(prefs.ambienceVolume * 100);
+    if (document.activeElement !== ambienceVolRow.slider) ambienceVolRow.slider.value = String(ambiencePct);
+    ambienceVolRow.valEl.textContent = `${ambiencePct}%`;
 
     paRow.input.checked = prefs.paEnabled;
     paVoiceRow.input.checked = prefs.paVoiceEnabled;
