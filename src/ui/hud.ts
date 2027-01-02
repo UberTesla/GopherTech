@@ -34,12 +34,11 @@ import { AVAILABLE_VARIANTS, BUILD_COSTS, CABINET_TYPES, CABINET_TYPE_DEFS, DEFA
 import type { FireStaffResult, MachineAnalyticsSnapshot, RoomSnapshot, StaffSnapshot, WorldStatsSnapshot } from '../sim/world';
 import { createActivityLogView } from './activityLogView';
 import { createAnalyticsPanel } from './analyticsPanel';
-import { createAudioDebugPanel } from './audioDebugPanel';
+import type { AudioDebugPanelController } from './audioDebugPanel';
 import { createAuditLogView } from './auditLogView';
 import { createAuditReportModal } from './auditReportModal';
 import { createControlStrip } from './controlStrip';
-import { createDebugPanel } from './debugPanel';
-import type { DebugPanelCallbacks } from './debugPanel';
+import type { DebugPanelCallbacks, DebugPanelController } from './debugPanel';
 import { createDiagnosticModal } from './diagnosticModal';
 import { createDisciplineLogView } from './disciplineLogView';
 import { createDispatchPanel } from './dispatchPanel';
@@ -641,42 +640,80 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   };
   const fpsTimer = window.setInterval(refreshFpsPill, 500);
 
+  let hudDestroyed = false;
   const audioDebugDrawer = callbacks.debugCallbacks
     ? drawers.createDrawer('hud-drawer-audio-lab', 'Deep Audio Lab (Temp)')
     : null;
-  const audioDebugPanel = audioDebugDrawer
-    ? createAudioDebugPanel({
-        onAnnounce: (msg) => announce(msg),
-        onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
-        onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
-        onClearRadioCache: () => callbacks.debugCallbacks?.onClearRadioCache?.(),
-      })
-    : null;
-  if (audioDebugDrawer && audioDebugPanel) {
-    audioDebugDrawer.body.append(audioDebugPanel.element);
-  }
+  let audioDebugPanel: AudioDebugPanelController | null = null;
+  let audioDebugPanelPromise: Promise<AudioDebugPanelController | null> | null = null;
+  const ensureAudioDebugPanel = (): Promise<AudioDebugPanelController | null> => {
+    if (audioDebugPanel) return Promise.resolve(audioDebugPanel);
+    if (!audioDebugDrawer) return Promise.resolve(null);
+    if (!audioDebugPanelPromise) {
+      audioDebugPanelPromise = import('./audioDebugPanel').then(({ createAudioDebugPanel }) => {
+        if (hudDestroyed || !audioDebugDrawer) return null;
+        const panel = createAudioDebugPanel({
+          onAnnounce: (msg) => announce(msg),
+          onSetRadioEnhancedVoices: (enabled) => callbacks.onSetRadioEnhancedVoices?.(enabled),
+          onSetRadioRogerBeep: (style) => callbacks.onSetRadioRogerBeep?.(style),
+          onClearRadioCache: () => callbacks.debugCallbacks?.onClearRadioCache?.(),
+        });
+        audioDebugDrawer.body.append(panel.element);
+        audioDebugPanel = panel;
+        return panel;
+      });
+    }
+    return audioDebugPanelPromise;
+  };
   const unsubscribeAudioDebugOpen = audioDebugDrawer?.onOpenChange?.((open) => {
-    audioDebugPanel?.setVisible?.(open);
+    if (open) {
+      void ensureAudioDebugPanel().then((panel) => {
+        if (!hudDestroyed) panel?.setVisible?.(true);
+      });
+    } else {
+      audioDebugPanel?.setVisible?.(false);
+    }
   });
 
   const debugDrawer = callbacks.debugCallbacks
     ? drawers.createDrawer('hud-drawer-debug', 'Debug Tools')
     : null;
-  const debugPanel = callbacks.debugCallbacks && debugDrawer
-    ? createDebugPanel({
-        ...callbacks.debugCallbacks,
-        onOpenAudioDebug: () => {
-          audioDebugDrawer?.open();
-          callbacks.debugCallbacks?.onOpenAudioDebug?.();
-        },
-      })
-    : null;
-  if (debugDrawer && debugPanel) {
-    debugDrawer.body.append(debugPanel.element);
-    debugPanel.updateRadioReadiness(getRadioReadinessSnapshot());
-  }
+  let debugPanel: DebugPanelController | null = null;
+  let debugPanelPromise: Promise<DebugPanelController | null> | null = null;
+  let latestDebugSnapshot: DebugSnapshot | undefined;
+  const ensureDebugPanel = (): Promise<DebugPanelController | null> => {
+    if (debugPanel) return Promise.resolve(debugPanel);
+    if (!callbacks.debugCallbacks || !debugDrawer) return Promise.resolve(null);
+    if (!debugPanelPromise) {
+      const debugCallbacks = callbacks.debugCallbacks;
+      debugPanelPromise = import('./debugPanel').then(({ createDebugPanel }) => {
+        if (hudDestroyed || !debugDrawer) return null;
+        const panel = createDebugPanel({
+          ...debugCallbacks,
+          onOpenAudioDebug: () => {
+            audioDebugDrawer?.open();
+            debugCallbacks.onOpenAudioDebug?.();
+          },
+        });
+        debugDrawer.body.append(panel.element);
+        panel.updateRadioReadiness(getRadioReadinessSnapshot());
+        if (latestDebugSnapshot) {
+          panel.update(latestDebugSnapshot, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
+        }
+        debugPanel = panel;
+        return panel;
+      });
+    }
+    return debugPanelPromise;
+  };
   const unsubscribeDebugOpen = debugDrawer?.onOpenChange?.((open) => {
-    debugPanel?.setVisible?.(open);
+    if (open) {
+      void ensureDebugPanel().then((panel) => {
+        if (!hudDestroyed) panel?.setVisible?.(true);
+      });
+    } else {
+      debugPanel?.setVisible?.(false);
+    }
   });
   const unsubscribeRadioReadiness = onRadioReadinessChange((snap) => {
     debugPanel?.updateRadioReadiness(snap);
@@ -1576,6 +1613,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
     opsNavBtn.dataset.alert = String(tSummary.hasAlert || pSummary.outCount > 0 || aSummary.flaggedCount > 0);
     policiesNavBadge.textContent = `(${snapshot.policyUsed}/${snapshot.policyCapacity})`;
     policiesNavBtn.dataset.alert = String(snapshot.policyOverBandwidth);
+    if (debug) latestDebugSnapshot = debug;
     if (debug && debugPanel) {
       debugPanel.update(debug, callbacks.getRenderDiagnostics?.(), currentGraphics.preset);
     }
@@ -1637,6 +1675,7 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   }
 
   function destroy(): void {
+    hudDestroyed = true;
     unsubscribePaSpeaking();
     unsubscribeRadioCaption();
     unsubscribeRadioReadiness();

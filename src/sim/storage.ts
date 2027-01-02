@@ -19,16 +19,6 @@ export interface SavedWorldEnvelope {
   readonly state: SimState;
 }
 
-function getDefaultStorage(): SaveStorage | null {
-  try {
-    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
-      ? globalThis.localStorage
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -103,7 +93,7 @@ function isValidSavedState(value: unknown): value is SimState {
 
 export function saveWorld(
   state: SimState,
-  store: SaveStorage | null = getDefaultStorage(),
+  store: SaveStorage | null = null,
   variant?: GameVariant,
 ): boolean {
   if (!store) return false;
@@ -202,7 +192,7 @@ function reconcileLoadedWorld(state: SimState): SimState {
 }
 
 export function loadWorld(
-  store: SaveStorage | null = getDefaultStorage(),
+  store: SaveStorage | null = null,
   variant: GameVariant = DEFAULT_VARIANT,
 ): SimState | null {
   if (!store) return null;
@@ -229,7 +219,7 @@ export function loadWorld(
 }
 
 export function clearSave(
-  store: SaveStorage | null = getDefaultStorage(),
+  store: SaveStorage | null = null,
   variant: GameVariant = DEFAULT_VARIANT,
 ): void {
   if (!store) return;

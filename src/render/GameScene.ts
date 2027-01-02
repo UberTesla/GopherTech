@@ -44,6 +44,7 @@ import {
 import type { PromotionEligibility } from '../sim/progression';
 import { clearSave, loadWorld, saveWorld } from '../sim/storage';
 import { DEFAULT_VARIANT } from '../sim/variant';
+import { getBrowserStorage } from '../storage/storageAdapter';
 import type {
   ActivityLogEntry,
   CabinetFacing,
@@ -350,15 +351,17 @@ export class GameScene extends Phaser.Scene {
   private statsAccumulatorMs = 0;
   private autoSaveAccumulatorMs = 0;
   private flashElapsedMs = 0;
-  private readonly handleBeforeUnload = (): void => { saveWorld(this.simState, undefined, this.variant); };
+  private readonly handleBeforeUnload = (): void => {
+    saveWorld(this.simState, getBrowserStorage(), this.variant);
+  };
   private readonly handleVisibilityChange = (): void => {
-    if (document.visibilityState === 'hidden') saveWorld(this.simState, undefined, this.variant);
+    if (document.visibilityState === 'hidden') saveWorld(this.simState, getBrowserStorage(), this.variant);
   };
 
   constructor(options: GameSceneOptions = {}) {
     super({ key: GameScene.SCENE_KEY });
     this.variant = options.variant ?? DEFAULT_VARIANT;
-    this.simState = loadWorld(undefined, this.variant) ?? createDefaultWorld();
+    this.simState = loadWorld(getBrowserStorage(), this.variant) ?? createDefaultWorld();
     this.simState.variant = this.variant;
     this.graphicsConfig = options.initialGraphics ?? loadGraphicsConfig(readBrowserGraphicsEnv());
     this.renderMode = this.graphicsConfig.spriteMode === 'minimal' ? 'placeholder' : 'sprites';
@@ -394,7 +397,7 @@ export class GameScene extends Phaser.Scene {
   public getVariant(): GameVariant { return this.variant; }
 
   public manualSave(): boolean {
-    const saved = saveWorld(this.simState, undefined, this.variant);
+    const saved = saveWorld(this.simState, getBrowserStorage(), this.variant);
     if (saved) {
       this.simState.events.push({
         id: `save-${Date.now()}`,
@@ -419,7 +422,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   public resetFloor(): void {
-    clearSave(undefined, this.variant);
+    clearSave(getBrowserStorage(), this.variant);
     this.simState = createDefaultWorld();
     this.simState.variant = this.variant;
     this.selectedMachineId = null;
@@ -899,7 +902,7 @@ export class GameScene extends Phaser.Scene {
       this.autoSaveAccumulatorMs += delta;
       if (this.autoSaveAccumulatorMs >= RENDER_CONFIG.autoSaveIntervalMs) {
         this.autoSaveAccumulatorMs %= RENDER_CONFIG.autoSaveIntervalMs;
-        saveWorld(this.simState, undefined, this.variant);
+        saveWorld(this.simState, getBrowserStorage(), this.variant);
       }
     }
     this.statsAccumulatorMs += delta;

@@ -48,6 +48,24 @@ export default defineConfig({
   base: './',
   build: {
     target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/phaser/')) {
+            return 'vendor-phaser';
+          }
+          if (
+            normalized.includes('/node_modules/kokoro-js/') ||
+            normalized.includes('/node_modules/@huggingface/transformers/') ||
+            normalized.includes('/node_modules/onnxruntime')
+          ) {
+            return 'vendor-audio';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   worker: {
     format: 'es',
