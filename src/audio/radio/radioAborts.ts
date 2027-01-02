@@ -5,6 +5,7 @@ export interface RadioAbortRecord {
   readonly exchangeId: string;
   readonly ticketId?: string | null;
   readonly machineId?: string | null;
+  readonly locationTag?: string | null;
   readonly turnIndex: number;
   readonly reason: string;
   readonly caller: string;
@@ -27,6 +28,7 @@ export interface RadioExchangeOptions {
   readonly exchangeId: string;
   readonly ticketId?: string | null;
   readonly machineId?: string | null;
+  readonly locationTag?: string | null;
   readonly callerStaffId?: string;
   readonly callerName?: string | null;
   readonly callerVoiceId?: string | null;

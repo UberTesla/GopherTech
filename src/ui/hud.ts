@@ -236,8 +236,22 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
   radioTxDot.setAttribute('aria-hidden', 'true');
   const radioVoiceBadge = createEl('span', 'hud-radio-voice-badge', '');
   radioVoiceBadge.hidden = true;
+  const radioLocationBtn = createEl('button', 'hud-radio-loc-btn', '');
+  radioLocationBtn.type = 'button';
+  radioLocationBtn.hidden = true;
+  radioLocationBtn.dataset.tooltip = 'Click to jump to cabinet';
+  let activeRadioMachineId: string | null = null;
+  radioLocationBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!activeRadioMachineId) return;
+    if (HUD_CONFIG.radioCaptionAutoOpenInspector) {
+      callbacks.onFocusMachine?.(activeRadioMachineId);
+    } else {
+      callbacks.onFocusMachine?.(activeRadioMachineId);
+    }
+  });
   const radioTextEl = createEl('span', 'hud-pa-text', '');
-  radioTickerEl.append(radioIconWrap, radioTxDot, radioVoiceBadge, radioTextEl);
+  radioTickerEl.append(radioIconWrap, radioTxDot, radioVoiceBadge, radioLocationBtn, radioTextEl);
   radioTickerEl.addEventListener('click', (e) => {
     e.stopPropagation();
     radioTickerEl.hidden = true;
@@ -246,13 +260,24 @@ export function initHud(callbacks: HudCallbacks, mountTarget: HTMLElement = docu
 
   const applyRadioCaption = (cap: ReturnType<typeof getActiveRadioCaption>): void => {
     if (!cap || !currentAudio.radioEnabled) {
+      activeRadioMachineId = null;
       radioTickerEl.hidden = true;
       radioTickerEl.dataset.speaking = 'false';
       radioVoiceBadge.hidden = true;
       radioVoiceBadge.textContent = '';
+      radioLocationBtn.hidden = true;
+      radioLocationBtn.textContent = '';
       delete radioTickerEl.dataset.tooltip;
       delete radioTickerEl.dataset.tooltipTitle;
       return;
+    }
+    activeRadioMachineId = cap.machineId ?? null;
+    if (cap.machineId && cap.locationTag) {
+      radioLocationBtn.textContent = `📍 ${cap.locationTag}`;
+      radioLocationBtn.hidden = false;
+    } else {
+      radioLocationBtn.textContent = '';
+      radioLocationBtn.hidden = true;
     }
     radioTextEl.textContent = stripTtsMarkup(cap.text);
     const badgeParts: string[] = [];

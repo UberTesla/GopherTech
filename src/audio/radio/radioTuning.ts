@@ -224,11 +224,15 @@ export interface ActiveRadioCaption {
   readonly voiceLabel?: string;
   readonly voiceRole?: string;
   readonly speakerName?: string;
+  readonly machineId?: string | null;
+  readonly locationTag?: string | null;
 }
 
 export interface RadioCallOptions {
   readonly voiceId?: string | null;
   readonly speakerName?: string;
+  readonly machineId?: string | null;
+  readonly locationTag?: string | null;
   readonly themeName?: string;
   readonly spokenName?: string;
   readonly faultId?: FaultId | null;

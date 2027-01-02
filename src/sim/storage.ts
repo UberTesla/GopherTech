@@ -5,6 +5,7 @@ import { ensureMachineMealAndMetrics } from './meal';
 import { PART_TYPES } from './parts';
 import { ensureTechHierarchyFields } from './progression';
 import { ensureStarterBreakRoom, syncRoomWalkability } from './roomLayout';
+import { ensureMachineAssetIds } from './world/assetLocations';
 import { DEFAULT_VARIANT, getVariantSaveKey } from './variant';
 import type { GameVariant } from './variant';
 
@@ -188,6 +189,7 @@ function reconcileLoadedWorld(state: SimState): SimState {
   if ((reconciled.rooms?.length ?? 0) > 0) {
     syncRoomWalkability(reconciled);
   }
+  ensureMachineAssetIds(reconciled);
   return reconciled;
 }
 

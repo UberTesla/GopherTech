@@ -376,6 +376,10 @@ export interface Machine {
   wear: number;
   faultRollElapsedSec: number;
   faultCooldownRemainingSec?: number;
+  assetId?: string;
+  floorLocation?: string;
+  movePending?: boolean;
+  pendingFloorLocation?: string;
   frustrationSec: number;
   rebootRemainingSec: number;
   totalRevenue: number;
@@ -855,6 +859,20 @@ export interface PartOrder {
 
 export type SimSpeed = 0 | 1 | 2 | 3;
 
+export type CabinetMoveStatus = 'pending' | 'completed';
+
+export interface CabinetMoveLogEntry {
+  readonly id: string;
+  readonly assetId: string;
+  readonly machineId: string;
+  readonly fromLocation: string;
+  readonly toLocation: string;
+  readonly timestampSec: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly status: CabinetMoveStatus;
+}
+
 export interface SimState {
   elapsedSec: number;
   speed: SimSpeed;
@@ -864,6 +882,8 @@ export interface SimState {
   machines: Machine[];
   storedMachines: Machine[];
   storedCages?: number;
+  nextAssetNumber?: number;
+  cabinetMoveLog?: CabinetMoveLogEntry[];
   techs: SlotTech[];
   patrons: Patron[];
   tickets: Ticket[];

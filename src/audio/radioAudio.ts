@@ -635,8 +635,21 @@ function notifyStatus(status: NeuralVoiceStatus, error?: string, device?: 'webgp
   notifyReadiness();
 }
 
+let activeCaptionContext: { machineId?: string | null; locationTag?: string | null } | null = null;
+
 function notifyCaption(caption: ActiveRadioCaption | null): void {
-  activeCaption = caption ? { ...caption, text: stripTtsMarkup(caption.text) } : null;
+  if (!caption) {
+    activeCaption = null;
+  } else {
+    const machineId = caption.machineId !== undefined ? caption.machineId : activeCaptionContext?.machineId;
+    const locationTag = caption.locationTag !== undefined ? caption.locationTag : activeCaptionContext?.locationTag;
+    activeCaption = {
+      ...caption,
+      text: stripTtsMarkup(caption.text),
+      ...(machineId ? { machineId } : {}),
+      ...(locationTag ? { locationTag } : {}),
+    };
+  }
   for (const cb of captionListeners) {
     try {
       cb(activeCaption);
@@ -1997,6 +2010,7 @@ export function disableNeuralVoices(): void {
 function stopActiveRadioPlayback(): void {
   cancelToken += 1;
   clearActiveNodes();
+  activeCaptionContext = null;
   notifyCaption(null);
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
@@ -2082,6 +2096,10 @@ export function speakRadioCall(text: string, opts: RadioCallOptions = {}): Promi
         }
       }
 
+      activeCaptionContext = {
+        machineId: opts.machineId ?? null,
+        locationTag: opts.locationTag ?? null,
+      };
       const tuning = mergeRadioTuning(radioTuning, opts.tuning);
       const bypassPoolCap = Boolean(opts.bypassPoolCap);
       const locId = resolveLocationClauseId(opts.themeName, opts.spokenName);

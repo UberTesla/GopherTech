@@ -593,6 +593,16 @@ export {
 
 export { tickWorld } from './world/worldTick';
 export {
+  ASSET_ID_CONFIG,
+  allocateAssetId,
+  commitPendingCabinetMove,
+  computeFloorLocation,
+  ensureMachineAssetIds,
+  formatAssetId,
+  formatMachineLocationRef,
+  recordCabinetMoveLog,
+} from './world/assetLocations';
+export {
   setSpeed,
   debugTimeWarp,
   placeTile,

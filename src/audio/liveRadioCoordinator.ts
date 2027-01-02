@@ -3,6 +3,7 @@ import { manhattanDistance } from '../sim/pathfinding';
 import { isSupportRole } from '../sim/roomConfig';
 import type { Machine, SimRadioEvent, SimState, SlotTech, Ticket } from '../sim/types';
 import { buildFourPartRadioExchange } from './radioExchange';
+import { formatMachineLocationRef } from '../sim/world/assetLocations';
 import type {
   CancelRadioExchangeOptions,
   RadioCallOptions,
@@ -155,6 +156,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
       exchangeId,
       ticketId: ticket.id,
       machineId: machine.id,
+      locationTag: formatMachineLocationRef(machine),
       callerName: null,
       resolveTech: () =>
         resolveRespondingTechForMachine(deps.getState(), machine.id, deps.resolveVoice),
@@ -178,6 +180,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
       const openTicket = state.tickets.find(
         (t) => t.machineId === ev.machineId && t.status !== 'RESOLVED',
       );
+      const evMachine = state.machines.find((m) => m.id === ev.machineId);
       activeMachineExchanges.set(ev.machineId, {
         exchangeId: ev.id,
         ticketId: openTicket?.id ?? null,
@@ -186,6 +189,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
         exchangeId: ev.id,
         ticketId: openTicket?.id ?? null,
         machineId: ev.machineId,
+        locationTag: evMachine ? formatMachineLocationRef(evMachine) : null,
         callerStaffId: ev.speakerStaffId,
         callerName: ev.speakerName,
         callerVoiceId: deps.resolveVoice(ev.speakerStaffId),
@@ -239,9 +243,12 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
       spokenName: ev.spokenName,
       faultId: ev.faultId,
     });
+    const rogerMachine = deps.getState().machines.find((m) => m.id === ev.machineId);
     void deps.speakCall(ex.turns[3].text, {
       voiceId: techInfo.voiceId,
       speakerName: ex.techLabel,
+      machineId: ev.machineId,
+      locationTag: rogerMachine ? formatMachineLocationRef(rogerMachine) : null,
       isStillRelevant: () => isMachineLive(ev.machineId),
     });
   };
@@ -274,6 +281,7 @@ export function createLiveRadioCoordinator(deps: LiveRadioCoordinatorDeps): Live
         exchangeId,
         ticketId: openTicketBefore.id,
         machineId,
+        locationTag: formatMachineLocationRef(machineBefore),
         startAtTurn: 3,
         callerName: null,
         tech: techInfo,

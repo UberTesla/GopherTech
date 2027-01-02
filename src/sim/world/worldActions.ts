@@ -45,6 +45,7 @@ import { getStaffLogHighlightSummary, appendStaffLog } from '../staffLog';
 import { getStaffAssignedShift } from '../shiftConfig';
 import { getEffectiveTaskPriorities } from '../priorities';
 import { WORLD_TUNING } from '../worldSetup';
+import { allocateAssetId, computeFloorLocation } from './assetLocations';
 
 export function setSpeed(state: SimState, multiplier: SimSpeed): void {
   state.speed = multiplier;
@@ -127,6 +128,8 @@ export function placeTile(
       state: 'POWERED_OFF' as const,
       pendingInstall: true,
       coinTestReason: 'INSTALL' as const,
+      assetId: allocateAssetId(state),
+      floorLocation: computeFloorLocation({ x, y }, state.grid),
     };
     state.machines.push(machine);
     tile.type = 'cabinet';

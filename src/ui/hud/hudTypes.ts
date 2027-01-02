@@ -219,6 +219,7 @@ export interface HudController {
 export const HUD_CONFIG = {
   techNames: ['Casey', 'Riley', 'Jordan', 'Taylor', 'Quinn', 'Sam', 'Drew', 'Jamie'] as readonly string[],
   statusClearDelayMs: 3500,
+  radioCaptionAutoOpenInspector: true,
 } as const;
 
 export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.52.3';

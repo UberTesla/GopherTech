@@ -9,6 +9,7 @@ import { getTaskPriority } from './priorities';
 import { getTechTier } from './progression';
 import { isSupportRole } from './roomConfig';
 import { isTechOnDuty } from './shiftConfig';
+import { allocateAssetId, computeFloorLocation, recordCabinetMoveLog } from './world/assetLocations';
 
 const MAX_FLOOR_EVENTS = 40;
 
@@ -94,9 +95,16 @@ export function moveMachine(
   }
 
   const { x: oldX, y: oldY } = machine.pos;
+  const assetId = machine.assetId ?? allocateAssetId(state);
+  const fromLocation = machine.floorLocation ?? computeFloorLocation(machine.pos, state.grid);
+  const toLocation = computeFloorLocation({ x: targetX, y: targetY }, state.grid);
   state.grid.tiles[oldY][oldX] = { x: oldX, y: oldY, type: 'floor', walkable: true, entityId: null };
   state.machines[idx] = {
     ...machine,
+    assetId,
+    floorLocation: fromLocation,
+    movePending: true,
+    pendingFloorLocation: toLocation,
     pos: { x: targetX, y: targetY },
     ...(facing !== undefined ? { facing } : {}),
     state: 'POWERED_OFF',
@@ -112,6 +120,13 @@ export function moveMachine(
     faultRollElapsedSec: 0,
     frustrationSec: 0,
   };
+  recordCabinetMoveLog(state, {
+    assetId,
+    machineId: machine.id,
+    fromLocation,
+    toLocation,
+    status: 'pending',
+  });
   state.grid.tiles[targetY][targetX] = { x: targetX, y: targetY, type: 'cabinet', walkable: false, entityId: machine.id };
   emitFloorEvent(state, targetX, targetY, 'INSTALL QUEUED', 'warn');
   return true;
@@ -193,8 +208,15 @@ export function deployStoredMachine(
   if (idx === -1 || !isFloorTileFree(state, targetX, targetY)) return false;
 
   const [stored] = state.storedMachines.splice(idx, 1);
+  const assetId = stored.assetId ?? allocateAssetId(state);
+  const fromLocation = 'STORAGE';
+  const toLocation = computeFloorLocation({ x: targetX, y: targetY }, state.grid);
   const deployed: Machine = {
     ...stored,
+    assetId,
+    floorLocation: fromLocation,
+    movePending: true,
+    pendingFloorLocation: toLocation,
     pos: { x: targetX, y: targetY },
     ...(facing !== undefined ? { facing } : {}),
     state: 'POWERED_OFF',
@@ -208,6 +230,13 @@ export function deployStoredMachine(
     faultRollElapsedSec: 0,
     frustrationSec: 0,
   };
+  recordCabinetMoveLog(state, {
+    assetId,
+    machineId: deployed.id,
+    fromLocation,
+    toLocation,
+    status: 'pending',
+  });
   state.machines.push(deployed);
   state.grid.tiles[targetY][targetX] = { x: targetX, y: targetY, type: 'cabinet', walkable: false, entityId: deployed.id };
   emitFloorEvent(state, targetX, targetY, 'INSTALL QUEUED', 'warn');

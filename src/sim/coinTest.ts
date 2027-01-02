@@ -18,6 +18,7 @@ import { getTechTier } from './progression';
 import { getEffectiveShiftState, isTechOnDuty } from './shiftConfig';
 import { appendStaffLog } from './staffLog';
 import { clampStat } from './techHelpers';
+import { commitPendingCabinetMove } from './world/assetLocations';
 
 export const COIN_TEST_TUNING = {
   minFailureChance: 0.005,
@@ -210,7 +211,7 @@ export function resolveCoinTest(
       initials,
     };
 
-    const nextMachine: Machine = {
+    let nextMachine: Machine = {
       ...machine,
       needsCoinTest: false,
       coinTestQueued: false,
@@ -229,6 +230,9 @@ export function resolveCoinTest(
       oosDetail: canClearToIdle ? undefined : machine.oosDetail,
       mealLog: [...(machine.mealLog ?? [])],
     };
+    if (nextMachine.movePending && nextMachine.pendingFloorLocation) {
+      nextMachine = commitPendingCabinetMove(state, nextMachine);
+    }
 
     const mealNote = machine.parChangeNote
       ? `${machine.parChangeNote} / COIN TEST OK`
