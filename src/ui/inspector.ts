@@ -101,6 +101,10 @@ export const FAULT_META: Readonly<Record<FaultId, { label: string; symptom: stri
     label: 'Bill Val Fail',
     symptom: 'Acceptor sensor failed diagnostics.',
   },
+  CASHBOX_FULL: {
+    label: 'Cashbox Full',
+    symptom: 'Bill stacker reached 100% capacity — drop required.',
+  },
   DOOR_OPEN_TILT: {
     label: 'Door Open Tilt',
     symptom: 'Main cabinet door latch triggered tilt.',

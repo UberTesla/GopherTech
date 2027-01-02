@@ -10,6 +10,7 @@ import { getTechTier } from '../progression';
 import { isSupportRole } from '../roomConfig';
 import { appendStaffLog } from '../staffLog';
 import { roundPos } from '../techHelpers';
+import { canClearCashboxFull } from '../world/cashboxDrop';
 export function setTechActionTimer(tech: SlotTech, sec: number): void {
   tech.actionRemainingSec = sec;
   tech.actionTotalSec = sec;
@@ -98,6 +99,9 @@ export function claimNextTicket(
       return fallbackTechRole === 'green_tech' || !FAULTS_BY_ID[t.faultId].requiresGamingBoard;
     }
     if (t.triageStatus === 'CALLED_TECH' && tech.role === 'attendant') return false;
+    if (t.faultId === 'CASHBOX_FULL' && dispatchCtx?.state && !canClearCashboxFull(dispatchCtx.state, tech)) {
+      return false;
+    }
     if (options?.deferUnpairedTrainee) {
       const fDef = FAULTS_BY_ID[t.faultId];
       if (fDef.requiresGamingBoard) return false;

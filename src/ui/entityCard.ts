@@ -56,6 +56,7 @@ const SHORT_FAULT_NAMES: Readonly<Record<FaultId, string>> = {
   TOUCH_DEAD: 'Touch Dead',
   PSU_FAULT: 'PSU',
   RAM_CLEAR_TILT: 'RAM Clear',
+  CASHBOX_FULL: 'Cashbox Full',
 };
 
 function createEl<K extends keyof HTMLElementTagNameMap>(

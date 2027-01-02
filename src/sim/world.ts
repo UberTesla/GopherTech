@@ -603,6 +603,22 @@ export {
   recordCabinetMoveLog,
 } from './world/assetLocations';
 export {
+  CASHBOX_TUNING,
+  advanceCashboxFill,
+  canClearCashboxFull,
+  isMultiDeptDropActive,
+  recordCashboxDropLog,
+  resetCashboxOnClear,
+  runScheduledDrop,
+} from './world/cashboxDrop';
+export {
+  MOVIE_TIE_IN_THEMES,
+  SLOT_THEME_CATALOG,
+  getThemeEntryByName,
+  getThemesByCategory,
+} from './world/slotThemes';
+export type { SlotThemeCategory, SlotThemeEntry } from './world/slotThemes';
+export {
   setSpeed,
   debugTimeWarp,
   placeTile,

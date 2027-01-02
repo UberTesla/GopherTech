@@ -13,6 +13,7 @@ import { PAR_HOLD_TUNING, clampEconomyBalance, getEffectiveParHoldPct, pickTheme
 import { FAULTS_BY_ID, getRebootTime, pickWeightedFault } from './faults';
 import { MEAL_TUNING, createDefaultMetrics } from './meal';
 import { getSymptomMappingForFault } from './symptomMatrix';
+import { advanceCashboxFill } from './world/cashboxDrop';
 
 export const MACHINE_TUNING = {
   revenuePerSec: 2.5,
@@ -104,6 +105,7 @@ export function createMachine(
     totalCoinIn: 0,
     totalPayouts: 0,
     spinAccumSec: 0,
+    cashboxFill: 0,
     mealLog: [],
     metrics: createDefaultMetrics(0),
   };
@@ -364,6 +366,7 @@ export function tickMachine(
 
       const revenueEarned = coinInEarned - payoutDeducted;
       const wear = Math.min(MACHINE_TUNING.maxWear, machine.wear + MACHINE_TUNING.wearPerSec * dtSec);
+      const cashboxProgress = advanceCashboxFill(machine, coinInEarned);
       const prevCooldown = machine.faultCooldownRemainingSec ?? 0;
       const nextCooldown = Math.max(0, prevCooldown - dtSec);
       const rollableDt = Math.max(0, dtSec - prevCooldown);
@@ -378,6 +381,7 @@ export function tickMachine(
       let updatedMachine: Machine = {
         ...machine,
         wear,
+        cashboxFill: cashboxProgress.cashboxFill,
         faultRollElapsedSec,
         faultCooldownRemainingSec: nextCooldown,
         totalCoinIn: nextTotalCoinIn,
@@ -408,6 +412,21 @@ export function tickMachine(
           winPopupAmount,
           jackpotHitAmount,
           faultTriggered: null,
+          patronAbandoned: false,
+          rebootCompleted: false,
+        };
+      }
+
+      if (cashboxProgress.reachedFull) {
+        const cashboxFault = FAULTS_BY_ID.CASHBOX_FULL;
+        return {
+          machine: triggerFault(updatedMachine, cashboxFault),
+          revenueEarned,
+          coinInEarned,
+          payoutDeducted,
+          winPopupAmount,
+          jackpotHitAmount,
+          faultTriggered: cashboxFault,
           patronAbandoned: false,
           rebootCompleted: false,
         };

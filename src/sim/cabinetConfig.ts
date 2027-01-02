@@ -1,4 +1,12 @@
 import type { CabinetModelId, CabinetType, DenomValue, Machine } from './types';
+import { SLOT_THEME_CATALOG } from './world/slotThemes';
+
+const EXPANDED_REEL_THEMES = SLOT_THEME_CATALOG.filter((t) =>
+  t.cabinetTypes.includes('reel'),
+).map((t) => t.name);
+const EXPANDED_VIDEO_THEMES = SLOT_THEME_CATALOG.filter((t) =>
+  t.cabinetTypes.includes('video'),
+).map((t) => t.name);
 
 export const CABINET_TYPES: readonly CabinetType[] = ['reel', 'video', 'poker'];
 
@@ -28,7 +36,7 @@ export const CABINET_TYPE_DEFS: Readonly<Record<CabinetType, CabinetTypeDef>> = 
     defaultParHoldPct: 9.5,
     trimColor: 0xf59e0b,
     summary: 'Classic 3-reel cabinet · max 3 cr/spin',
-    themes: ['Lucky 7s', 'Triple Cherry', 'Bell Ringer', 'Diamond Reserve', 'Royal Crown', 'Golden Horseshoe'],
+    themes: ['Lucky 7s', 'Triple Cherry', 'Bell Ringer', 'Diamond Reserve', 'Royal Crown', 'Golden Horseshoe', ...EXPANDED_REEL_THEMES],
   },
   video: {
     id: 'video',
@@ -39,7 +47,7 @@ export const CABINET_TYPE_DEFS: Readonly<Record<CabinetType, CabinetTypeDef>> = 
     defaultParHoldPct: 8.0,
     trimColor: 0x38bdf8,
     summary: 'Widescreen video slot · max 5 cr/spin',
-    themes: ["Pharaoh's Fortune", 'Neon Nights', "Dragon's Pearl", 'Wild Frontier', 'Midnight Express', 'Velvet Vault'],
+    themes: ["Pharaoh's Fortune", 'Neon Nights', "Dragon's Pearl", 'Wild Frontier', 'Midnight Express', 'Velvet Vault', ...EXPANDED_VIDEO_THEMES],
   },
   poker: {
     id: 'poker',

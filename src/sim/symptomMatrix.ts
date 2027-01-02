@@ -92,7 +92,7 @@ export const SYMPTOM_MATRIX: Readonly<Record<AmbiguousSymptomId, SymptomMatrixEn
     symptomText: 'Bills spit back out or bezel stays dark with comm timeout (BV_REJECT / BV_COMM_FAIL).',
     rootCauses: [
       { id: 'dirty_optical_lenses', label: 'Dirty Optical Lenses', mappedFaultId: 'BILL_VAL_JAM', requiredPart: null },
-      { id: 'jammed_bill_stacker', label: 'Jammed Bill Stacker', mappedFaultId: 'BILL_VAL_JAM', requiredPart: null },
+      { id: 'jammed_bill_stacker', label: 'Jammed / Full Bill Stacker', mappedFaultId: 'CASHBOX_FULL', requiredPart: null },
       { id: 'faulty_bv_head', label: 'Faulty BV Head', mappedFaultId: 'BILL_VAL_FAIL', requiredPart: 'BILL_VALIDATOR' },
       { id: 'dropped_dc_rail', label: 'Dropped DC Rail', mappedFaultId: 'PSU_FAULT', requiredPart: 'POWER_SUPPLY' },
     ],
@@ -362,6 +362,7 @@ const DEFAULT_FAULT_MAPPING: Readonly<
   TOUCH_DEAD: { symptomId: 'DISPLAY_BLANK', rootCauseId: 'bad_gpu_card' },
   PSU_FAULT: { symptomId: 'DISPLAY_BLANK', rootCauseId: 'failing_psu' },
   RAM_CLEAR_TILT: { symptomId: 'RAM_CLEAR_TILT', rootCauseId: 'dead_cmos_battery' },
+  CASHBOX_FULL: { symptomId: 'BV_REJECT', rootCauseId: 'jammed_bill_stacker' },
 };
 
 export function getSymptomMappingForFault(

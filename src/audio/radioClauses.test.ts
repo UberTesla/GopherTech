@@ -64,7 +64,7 @@ describe('radioClauses', () => {
   });
 
   it('builds location clauses from the floor plus deduplicated cabinet themes', () => {
-    expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
+    expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(52);
     expect(ALL_RADIO_LOCATION_CLAUSES[0]).toEqual({
       id: 'loc_the_floor',
       kind: 'location',
@@ -100,7 +100,7 @@ describe('radioClauses', () => {
   });
 
   it('builds fault clauses for all ten faults plus the service tilt fallback', () => {
-    expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
+    expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(12);
     const ids = ALL_RADIO_FAULT_CLAUSES.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);
 
@@ -131,7 +131,7 @@ describe('radioClauses', () => {
       ...ALL_RADIO_ROGER_CLAUSES,
       ...ALL_RADIO_ROGER_OPENERS,
     ]);
-    expect(ALL_RADIO_CLAUSES.length).toBe(49);
+    expect(ALL_RADIO_CLAUSES.length).toBe(80);
 
     const ids = ALL_RADIO_CLAUSES.map((c) => c.id);
     expect(new Set(ids).size).toBe(ids.length);

@@ -29,6 +29,7 @@ export const DEFAULT_ATTENDANT_RESPONSIBILITIES: Readonly<Record<FaultId, boolea
   TOUCH_DEAD: false,
   PSU_FAULT: false,
   RAM_CLEAR_TILT: false,
+  CASHBOX_FULL: false,
 };
 
 export const DISPATCH_TUNING = {
@@ -110,6 +111,12 @@ export const FAULT_DISPATCH_META: readonly FaultDispatchMeta[] = [
     attendantCallout: "Machine's locked up with an error",
     toggleable: false,
     lockReason: 'Gaming Seal',
+  },
+  {
+    faultId: 'CASHBOX_FULL',
+    label: 'Cashbox Full',
+    attendantCallout: 'Cashbox is full',
+    toggleable: false,
   },
 ];
 

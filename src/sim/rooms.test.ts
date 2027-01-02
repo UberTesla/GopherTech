@@ -224,9 +224,9 @@ describe('Task 35: Casino Rooms & Support Staff', () => {
       'TITO_JAM',
       'BILL_VAL_JAM',
     ]);
-    expect(getRelevantFaultsForRole('green_tech')).toHaveLength(10);
-    expect(getRelevantFaultsForRole('lead_tech')).toHaveLength(10);
-    expect(getRelevantFaultsForRole('bench_tech')).toHaveLength(10);
+    expect(getRelevantFaultsForRole('green_tech')).toHaveLength(11);
+    expect(getRelevantFaultsForRole('lead_tech')).toHaveLength(11);
+    expect(getRelevantFaultsForRole('bench_tech')).toHaveLength(11);
     expect(getRelevantFaultsForRole('cage_cashier')).toEqual([]);
     expect(getRelevantFaultsForRole('cocktail_server')).toEqual([]);
     expect(getRelevantFaultsForRole('club_host')).toEqual([]);

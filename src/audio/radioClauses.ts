@@ -1,5 +1,6 @@
 import { CABINET_TYPE_DEFS } from '../sim/cabinetConfig';
 import { CABINET_MODELS } from '../sim/cabinets';
+import { SLOT_THEME_CATALOG } from '../sim/world/slotThemes';
 import type { FaultId } from '../sim/types';
 
 export interface RadioClauseDef {
@@ -58,6 +59,7 @@ const FAULT_CLAUSE_LIST: readonly { readonly faultId: FaultId; readonly text: st
   { faultId: 'TOUCH_DEAD', text: "touchscreen isn't responding." },
   { faultId: 'PSU_FAULT', text: 'machine went dark.' },
   { faultId: 'RAM_CLEAR_TILT', text: "machine's locked up with an error." },
+  { faultId: 'CASHBOX_FULL', text: 'cashbox is full.' },
 ];
 
 export function slugifyRadioClause(text: string): string {
@@ -89,6 +91,7 @@ function buildLocationClauses(): readonly RadioClauseDef[] {
     ...CABINET_MODELS.penny.themes,
     ...CABINET_MODELS.video.themes,
     ...CABINET_MODELS.high_limit.themes,
+    ...SLOT_THEME_CATALOG.map((t) => t.name),
   ];
 
   for (const theme of allThemes) {
@@ -168,6 +171,7 @@ const FAULT_SPOKEN_LABELS: Readonly<Record<FaultId, string>> = {
   TOUCH_DEAD: "touchscreen isn't responding",
   PSU_FAULT: 'machine went dark',
   RAM_CLEAR_TILT: "machine's locked up with an error",
+  CASHBOX_FULL: 'cashbox is full',
 };
 
 const ABBR_REPLACEMENTS: readonly [RegExp, string][] = [

@@ -68,6 +68,7 @@ import {
   resetTechToIdle,
   setTechActionTimer,
 } from './techDispatch';
+import { resetCashboxOnClear } from '../world/cashboxDrop';
 export function tickTech(
   tech: SlotTech,
   dtSec: number,
@@ -729,7 +730,11 @@ export function tickTech(
           tech.shadowRequiredRemaining = Math.max(0, (tech.shadowRequiredRemaining ?? 0) - burn);
         }
       }
-      const rebootMachine = startReboot(ctx.machine);
+      const machineForReboot =
+        fault.id === 'CASHBOX_FULL'
+          ? resetCashboxOnClear(state, ctx.machine)
+          : ctx.machine;
+      const rebootMachine = startReboot(machineForReboot);
       rebootMachine.lastAudited = undefined;
       if (fault.id === 'RAM_CLEAR_TILT') {
         rebootMachine.needsCoinTest = true;

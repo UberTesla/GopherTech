@@ -290,8 +290,8 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.standbyTargetVoices).toBe(RADIO_STANDBY_WARM_VOICES);
     expect(snap.warmPoolSize).toBe(6);
     expect(snap.totalVoices).toBe(27);
-    expect(snap.clausesPerVoice).toBe(15); // 11 faults + 4 generic Turn 2 go-ahead clauses
-    expect(snap.targetClauses).toBe(6 * 15);
+    expect(snap.clausesPerVoice).toBe(16); // 12 faults + 4 generic Turn 2 go-ahead clauses
+    expect(snap.targetClauses).toBe(6 * 16);
 
     setRadioUseAllVoices(true);
     snap = getRadioReadinessSnapshot();
@@ -299,7 +299,7 @@ describe('radioAudio pure helpers & headless safety', () => {
     expect(snap.activePoolSize).toBe(27);
     expect(snap.warmPoolSize).toBe(27);
     expect(snap.standbyTargetVoices).toBe(0);
-    expect(snap.targetClauses).toBe(27 * 15);
+    expect(snap.targetClauses).toBe(27 * 16);
 
     // Reset module flags cleanly for any subsequent test
     clearStaffVoiceBindings();
@@ -476,8 +476,8 @@ describe('radioAudio pure helpers & headless safety', () => {
 
   it('derives exhaustive unique radio intro, location, fault, roger, and opener clauses for pre-baking', () => {
     expect(ALL_RADIO_INTRO_CLAUSES.length).toBe(6);
-    expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(22);
-    expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(11);
+    expect(ALL_RADIO_LOCATION_CLAUSES.length).toBe(52); // 22 base + 30 expanded catalog themes
+    expect(ALL_RADIO_FAULT_CLAUSES.length).toBe(12); // 11 faults (incl. CASHBOX_FULL) + fallback tilt
     expect(ALL_RADIO_ROGER_CLAUSES.length).toBe(6);
     expect(ALL_RADIO_ROGER_OPENERS.length).toBe(4);
     const allIds = [

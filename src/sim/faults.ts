@@ -21,6 +21,7 @@ export const FAULT_CATALOG: readonly FaultDef[] = [
   { id: 'TOUCH_DEAD', severity: 1, baseDiagSec: 7, baseRepairSec: 21, requiredPart: 'TOUCHSCREEN', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Check touch controller LED', 'Reseat USB/serial cable', 'Confirm dead digitizer'] },
   { id: 'PSU_FAULT', severity: 1, baseDiagSec: 10, baseRepairSec: 26, requiredPart: 'POWER_SUPPLY', weight: 3, initialRole: 'lead_tech', diagnosticSteps: ['Measure +12V / +24V rails', 'Check breaker & AC inlet', 'Confirm PSU rail drop'] },
   { id: 'RAM_CLEAR_TILT', severity: 1, baseDiagSec: 12, baseRepairSec: 30, requiredPart: null, weight: 2, initialRole: 'lead_tech', requiresGamingBoard: true, diagnosticSteps: ['Read NVRAM CRC error code', 'Verify battery voltage', 'Log Gaming Board seal request'] },
+  { id: 'CASHBOX_FULL', severity: 2, baseDiagSec: 3, baseRepairSec: 12, requiredPart: null, weight: 0, initialRole: 'green_tech', coordinationRoles: ['security', 'surveillance', 'cage', 'tech'], diagnosticSteps: ['Verify stacker full sensor', 'Confirm drop team clearance', 'Swap cashbox cassette and re-latch'] },
 ];
 
 export const FAULTS_BY_ID: Readonly<Record<FaultId, FaultDef>> = FAULT_CATALOG.reduce(
@@ -42,9 +43,10 @@ function clampStat(value: number): number {
 }
 
 export function pickWeightedFault(rng: () => number = Math.random): FaultDef {
-  const totalWeight = FAULT_CATALOG.reduce((sum, fault) => sum + fault.weight, 0);
+  const weighted = FAULT_CATALOG.filter((fault) => fault.weight > 0);
+  const totalWeight = weighted.reduce((sum, fault) => sum + fault.weight, 0);
   const raw = rng();
-  const lastFault = FAULT_CATALOG[FAULT_CATALOG.length - 1];
+  const lastFault = weighted[weighted.length - 1];
 
   if (raw >= 1) {
     return lastFault;
@@ -53,7 +55,7 @@ export function pickWeightedFault(rng: () => number = Math.random): FaultDef {
   const normalized = raw < 0 ? 0 : raw;
   let threshold = normalized * totalWeight;
 
-  for (const fault of FAULT_CATALOG) {
+  for (const fault of weighted) {
     if (threshold < fault.weight) {
       return fault;
     }

@@ -103,7 +103,22 @@ export type FaultId =
   | 'TOUCH_DRIFT'
   | 'TOUCH_DEAD'
   | 'PSU_FAULT'
-  | 'RAM_CLEAR_TILT';
+  | 'RAM_CLEAR_TILT'
+  | 'CASHBOX_FULL';
+
+export type CoordinationRole = 'security' | 'surveillance' | 'cage' | 'tech';
+
+export interface CashboxDropLogEntry {
+  readonly id: string;
+  readonly assetId: string;
+  readonly machineId: string;
+  readonly floorLocation: string;
+  readonly previousFillPct: number;
+  readonly timestampSec: number;
+  readonly day: number;
+  readonly shift: ShiftName;
+  readonly trigger: 'scheduled_drop' | 'tilt_clear';
+}
 
 export type StaffRole =
   | 'attendant'
@@ -187,6 +202,7 @@ export interface FaultDef {
   readonly weight: number;
   readonly initialRole: StaffRole;
   readonly requiresGamingBoard?: boolean;
+  readonly coordinationRoles?: readonly CoordinationRole[];
   readonly diagnosticSteps?: readonly string[];
 }
 
@@ -380,6 +396,7 @@ export interface Machine {
   floorLocation?: string;
   movePending?: boolean;
   pendingFloorLocation?: string;
+  cashboxFill?: number;
   frustrationSec: number;
   rebootRemainingSec: number;
   totalRevenue: number;
@@ -883,6 +900,8 @@ export interface SimState {
   storedCages?: number;
   nextAssetNumber?: number;
   cabinetMoveLog?: CabinetMoveLogEntry[];
+  cashboxDropLog?: CashboxDropLogEntry[];
+  multiDeptDropCoordinationEnabled?: boolean;
   techs: SlotTech[];
   patrons: Patron[];
   tickets: Ticket[];

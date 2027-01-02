@@ -307,6 +307,24 @@ export const DIAGNOSTIC_CATALOG: Readonly<Record<FaultId, FaultDiagnosticScript>
       },
     ],
   },
+  CASHBOX_FULL: {
+    symptom: 'Bill stacker capacity alarm active — cabinet halted until cashbox cassette is dropped.',
+    rootCauseSummary: 'Cashbox cassette reached 100% bill capacity',
+    actions: [
+      {
+        id: 'cb_check_power',
+        label: 'Check power rails',
+        resultText: 'Power rails nominal; alarm is strictly from stacker full sensor.',
+        isRedHerring: true,
+      },
+      {
+        id: 'cb_verify_sensor',
+        label: 'Verify stacker full sensor & drop clearance',
+        resultText: 'Stacker cassette verified at 100% capacity. Ready for cassette swap.',
+        revealsRootCause: true,
+      },
+    ],
+  },
 };
 
 export function getDiagnosticScript(faultId: FaultId): FaultDiagnosticScript {
