@@ -1,6 +1,26 @@
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { defineConfig } from 'vite';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
+
+function stampServiceWorkerCacheVersion(cacheVersion: string): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'stamp-sw-cache-version',
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    closeBundle() {
+      const swPath = resolve(outDir, 'sw.js');
+      if (!existsSync(swPath)) {
+        return;
+      }
+      const contents = readFileSync(swPath, 'utf8');
+      const stamped = contents.replaceAll('__CACHE_VERSION__', cacheVersion);
+      writeFileSync(swPath, stamped, 'utf8');
+    },
+  };
+}
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version?: string;
@@ -24,6 +44,7 @@ function resolveCommitSha(): string {
 const appCommit = resolveCommitSha();
 
 export default defineConfig({
+  plugins: [stampServiceWorkerCacheVersion(`${appVersion}-${appCommit}`)],
   base: './',
   build: {
     target: 'es2022',
