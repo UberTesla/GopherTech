@@ -77,7 +77,11 @@ jobs:
               npm ci
               if [ "$BRANCH" = "${{ github.ref_name }}" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
                 echo "Running typecheck & tests for $BRANCH..."
-                npx tsc --noEmit && npx vitest run
+                if grep -q '"test"[[:space:]]*:' package.json; then
+                  npm run typecheck && npm test
+                else
+                  npx tsc --noEmit && npx vitest run
+                fi
               fi
               VITE_GIT_SHA="$BRANCH_SHA" npm run build
             )
